@@ -8050,6 +8050,46 @@ function DynamicChat:ApplySleekChatSkin()
         ebBar:Hide()
     end
 
+    -- 100% isolated external focus-only watcher for /ww conversion on Retail 12.x pre-mixed EditBoxes.
+    -- Never writes any script or hooksecurefunc key onto Blizzard's ChatFrame*EditBox instances.
+    function DC_NS.StopTargetWhisperFocusWatcher()
+        local wf = DC_NS._wwWatcherFrame
+        if wf then
+            wf._targetEB = nil
+            wf:SetScript("OnUpdate", nil)
+        end
+    end
+
+    function DC_NS.StartTargetWhisperFocusWatcher(editBox)
+        if not editBox or IsModuleDisabledInSuite("DynamicChat") then
+            DC_NS.StopTargetWhisperFocusWatcher()
+            return
+        end
+        local db = EnsureDB()
+        if db.enableTargetWhisper == false or DC_NS.IsEditBoxBlockedForTargetWhisper(editBox) then
+            DC_NS.StopTargetWhisperFocusWatcher()
+            return
+        end
+        local wf = DC_NS._wwWatcherFrame
+        if not wf then
+            wf = CreateFrame("Frame", nil, UIParent)
+            DC_NS._wwWatcherFrame = wf
+        end
+        wf._targetEB = editBox
+        wf:SetScript("OnUpdate", function(selfWF)
+            local eb = selfWF._targetEB
+            if not eb or DynamicChat._editBoxFocused ~= true
+                or (DynamicChat._focusedEditBox ~= nil and DynamicChat._focusedEditBox ~= eb)
+                or IsModuleDisabledInSuite("DynamicChat")
+                or EnsureDB().enableTargetWhisper == false
+                or DC_NS.IsEditBoxBlockedForTargetWhisper(eb) then
+                DC_NS.StopTargetWhisperFocusWatcher()
+                return
+            end
+            TryConvertTargetWhisperEditBox(eb, false)
+        end)
+    end
+
     if not editBoxFocusCallbacksHooked then
         editBoxFocusCallbacksHooked = true
         if _G.EventRegistry and type(_G.EventRegistry.RegisterCallback) == "function" then
@@ -8057,6 +8097,9 @@ function DynamicChat:ApplySleekChatSkin()
                 local targetBox = editBox or _G.ChatFrame1EditBox
                 DynamicChat._editBoxFocused = true
                 DynamicChat._focusedEditBox = targetBox
+                if targetBox then
+                    DC_NS.StartTargetWhisperFocusWatcher(targetBox)
+                end
                 if DynamicChat:IsExternalChatEngineLoaded() or IsEllesmereUILoaded() or EnsureDB().enableSleekChatSkin == false then
                     if chatEditBoxSkin then chatEditBoxSkin:Hide() end
                     return
@@ -8095,6 +8138,9 @@ function DynamicChat:ApplySleekChatSkin()
                 end
                 DynamicChat._editBoxFocused = false
                 DynamicChat._focusedEditBox = nil
+                if type(DC_NS.StopTargetWhisperFocusWatcher) == "function" then
+                    DC_NS.StopTargetWhisperFocusWatcher()
+                end
                 local curDB = EnsureDB()
                 if chatEditBoxSkin then
                     if DynamicChat:IsExternalChatEngineLoaded() or IsEllesmereUILoaded()
@@ -9678,44 +9724,15 @@ function DynamicChat:HookAllChatFramesAndEditBoxes()
             end
         end
     end
-    local maxWindows = math.max(20, tonumber(_G.NUM_CHAT_WINDOWS) or 10)
-    for i = 1, maxWindows do
-        self:HookSingleEditBox(_G["ChatFrame" .. i .. "EditBox"])
-    end
 end
 
-function DynamicChat:HookSingleEditBox(eb)
+function DynamicChat:HookSingleEditBox()
     -- Midnight 12.x Zero-Taint Guard:
-    -- Never attach direct HookScript("OnTextChanged", ...) handlers to Blizzard ChatFrameEditBox frames,
-    -- which taints the EditBox widget script table during BN_WHISPER replies.
-    -- Instead, attach hooksecurefunc post-hooks directly to the EditBox instance methods
-    -- (OnSpacePressed, OnTextChanged, ParseText) since Blizzard mixes ChatFrameEditBoxMixin
-    -- into ChatFrame1..10EditBox before addons load.
-    if not eb or IsSecretValue(eb) then return end
-    if DC_NS.IsTemporaryBNWhisperOrSecretFrame(DC_NS.ResolveEditBoxOwnerChatFrame(eb)) then
-        return
-    end
-    DC_NS.hookedEditBoxMethods = DC_NS.hookedEditBoxMethods or setmetatable({}, { __mode = "k" })
-    if DC_NS.hookedEditBoxMethods[eb] then return end
-    DC_NS.hookedEditBoxMethods[eb] = true
-    if type(hooksecurefunc) ~= "function" then return end
-    if type(eb.OnSpacePressed) == "function" then
-        hooksecurefunc(eb, "OnSpacePressed", function(selfEB)
-            TryConvertTargetWhisperEditBox(selfEB, true)
-        end)
-    end
-    if type(eb.OnTextChanged) == "function" then
-        hooksecurefunc(eb, "OnTextChanged", function(selfEB)
-            TryConvertTargetWhisperEditBox(selfEB, false)
-        end)
-    end
-    if type(eb.ParseText) == "function" then
-        hooksecurefunc(eb, "ParseText", function(selfEB, send)
-            if send == 0 then
-                TryConvertTargetWhisperEditBox(selfEB, true)
-            end
-        end)
-    end
+    -- Never attach HookScript OR instance hooksecurefunc("OnTextChanged"/"OnSpacePressed"/"ParseText")
+    -- onto Blizzard ChatFrame*EditBox frames (writing keys onto Blizzard EditBox instances taints
+    -- secret-string handling inside Blizzard's ChatFrameEditBox code).
+    -- /ww conversion relies strictly on safe global/mixin post-hooks plus our isolated external
+    -- focus-only watcher frame (DC_NS._wwWatcherFrame).
 end
 
 function DynamicChat:InstallChatHooks()
@@ -9725,7 +9742,7 @@ function DynamicChat:InstallChatHooks()
 
     self:HookAllChatFramesAndEditBoxes()
 
-    -- 2. Global & Mixin EditBox Lifecycle Post-Hooks via hooksecurefunc (OnTextChanged + OnSpacePressed + ParseText)
+    -- 2. Global & Mixin EditBox Lifecycle Post-Hooks via hooksecurefunc (OnTextChanged + OnSpacePressed only; never ParseText)
     if type(_G.ChatEdit_OnTextChanged) == "function" then
         hooksecurefunc("ChatEdit_OnTextChanged", function(editBox)
             TryConvertTargetWhisperEditBox(editBox, false)
@@ -9756,27 +9773,6 @@ function DynamicChat:InstallChatHooks()
             TryConvertTargetWhisperEditBox(editBox, true)
         end)
     end
-    if type(_G.ChatEdit_ParseText) == "function" then
-        hooksecurefunc("ChatEdit_ParseText", function(editBox, send)
-            if send == 0 then
-                TryConvertTargetWhisperEditBox(editBox, true)
-            end
-        end)
-    end
-    if _G.ChatFrameEditBoxMixin and type(_G.ChatFrameEditBoxMixin.ParseText) == "function" then
-        hooksecurefunc(_G.ChatFrameEditBoxMixin, "ParseText", function(editBox, send)
-            if send == 0 then
-                TryConvertTargetWhisperEditBox(editBox, true)
-            end
-        end)
-    end
-    if _G.ChatFrameEditBoxBaseMixin and type(_G.ChatFrameEditBoxBaseMixin.ParseText) == "function" then
-        hooksecurefunc(_G.ChatFrameEditBoxBaseMixin, "ParseText", function(editBox, send)
-            if send == 0 then
-                TryConvertTargetWhisperEditBox(editBox, true)
-            end
-        end)
-    end
     if type(_G.FCF_OpenTemporaryWindow) == "function" then
         hooksecurefunc("FCF_OpenTemporaryWindow", function(chatType, chatTarget)
             if IsSecretValue(chatType) or IsSecretValue(chatTarget) or chatType == "BN_WHISPER" or chatType == "BN_CONVERSATION" then
@@ -9795,7 +9791,6 @@ function DynamicChat:InstallChatHooks()
         hooksecurefunc("ChatEdit_ActivateChat", function(editBox)
             if DynamicChat:IsExternalChatEngineLoaded() then return end
             if not editBox then return end
-            DynamicChat:HookSingleEditBox(editBox)
             if InCombatLockdown and InCombatLockdown() then return end
             if IsEditBoxSecretOrBNWhisper(editBox) then
                 return

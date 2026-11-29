@@ -1763,9 +1763,14 @@ RunTest("T10: DynamicChat /ww works on pre-mixed EditBox instance methods, after
         self._hookScriptCalls = self._hookScriptCalls + 1
         return origHookScript(self, ev, fn)
     end
-    eb1.OnSpacePressed = function() end
-    eb1.OnTextChanged = function() end
-    eb1.ParseText = function() end
+    local origOnSpace = function() end
+    local origOnText  = function() end
+    local origParse   = function() end
+    eb1.OnSpacePressed = origOnSpace
+    eb1.OnTextChanged  = origOnText
+    eb1.ParseText      = origParse
+    local origGlobalParse = function() end
+    env.ChatEdit_ParseText = origGlobalParse
     env.ChatEdit_ActivateChat = function(eb) eb:Show() end
     env.ChatEdit_ChooseBoxForSend = function() return eb1 end
     env.ChatEdit_UpdateHeader = function() end
@@ -1782,33 +1787,56 @@ RunTest("T10: DynamicChat /ww works on pre-mixed EditBox instance methods, after
     state.FireEvent("PLAYER_LOGIN")
     FlushTimers()
 
-    -- (a) Zero direct HookScript calls on ChatFrame1EditBox (strictly hooksecurefunc on instance methods)
+    -- (a) Zero direct HookScript AND zero instance hooksecurefunc mutations on ChatFrame1EditBox or ChatEdit_ParseText
     assertEqual(eb1._hookScriptCalls, 0, "DynamicChat must NEVER call HookScript on ChatFrame1EditBox")
+    assertEqual(eb1.OnSpacePressed, origOnSpace, "DynamicChat must NEVER overwrite or instance-hook ChatFrame1EditBox.OnSpacePressed")
+    assertEqual(eb1.OnTextChanged, origOnText, "DynamicChat must NEVER overwrite or instance-hook ChatFrame1EditBox.OnTextChanged")
+    assertEqual(eb1.ParseText, origParse, "DynamicChat must NEVER overwrite or instance-hook ChatFrame1EditBox.ParseText")
+    assertEqual(env.ChatEdit_ParseText, origGlobalParse, "DynamicChat must NEVER hook ChatEdit_ParseText")
 
-    -- (b) Typing '/ww ' via instance eb1:OnSpacePressed() converts to WHISPER Healer-Frostmourne
+    local function FindWatcherFrame()
+        for _, fr in ipairs(state.allFrames) do
+            if fr._targetEB ~= nil or (fr:GetScript("OnUpdate") ~= nil and fr.thumb == nil and fr.promptHint == nil) then
+                return fr
+            end
+        end
+        return nil
+    end
+
+    -- (b) Typing '/ww ' while focused converts via isolated external focus-only watcher (zero EditBox hooks!)
     eb1:SetAttribute("chatType", "SAY")
     eb1:SetAttribute("tellTarget", nil)
-    eb1:SetText("/ww")
-    eb1:OnSpacePressed()
-    assertEqual(eb1:GetAttribute("chatType"), "WHISPER", "Instance OnSpacePressed converts /ww to WHISPER")
-    assertEqual(eb1:GetAttribute("tellTarget"), "Healer-Frostmourne", "Instance OnSpacePressed sets friendly target tellTarget")
+    eb1:SetText("/ww ")
+    env.EventRegistry:TriggerEvent("ChatFrame.OnEditBoxFocusGained", eb1)
+    local wf = FindWatcherFrame()
+    assertTrue(wf ~= nil and type(wf:GetScript("OnUpdate")) == "function", "External focus-only /ww watcher activates on OnEditBoxFocusGained")
+    wf:GetScript("OnUpdate")(wf, 0.016)
+    assertEqual(eb1:GetAttribute("chatType"), "WHISPER", "External /ww watcher converts '/ww ' to WHISPER")
+    assertEqual(eb1:GetAttribute("tellTarget"), "Healer-Frostmourne", "External /ww watcher sets friendly target tellTarget")
+    assertEqual(eb1:GetText(), "", "External /ww watcher clears '/ww ' prefix cleanly")
 
     -- (c) Stale secret tellTarget & stickyType='BN_WHISPER' left over in SAY mode must NOT break /ww
     eb1:SetAttribute("chatType", "SAY")
     eb1:SetAttribute("stickyType", "BN_WHISPER")
     eb1:SetAttribute("tellTarget", MakeSecret("stale-bnet-friend"))
     eb1:SetText("/ww hello there")
-    eb1:OnTextChanged()
+    wf:GetScript("OnUpdate")(wf, 0.016)
     assertEqual(eb1:GetAttribute("chatType"), "WHISPER", "Stale BNet tellTarget/stickyType in SAY mode must not block /ww")
     assertEqual(eb1:GetAttribute("tellTarget"), "Healer-Frostmourne", "/ww overwrites stale tellTarget with friendly target")
     assertEqual(eb1:GetText(), "hello there", "/ww preserves message remainder text")
 
-    -- (d) Active BN_WHISPER mode MUST still block /ww cleanly
+    -- Focus lost immediately stops watcher (0 idle OnUpdate overhead)
+    env.EventRegistry:TriggerEvent("ChatFrame.OnEditBoxFocusLost", eb1)
+    assertEqual(wf:GetScript("OnUpdate"), nil, "OnEditBoxFocusLost immediately disables /ww watcher OnUpdate")
+
+    -- (d) Active BN_WHISPER mode MUST still block /ww cleanly and stop the watcher
     eb1:SetAttribute("chatType", "BN_WHISPER")
     eb1:SetAttribute("tellTarget", MakeSecret("active-bnet-friend"))
     eb1:SetText("/ww ")
-    eb1:OnSpacePressed()
+    env.EventRegistry:TriggerEvent("ChatFrame.OnEditBoxFocusGained", eb1)
+    assertEqual(wf:GetScript("OnUpdate"), nil, "Active BN_WHISPER does not start /ww focus watcher")
     assertEqual(eb1:GetAttribute("chatType"), "BN_WHISPER", "Active BN_WHISPER must still block /ww conversion")
+    env.EventRegistry:TriggerEvent("ChatFrame.OnEditBoxFocusLost", eb1)
 
     -- (e) Submitting '/ww' with Enter via SlashCmdList defers opening whisper EditBox cleanly after DeactivateChat
     eb1:SetAttribute("chatType", "SAY")
