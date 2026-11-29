@@ -11369,34 +11369,66 @@ function DynamicBags:HandleFastAutoLoot()
     end
 end
 
+function U.TryAutoFillDeletePopup(s)
+    if not s or IsSecret(s) then return false end
+    if InCombatLockdown and InCombatLockdown() then return false end
+    if not (DB().autoFillDelete ~= false) or (IsShiftKeyDown and IsShiftKeyDown()) or DynamicBags:IsYieldingSharedHooks() then
+        return false
+    end
+    local pWhich = (not IsSecret(s.which) and type(s.which) == "string") and s.which or nil
+    if pWhich ~= "DELETE_GOOD_ITEM" and pWhich ~= "DELETE_GOOD_QUEST_ITEM" then
+        return false
+    end
+    local name = ""
+    if type(s.GetName) == "function" then
+        local okN, rawN = pcall(s.GetName, s)
+        if okN and type(rawN) == "string" and not IsSecret(rawN) then name = rawN end
+    end
+    local eb = s.editBox or s.EditBox or (s.GetEditBox and s:GetEditBox()) or (name ~= "" and _G[name .. "EditBox"])
+    if eb and DELETE_ITEM_CONFIRM_STRING then
+        eb:SetText(DELETE_ITEM_CONFIRM_STRING)
+        eb:ClearFocus()
+    end
+    local b1 = s.button1 or s.Button1 or (s.GetButton1 and s:GetButton1()) or (name ~= "" and _G[name .. "Button1"])
+    if b1 and b1.Enable then
+        b1:Enable()
+    end
+    return true
+end
+
+function DynamicBags:EnsureSharedStaticPopupOnShowHook()
+    if self._decorStaticPopupOnShowHooked or type(hooksecurefunc) ~= "function" then return end
+    self._decorStaticPopupOnShowHooked = true
+    local function OnSharedStaticPopupShow(selfPopup)
+        if not selfPopup or IsSecret(selfPopup) then return end
+        if InCombatLockdown and InCombatLockdown() then return end
+        if U.TryAutoFillDeletePopup(selfPopup) then
+            return
+        end
+        if not U.IsDecorUseConfirmActive() then return end
+        local pWhich = (not IsSecret(selfPopup.which) and type(selfPopup.which) == "string") and selfPopup.which or nil
+        if not U.ScanAndConfirmDecorPopup(pWhich, selfPopup) and C_Timer and C_Timer.After then
+            C_Timer.After(0, function()
+                if InCombatLockdown and InCombatLockdown() then return end
+                if U.IsDecorUseConfirmActive() and selfPopup and selfPopup.IsShown and selfPopup:IsShown() then
+                    local w2 = (not IsSecret(selfPopup.which) and type(selfPopup.which) == "string") and selfPopup.which or pWhich
+                    U.ScanAndConfirmDecorPopup(w2, selfPopup)
+                end
+            end)
+        end
+    end
+    if type(_G.StaticPopup_OnShow) == "function" then
+        hooksecurefunc("StaticPopup_OnShow", OnSharedStaticPopupShow)
+    end
+    if type(_G.StaticPopupMixin) == "table" and type(_G.StaticPopupMixin.OnShow) == "function" then
+        hooksecurefunc(_G.StaticPopupMixin, "OnShow", OnSharedStaticPopupShow)
+    end
+end
+
 function DynamicBags:SetupDeleteConfirmationHook()
     if self._deleteHookInstalled then return end
     self._deleteHookInstalled = true
-
-    if StaticPopupDialogs then
-        for _, key in ipairs({ "DELETE_GOOD_ITEM", "DELETE_GOOD_QUEST_ITEM" }) do
-            local dlg = StaticPopupDialogs[key]
-            if dlg then
-                hooksecurefunc(dlg, "OnShow", function(s)
-                    if not s or IsSecret(s) or not (DB().autoFillDelete ~= false) or IsShiftKeyDown() or DynamicBags:IsYieldingSharedHooks() then return end
-                    local name = ""
-                    if type(s.GetName) == "function" then
-                        local okN, rawN = pcall(s.GetName, s)
-                        if okN and type(rawN) == "string" and not IsSecret(rawN) then name = rawN end
-                    end
-                    local eb = s.editBox or s.EditBox or (s.GetEditBox and s:GetEditBox()) or (name ~= "" and _G[name .. "EditBox"])
-                    if eb and DELETE_ITEM_CONFIRM_STRING then
-                        eb:SetText(DELETE_ITEM_CONFIRM_STRING)
-                        eb:ClearFocus()
-                    end
-                    local b1 = s.button1 or s.Button1 or (s.GetButton1 and s:GetButton1()) or (name ~= "" and _G[name .. "Button1"])
-                    if b1 and b1.Enable then
-                        b1:Enable()
-                    end
-                end)
-            end
-        end
-    end
+    self:EnsureSharedStaticPopupOnShowHook()
 end
 
 local NON_TRADEABLE_DIALOG_KEYS = {
@@ -11675,9 +11707,11 @@ function DynamicBags:SetupDecorNonTradeableConfirmHook()
     if not self._decorStaticPopupShowHooked and type(hooksecurefunc) == "function" and type(_G.StaticPopup_Show) == "function" then
         self._decorStaticPopupShowHooked = true
         hooksecurefunc("StaticPopup_Show", function(which)
+            if InCombatLockdown and InCombatLockdown() then return end
             if not U.IsDecorUseConfirmActive() then return end
             if not U.ScanAndConfirmDecorPopup(which) and C_Timer and C_Timer.After then
                 C_Timer.After(0, function()
+                    if InCombatLockdown and InCombatLockdown() then return end
                     if U.IsDecorUseConfirmActive() then
                         U.ScanAndConfirmDecorPopup(which)
                     end
@@ -11686,39 +11720,7 @@ function DynamicBags:SetupDecorNonTradeableConfirmHook()
         end)
     end
 
-    if not self._decorNonTradeableDlgHooked and type(StaticPopupDialogs) == "table" and type(hooksecurefunc) == "function" then
-        local dlg = StaticPopupDialogs["NON_TRADEABLE_ITEM"]
-        if dlg and type(dlg.OnShow) == "function" then
-            self._decorNonTradeableDlgHooked = true
-            hooksecurefunc(dlg, "OnShow", function(s)
-                if U.IsDecorUseConfirmActive() then
-                    U.ScanAndConfirmDecorPopup("NON_TRADEABLE_ITEM", s)
-                end
-            end)
-        end
-    end
-
-    if not self._decorStaticPopupOnShowHooked and type(hooksecurefunc) == "function" then
-        self._decorStaticPopupOnShowHooked = true
-        local function OnDecorStaticPopupShow(selfPopup)
-            if not selfPopup or IsSecret(selfPopup) or not U.IsDecorUseConfirmActive() then return end
-            local pWhich = (not IsSecret(selfPopup.which) and type(selfPopup.which) == "string") and selfPopup.which or nil
-            if not U.ScanAndConfirmDecorPopup(pWhich, selfPopup) and C_Timer and C_Timer.After then
-                C_Timer.After(0, function()
-                    if U.IsDecorUseConfirmActive() and selfPopup and selfPopup.IsShown and selfPopup:IsShown() then
-                        local w2 = (not IsSecret(selfPopup.which) and type(selfPopup.which) == "string") and selfPopup.which or pWhich
-                        U.ScanAndConfirmDecorPopup(w2, selfPopup)
-                    end
-                end)
-            end
-        end
-        if type(_G.StaticPopup_OnShow) == "function" then
-            hooksecurefunc("StaticPopup_OnShow", OnDecorStaticPopupShow)
-        end
-        if type(_G.StaticPopupMixin) == "table" and type(_G.StaticPopupMixin.OnShow) == "function" then
-            hooksecurefunc(_G.StaticPopupMixin, "OnShow", OnDecorStaticPopupShow)
-        end
-    end
+    self:EnsureSharedStaticPopupOnShowHook()
 end
 
 function U.AutoSellJunk()

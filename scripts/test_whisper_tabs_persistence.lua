@@ -717,13 +717,13 @@ RunTest("T2: Reparenting, Combat-Deferred Open, Re-Entrant Layout & Auto-Viewpor
     assertEqual(tabAlice:IsShown(), true, "Newly opened Alice whisper tab must be scrolled into visible viewport and shown")
     assertEqual(tabAlice:GetFrameLevel(), 22, "Newly opened Alice tab must be at level 22")
 
-    -- During combat: FCF_OpenTemporaryWindow leaves tab on ScrollFrameChild until PLAYER_REGEN_ENABLED
+    -- During combat: FCF_OpenTemporaryWindow leaves tab on ScrollFrameChild and defers layout until PLAYER_REGEN_ENABLED
     h.state.inCombat = true
     local cfBob = h.env.FCF_OpenTemporaryWindow("WHISPER", "Bob")
     local tabBob = h.env[cfBob:GetName() .. "Tab"]
     assertEqual(tabBob:GetParent(), h.env.GeneralDockManagerScrollFrameChild, "Must NOT call SetParent during combat lockdown")
     assertTrue(h.env.DynamicChat._pendingTabLayoutAfterCombat == true, "_pendingTabLayoutAfterCombat must be flagged in combat")
-    assertEqual(h.env.DynamicChat._pendingVisibleTabAfterCombat, cfBob, "_pendingVisibleTabAfterCombat must track combat-opened whisper tab")
+    assertTrue(h.env.DynamicChat._pendingChatPosAfterCombat == true, "_pendingChatPosAfterCombat must be flagged in combat")
 
     h.state.inCombat = false
     h.FireEvent("PLAYER_REGEN_ENABLED")
@@ -833,7 +833,7 @@ end)
 -- ============================================================================
 -- T4: Zero-Taint Restore (Out of Combat & Combat-Deferred) + Multi-Reload Retention
 -- ============================================================================
-RunTest("T4: Zero-Taint Restore (0 AddMessage Calls), Combat Deferral & Multi-Reload Retention", function()
+RunTest("T4: Zero-Taint Restore (0 FCF_OpenTemporaryWindow / 0 AddMessage Calls) & Multi-Reload Retention", function()
     local epoch = 1700000000
     local seedDB = {
         preserveChatHistory = true,
@@ -847,7 +847,8 @@ RunTest("T4: Zero-Taint Restore (0 AddMessage Calls), Combat Deferral & Multi-Re
         },
     }
 
-    -- Out of combat restore
+    -- Out of combat restore: never auto-reopens Blizzard temporary windows or calls AddMessage,
+    -- prunes expired entries, and preserves valid saved whisper lines for Copy Chat across reloads
     local h1 = CreateHarness({ withSuite = true, epochNow = epoch, initialDB = seedDB })
     h1.LoadModule("DynamicSuite")
     h1.FireEvent("ADDON_LOADED", "DynamicSuite")
@@ -855,11 +856,10 @@ RunTest("T4: Zero-Taint Restore (0 AddMessage Calls), Combat Deferral & Multi-Re
     h1.FireEvent("PLAYER_ENTERING_WORLD")
     h1.AdvanceTime(0.2)
 
-    assertEqual(#h1.calls.OpenTemporaryWindow, 2, "Exactly 2 valid saved whisper tabs reopened (expired skipped)")
-    assertEqual(h1.calls.OpenTemporaryWindow[1].chatTarget, "Alice", "First restored whisper tab is Alice")
-    assertEqual(h1.calls.OpenTemporaryWindow[2].chatTarget, "Bob", "Second restored whisper tab is Bob")
+    assertEqual(#h1.calls.OpenTemporaryWindow, 0, "Zero-taint: must NEVER auto-call FCF_OpenTemporaryWindow on login/reload")
     assertEqual(#h1.calls.AddMessage, 0, "Zero-taint: must NEVER call AddMessage() on live Blizzard frames")
     assertEqual(h1.env.SELECTED_DOCK_FRAME, h1.env.ChatFrame1, "Selected dock frame must remain on ChatFrame1 after restore")
+    assertEqual(#h1.env.DynamicChatDB.savedWhisperTabs, 2, "Expired whisper tab pruned while 2 valid entries remain")
 
     -- Reload again with 0 new messages -> previously saved lines must be retained
     h1.env.ReloadUI()
@@ -870,7 +870,7 @@ RunTest("T4: Zero-Taint Restore (0 AddMessage Calls), Combat Deferral & Multi-Re
     assertTrue(retainedAlice ~= nil, "Alice must remain in savedWhisperTabs across second reload")
     assertEqual(#retainedAlice.lines, 2, "Alice saved lines must be retained when no new messages arrived")
 
-    -- Combat-deferred restore
+    -- Combat restore: also 0 FCF_OpenTemporaryWindow and 0 AddMessage calls
     local h2 = CreateHarness({ withSuite = true, epochNow = epoch, initialDB = seedDB })
     h2.state.inCombat = true
     h2.LoadModule("DynamicSuite")
@@ -880,12 +880,10 @@ RunTest("T4: Zero-Taint Restore (0 AddMessage Calls), Combat Deferral & Multi-Re
     h2.AdvanceTime(0.2)
 
     assertEqual(#h2.calls.OpenTemporaryWindow, 0, "Must NOT call FCF_OpenTemporaryWindow during combat")
-    assertTrue(h2.env.DynamicChat._pendingWhisperTabRestoreAfterCombat == true, "Must flag _pendingWhisperTabRestoreAfterCombat in combat")
-
     h2.state.inCombat = false
     h2.FireEvent("PLAYER_REGEN_ENABLED")
-    assertEqual(#h2.calls.OpenTemporaryWindow, 2, "PLAYER_REGEN_ENABLED must reopen saved whisper tabs")
-    assertEqual(#h2.calls.AddMessage, 0, "Zero-taint: 0 AddMessage calls after combat-deferred restore")
+    assertEqual(#h2.calls.OpenTemporaryWindow, 0, "PLAYER_REGEN_ENABLED must also keep 0 FCF_OpenTemporaryWindow calls")
+    assertEqual(#h2.calls.AddMessage, 0, "Zero-taint: 0 AddMessage calls after combat end")
 end)
 
 -- ============================================================================
@@ -913,12 +911,10 @@ RunTest("T5: Middle-Click & Blizzard FCF_Close Remove Target from savedWhisperTa
     h.FireEvent("PLAYER_ENTERING_WORLD")
     h.AdvanceTime(0.2)
 
-    local cfAlice, cfBob = nil, nil
-    for _, cf in ipairs(h.env.GeneralDockManager.DOCKED_CHAT_FRAMES) do
-        if cf.chatTarget == "Alice" then cfAlice = cf end
-        if cf.chatTarget == "Bob" then cfBob = cf end
-    end
-    assertTrue(cfAlice and cfBob, "Restored Alice and Bob frames must exist")
+    -- Manually open Alice & Bob whisper tabs (simulating Blizzard opening them on whisper)
+    local cfAlice = h.env.FCF_OpenTemporaryWindow("WHISPER", "Alice")
+    local cfBob = h.env.FCF_OpenTemporaryWindow("WHISPER", "Bob")
+    assertTrue(cfAlice and cfBob, "Manually opened Alice and Bob frames must exist")
 
     -- Middle-Click Alice tab
     local tabAlice = h.env[cfAlice:GetName() .. "Tab"]
@@ -957,11 +953,9 @@ RunTest("T6: Copy Chat Modal Divider, Tab 4 Settings & Standalone Mode Parity", 
         h.FireEvent("PLAYER_ENTERING_WORLD")
         h.AdvanceTime(0.2)
 
-        local cfAlice = nil
-        for _, cf in ipairs(h.env.GeneralDockManager.DOCKED_CHAT_FRAMES) do
-            if cf.chatTarget == "Alice" then cfAlice = cf end
-        end
-        assertTrue(cfAlice ~= nil, addonFolder .. ": Restored Alice whisper frame must exist")
+        -- Manually open Alice whisper tab -> Copy Chat shows saved lines above divider and live line below
+        local cfAlice = h.env.FCF_OpenTemporaryWindow("WHISPER", "Alice")
+        assertTrue(cfAlice ~= nil, addonFolder .. ": Opened Alice whisper frame must exist")
 
         -- Simulate 1 live message in current session
         table.insert(cfAlice._messages, "[21:15] Alice: current session line")
@@ -976,6 +970,12 @@ RunTest("T6: Copy Chat Modal Divider, Tab 4 Settings & Standalone Mode Parity", 
         local pLive = txt:find("current session line", 1, true)
         assertTrue(p1 and p2 and pDiv and pLive, addonFolder .. ": Modal must contain saved lines, divider, and live line")
         assertTrue(p1 < p2 and p2 < pDiv and pDiv < pLive, addonFolder .. ": Saved lines must appear above divider and live line below")
+
+        -- ChatFrame1 Copy Chat also renders saved whisper history safely without reopening tabs
+        h.env.DynamicChat:ShowFullChatHistoryModal(h.env.ChatFrame1)
+        local cf1Txt = h.env.DynamicChatHistoryModal.editBox:GetText()
+        assertTrue(cf1Txt:find("--- Saved Whisper History (Alice) ---", 1, true) ~= nil, addonFolder .. ": ChatFrame1 Copy Chat includes saved whisper section")
+        assertTrue(cf1Txt:find("saved line 1", 1, true) ~= nil, addonFolder .. ": ChatFrame1 Copy Chat includes Alice saved whisper line")
 
         -- Verify Tab 4 controls exist (embed inside Suite or Standalone window)
         local parentFrame = h.env.CreateFrame("Frame", nil, h.env.UIParent)
@@ -1001,19 +1001,13 @@ RunTest("T6: Copy Chat Modal Divider, Tab 4 Settings & Standalone Mode Parity", 
                 clearBtn = w
             end
         end
-        assertTrue(keepCard ~= nil, addonFolder .. ": Tab 4 must contain 'Keep Whisper Tabs After Reload' card")
-        assertTrue(limitCard ~= nil, addonFolder .. ": Tab 4 must contain 'Whisper Tab Limit' card")
-        assertEqual(limitCard:IsShown(), true, addonFolder .. ": Whisper Tab Limit must be shown when enabled")
+        assertEqual(keepCard, nil, addonFolder .. ": Tab 4 must NOT contain 'Keep Whisper Tabs After Reload' (removed for zero-taint)")
+        assertEqual(limitCard, nil, addonFolder .. ": Tab 4 must NOT contain 'Whisper Tab Limit' (removed for zero-taint)")
         assertTrue(clearBtn ~= nil, addonFolder .. ": Clear History button must exist")
 
         -- Clear History wipes savedWhisperTabs
         clearBtn:GetScript("OnClick")(clearBtn, "LeftButton")
         assertEqual(#h.env.DynamicChatDB.savedWhisperTabs, 0, addonFolder .. ": Clear History must wipe savedWhisperTabs")
-
-        -- Toggling 'Keep Whisper Tabs After Reload' Off hides 'Whisper Tab Limit'
-        h.env.DynamicChatDB.preserveWhisperTabs = false
-        h.env.DynamicChat:RefreshConfigUI()
-        assertEqual(limitCard:IsShown(), false, addonFolder .. ": Whisper Tab Limit must hide when disabled")
     end
 
     VerifyMode(true, "DynamicSuite")
@@ -1057,23 +1051,32 @@ RunTest("T7: Zero Direct EditBox HookScript('OnTextChanged') & hooksecurefunc /w
             end
         end
 
-        -- Verify /ww still converts on normal non-secret SAY EditBox via hooksecurefunc post-hooks
+        -- Verify /ww converts on normal non-secret SAY EditBox via isolated DC_NS._wwWatcherFrame (0 EditBox mixin hooks)
         h.state.targetName = "Friend-Frostmourne"
         local eb1 = h.env.ChatFrame1EditBox
         eb1:SetAttribute("chatType", "SAY")
         eb1:SetAttribute("tellTarget", nil)
+        h.env.GetCurrentKeyBoardFocus = function() return eb1 end
+        h.env.EventRegistry:TriggerEvent("ChatFrame.OnEditBoxFocusGained", eb1)
         eb1:SetText("/ww ")
-        h.env.ChatEdit_OnSpacePressed(eb1)
-        assertEqual(eb1:GetAttribute("chatType"), "WHISPER", addonFolder .. ": /ww space post-hook must switch SAY to WHISPER")
-        assertEqual(eb1:GetAttribute("tellTarget"), "Friend-Frostmourne", addonFolder .. ": /ww space post-hook must set friendly tellTarget")
+        local wf = nil
+        for _, w in ipairs(h.createdWidgets) do
+            if w._targetEB == eb1 and w:GetScript("OnUpdate") then wf = w; break end
+        end
+        assertTrue(wf ~= nil, addonFolder .. ": External _wwWatcherFrame must attach OnUpdate when EditBox gains focus")
+        wf:GetScript("OnUpdate")(wf, 0.05)
+        assertEqual(eb1:GetAttribute("chatType"), "WHISPER", addonFolder .. ": /ww space via external watcher must switch SAY to WHISPER")
+        assertEqual(eb1:GetAttribute("tellTarget"), "Friend-Frostmourne", addonFolder .. ": /ww space via external watcher must set friendly tellTarget")
 
-        -- Verify ChatFrameEditBoxMixin.OnTextChanged post-hook also converts '/ww hi'
+        -- Verify external watcher also converts '/ww hello'
         eb1:SetAttribute("chatType", "SAY")
         eb1:SetAttribute("tellTarget", nil)
         eb1:SetText("/ww hello")
-        h.env.ChatFrameEditBoxMixin.OnTextChanged(eb1)
-        assertEqual(eb1:GetAttribute("chatType"), "WHISPER", addonFolder .. ": Mixin OnTextChanged post-hook must convert /ww")
+        wf:GetScript("OnUpdate")(wf, 0.05)
+        assertEqual(eb1:GetAttribute("chatType"), "WHISPER", addonFolder .. ": External watcher must convert /ww")
         assertEqual(eb1:GetText(), "hello", addonFolder .. ": /ww conversion must preserve remainder text")
+        h.env.EventRegistry:TriggerEvent("ChatFrame.OnEditBoxFocusLost", eb1)
+        h.env.GetCurrentKeyBoardFocus = function() return nil end
     end
 
     VerifyMode(true, "DynamicSuite")
@@ -1450,12 +1453,10 @@ RunTest("T11: Clickable Saved Whisper History Hint (Empty Restored Tab, Copy Cha
         h.FireEvent("PLAYER_ENTERING_WORLD")
         h.AdvanceTime(0.2)
 
-        local cfAlice, cfBob = nil, nil
-        for _, cf in ipairs(h.env.GeneralDockManager.DOCKED_CHAT_FRAMES) do
-            if cf.chatTarget == "Alice" then cfAlice = cf
-            elseif cf.chatTarget == "Bob" then cfBob = cf end
-        end
-        assertTrue(cfAlice ~= nil and cfBob ~= nil, addonFolder .. ": Restored Alice and Bob whisper frames must exist")
+        local cfAlice = h.env.FCF_OpenTemporaryWindow("WHISPER", "Alice")
+        local cfBob = h.env.FCF_OpenTemporaryWindow("WHISPER", "Bob")
+        h.env.FCF_SelectDockFrame(h.env.ChatFrame1)
+        assertTrue(cfAlice ~= nil and cfBob ~= nil, addonFolder .. ": Opened Alice and Bob whisper frames must exist")
 
         -- Still on General tab (ChatFrame1) -> hint must not be shown
         local hint = h.env.DynamicChatWhisperHistoryHint
@@ -1498,9 +1499,11 @@ RunTest("T11: Clickable Saved Whisper History Hint (Empty Restored Tab, Copy Cha
         assertTrue(modalTxt:find("saved line 2", 1, true) ~= nil, addonFolder .. ": Copy Chat modal must include Alice's saved line 2")
         assertTrue(modalTxt:find("--- Saved From Previous Session ---", 1, true) ~= nil, addonFolder .. ": Copy Chat modal must include previous session divider")
 
-        -- (c) Receiving a live message via AddMessage hides hint immediately
+        -- (c) Receiving a live whisper message hides hint cleanly without AddMessage instance hooks
         cfAlice:AddMessage("[21:20] Alice: hello live!")
-        assertEqual(hint:IsShown(), false, addonFolder .. ": Live AddMessage on selected whisper tab must hide hint immediately")
+        h.FireEvent("CHAT_MSG_WHISPER", "hello live!", "Alice")
+        h.AdvanceTime(0)
+        assertEqual(hint:IsShown(), false, addonFolder .. ": Live whisper message on selected whisper tab must hide hint")
 
         -- Switching back to General hides hint on empty Bob tab
         h.env.FCF_SelectDockFrame(cfBob)

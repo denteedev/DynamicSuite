@@ -979,12 +979,50 @@ local function AuditChatInvariantAndTooltipPostCalls(fileSpecs)
         local codeOnly = StripCommentsAndStrings(spec.src)
         local lines = SplitLines(codeOnly)
         local isChatFile = (spec.name:find("Chat", 1, true) ~= nil)
+        local isFPSFile = (spec.name:find("FPS", 1, true) ~= nil)
+        local rawLines = SplitLines(spec.src)
 
         local inTooltipPostCall = false
         local postCallDepth = 0
 
         for idx, ln in ipairs(lines) do
+            local rawLn = rawLines[idx] or ""
+            -- (5d) Never hook StaticPopupDialogs[key] or dlg.OnShow inside StaticPopupDialogs
+            if ln:match("hooksecurefunc%s*%(%s*StaticPopupDialogs")
+                or (rawLn:match('hooksecurefunc%s*%(%s*dlg%s*,%s*["\']OnShow["\']') and not rawLn:match("^%s*%-%-")) then
+                violations[#violations + 1] = string.format(
+                    "[Check5d StaticPopupDialogs Hook] %s:%d -> direct hooksecurefunc on StaticPopupDialogs (use StaticPopup_OnShow / StaticPopupMixin.OnShow)",
+                    spec.name, idx
+                )
+            end
+            if isFPSFile then
+                if ln:match("UIErrorsFrame%s*%.%s*UnregisterEvent") or ln:match("UIErrorsFrame%s*:%s*UnregisterEvent") then
+                    violations[#violations + 1] = string.format(
+                        "[Check5e FPS UIErrorsFrame Hijack] %s:%d -> DynamicFPS must not unregister UI_ERROR_MESSAGE from UIErrorsFrame",
+                        spec.name, idx
+                    )
+                end
+            end
             if isChatFile then
+                if (rawLn:match('hooksecurefunc%s*%(%s*cf%s*,%s*["\']AddMessage["\']')
+                    or rawLn:match('hooksecurefunc%s*%(%s*curEB%s*,%s*["\']SetPoint["\']')
+                    or ln:match("ChatFrameEditBoxMixin")
+                    or ln:match("ChatFrameEditBoxBaseMixin"))
+                    and not rawLn:match("^%s*%-%-") then
+                    violations[#violations + 1] = string.format(
+                        "[Check5f Chat Instance/Mixin Hook] %s:%d -> forbidden instance AddMessage/SetPoint or EditBoxMixin hook in DynamicChat",
+                        spec.name, idx
+                    )
+                end
+                if (rawLn:match("FCF_OpenTemporaryWindow%s*%(") or rawLn:match("FCF_OpenTemporaryWindow%s*,"))
+                    and not rawLn:match("^%s*%-%-")
+                    and not rawLn:match("hooksecurefunc%s*%(")
+                    and not rawLn:match("type%s*%(") then
+                    violations[#violations + 1] = string.format(
+                        "[Check5g Chat FCF_OpenTemporaryWindow] %s:%d -> direct FCF_OpenTemporaryWindow call taints Blizzard CHAT_FRAMES/HistoryKeeper",
+                        spec.name, idx
+                    )
+                end
                 -- (5a) Never call SetClampedToScreen(true) on Blizzard chat frames/backgrounds/editboxes
                 local clampObj = ln:match("([%a_][%w_%.]*)%s*:%s*SetClampedToScreen%s*%(%s*true%s*%)")
                     or ln:match("pcall%s*%(%s*([%a_][%w_%.]*)%.SetClampedToScreen%s*,%s*[%a_][%w_%.]*%s*,%s*true%s*%)")
@@ -1262,6 +1300,42 @@ local function RunSelfTests()
                 src = "TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip)\n  tooltip:Show()\nend)\n",
             },
             expectSub = "Check5c TooltipPostCall Sync Show",
+        },
+        {
+            name = "Catches hooksecurefunc on StaticPopupDialogs table",
+            fn = AuditChatInvariantAndTooltipPostCalls,
+            spec = {
+                name = "SyntheticBagsPopup.lua",
+                src = "local dlg = StaticPopupDialogs['NON_TRADEABLE_ITEM']\nhooksecurefunc(dlg, 'OnShow', function() end)\n",
+            },
+            expectSub = "Check5d StaticPopupDialogs Hook",
+        },
+        {
+            name = "Catches DynamicFPS UIErrorsFrame UnregisterEvent",
+            fn = AuditChatInvariantAndTooltipPostCalls,
+            spec = {
+                name = "SyntheticFPS.lua",
+                src = "pcall(UIErrorsFrame.UnregisterEvent, UIErrorsFrame, 'UI_ERROR_MESSAGE')\n",
+            },
+            expectSub = "Check5e FPS UIErrorsFrame Hijack",
+        },
+        {
+            name = "Catches DynamicChat ChatFrameEditBoxMixin hook",
+            fn = AuditChatInvariantAndTooltipPostCalls,
+            spec = {
+                name = "SyntheticChatMixin.lua",
+                src = "hooksecurefunc(_G.ChatFrameEditBoxMixin, 'OnTextChanged', function() end)\n",
+            },
+            expectSub = "Check5f Chat Instance/Mixin Hook",
+        },
+        {
+            name = "Catches direct FCF_OpenTemporaryWindow call in DynamicChat",
+            fn = AuditChatInvariantAndTooltipPostCalls,
+            spec = {
+                name = "SyntheticChatTemp.lua",
+                src = "pcall(_G.FCF_OpenTemporaryWindow, 'WHISPER', 'Alice')\n",
+            },
+            expectSub = "Check5g Chat FCF_OpenTemporaryWindow",
         },
     }
 

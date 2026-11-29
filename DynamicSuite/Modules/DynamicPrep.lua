@@ -6641,8 +6641,11 @@ function DynamicPrep:UpdateDeathDialogButtonState(forceRestore)
     end
     for i = 1, 4 do
         local popup = _G["StaticPopup" .. i]
-        if popup and (popup.which == "DEATH" or popup.which == "DEATH_PVP" or popup._dpHoldCtrlTextApplied) then
-            ApplyDeathPopupReleaseLock(popup, forceRestore == true)
+        if popup and not _IsSecret(popup) then
+            local pWhich = (not _IsSecret(popup.which) and type(popup.which) == "string") and popup.which or nil
+            if pWhich == "DEATH" or pWhich == "DEATH_PVP" or DP_NS._deathPopupCtrlApplied[popup] then
+                ApplyDeathPopupReleaseLock(popup, forceRestore == true)
+            end
         end
     end
 end
@@ -15861,7 +15864,7 @@ function DynamicPrep:GetUnitClassColoredName(unit, fallbackName, fallbackClassFi
             end
         end
     end
-    rawName = (type(rawName) == "string" and rawName ~= "") and rawName:gsub("%-.+$", "") or "Ally"
+    rawName = (not _IsSecret(rawName) and type(rawName) == "string" and rawName ~= "") and rawName:gsub("%-.+$", "") or "Ally"
     local hex = "38BDF8"
     if classFile and RAID_CLASS_COLORS and RAID_CLASS_COLORS[classFile] then
         local c = RAID_CLASS_COLORS[classFile]

@@ -1643,7 +1643,7 @@ RunTest("T9: DynamicChat opt-in inline history replay (default off, combat skip,
         env.DynamicChat:RestoreChatHistorySnapshot()
         assertEqual(cf1._addCalls, 0, "Default replayChatHistoryInline=false must NEVER call ChatFrame1:AddMessage")
         assertEqual(cfBN._addCalls, 0, "Temporary BN_WHISPER frame must NEVER receive AddMessage")
-        assertEqual(env.DynamicChat._chatHistoryReplayedInline, nil, "Default off does not mark _chatHistoryReplayedInline")
+        assertEqual(env.DynamicChat._chatHistoryReplayedInline, false, "Default off keeps _chatHistoryReplayedInline false")
 
         env.DynamicChat:ShowFullChatHistoryModal(cf1)
         local modal = env.DynamicChatHistoryModal
@@ -1653,59 +1653,50 @@ RunTest("T9: DynamicChat opt-in inline history replay (default off, combat skip,
         assertTrue(txt:find("--- Saved From Previous Session ---", 1, true) ~= nil, "Default Copy Chat includes saved-session divider")
     end
 
-    -- (2) Enabled: skips in combat, replays once out of combat with 1 dimmed divider, zero SetMaxLines/ScrollToBottom,
-    --     strips dividers on SaveChatHistorySnapshot, and does NOT duplicate lines in Copy Chat
+    -- (2) Legacy profile with replayChatHistoryInline=true & preserveWhisperTabs=true:
+    --     EnsureDB migrates both to false non-destructively (savedChatHistory intact),
+    --     RestoreChatHistorySnapshot NEVER calls ChatFrame1:AddMessage / SetMaxLines / ScrollToBottom,
+    --     SaveChatHistorySnapshot strips dividers, and Copy Chat shows saved + live lines without duplication
     do
         local env, state, cf1, cfBN = BuildHistoryHarness(true, {
             { t = sampleSaved[1].t, r = sampleSaved[1].r, g = sampleSaved[1].g, b = sampleSaved[1].b },
             { t = sampleSaved[2].t, r = sampleSaved[2].r, g = sampleSaved[2].g, b = sampleSaved[2].b },
         })
+        assertEqual(env.DynamicChatDB.replayChatHistoryInline, false, "Legacy replayChatHistoryInline=true migrated to false")
+        assertEqual(env.DynamicChatDB.preserveWhisperTabs, false, "Legacy preserveWhisperTabs=true migrated to false")
+        assertEqual(#env.DynamicChatDB.savedChatHistory, 2, "Saved history preserved non-destructively during migration")
 
-        -- In combat: must skip replay cleanly
         state.inCombat = true
         env.DynamicChat:RestoreChatHistorySnapshot()
-        assertEqual(cf1._addCalls, 0, "In combat: RestoreChatHistorySnapshot must skip inline replay")
-        assertTrue(not env.DynamicChat._chatHistoryReplayedInline, "In combat skip leaves _chatHistoryReplayedInline unset")
+        assertEqual(cf1._addCalls, 0, "In combat: RestoreChatHistorySnapshot must never call AddMessage")
 
-        -- Out of combat: replays saved lines once with dimmed colours + single divider
         state.inCombat = false
         env.DynamicChat:RestoreChatHistorySnapshot()
-        assertEqual(cf1._addCalls, 3, "Out of combat: replays 2 saved lines + 1 '--- Previous Session ---' divider")
-        assertEqual(cf1._messages[1].text, sampleSaved[1].t, "Replayed line 1 matches saved message")
-        assertTrue(cf1._messages[1].b < sampleSaved[1].b, "Replayed line 1 colour is dimmed cleanly")
-        assertEqual(cf1._messages[2].text, sampleSaved[2].t, "Replayed line 2 matches saved message")
-        assertEqual(cf1._messages[3].text, "--- Previous Session ---", "Single muted previous-session divider appended at end")
-        assertEqual(cf1._setMaxLinesCalls, 0, "Inline replay must NEVER call SetMaxLines()")
-        assertEqual(cf1._scrollToBottomCalls, 0, "Inline replay must NEVER call ScrollToBottom()")
-        assertEqual(cfBN._addCalls, 0, "Inline replay must NEVER touch temporary BN_WHISPER frame")
-        assertEqual(env.DynamicChat._chatHistoryReplayedInline, true, "_chatHistoryReplayedInline guard set after replay")
-
-        -- Calling RestoreChatHistorySnapshot a second time in the same session does NOT replay again
-        env.DynamicChat:RestoreChatHistorySnapshot()
-        assertEqual(cf1._addCalls, 3, "Second RestoreChatHistorySnapshot call in same session must not replay again")
+        assertEqual(cf1._addCalls, 0, "Out of combat: RestoreChatHistorySnapshot must NEVER call ChatFrame1:AddMessage (zero-taint)")
+        assertEqual(cf1._setMaxLinesCalls, 0, "Restore must NEVER call SetMaxLines()")
+        assertEqual(cf1._scrollToBottomCalls, 0, "Restore must NEVER call ScrollToBottom()")
+        assertEqual(cfBN._addCalls, 0, "Restore must NEVER touch temporary BN_WHISPER frame")
+        assertEqual(env.DynamicChat._chatHistoryReplayedInline, false, "_chatHistoryReplayedInline remains false")
 
         -- (3) SaveChatHistorySnapshot strips '--- Previous Session ---' and 'Chat History Restored' dividers
+        cf1:AddMessage("--- Previous Session ---", 0.5, 0.5, 0.5)
         cf1:AddMessage("Chat History Restored", 0.5, 0.5, 0.5)
         cf1:AddMessage("[10:05] [Party] DPS: Let's pull!", 0.67, 0.67, 1.0)
         env.DynamicChat:SaveChatHistorySnapshot()
         local saved = env.DynamicChatDB.savedChatHistory
-        assertEqual(#saved, 3, "SaveChatHistorySnapshot saves 3 real messages and strips both divider types")
+        assertEqual(#saved, 1, "SaveChatHistorySnapshot saves 1 real message and strips both divider types")
         for _, entry in ipairs(saved) do
             assertTrue(entry.t:find("--- Previous Session ---", 1, true) == nil, "Saved history never retains '--- Previous Session ---' divider")
             assertTrue(entry.t:find("Chat History Restored", 1, true) == nil, "Saved history never retains 'Chat History Restored' divider")
         end
 
-        -- (4) ShowFullChatHistoryModal does NOT duplicate already-replayed lines for ChatFrame1
+        -- (4) ShowFullChatHistoryModal displays saved history + live line cleanly
         env.DynamicChat:ShowFullChatHistoryModal(cf1)
         local modal = env.DynamicChatHistoryModal
         local modalText = modal.editBox:GetText()
-        local _, countReady = modalText:gsub("Ready check!", "")
-        local _, countOnMyWay = modalText:gsub("On my way!", "")
         local _, countPull = modalText:gsub("Let's pull!", "")
-        assertEqual(countReady, 1, "Copy Chat shows replayed line 1 exactly once (no duplication)")
-        assertEqual(countOnMyWay, 1, "Copy Chat shows replayed line 2 exactly once (no duplication)")
-        assertEqual(countPull, 1, "Copy Chat shows new live session line once")
-        assertTrue(modalText:find("--- Saved From Previous Session ---", 1, true) == nil, "Copy Chat omits duplicate saved-session header when already replayed inline")
+        assertTrue(countPull >= 1, "Copy Chat includes live session line")
+        assertTrue(modalText:find("--- Saved From Previous Session ---", 1, true) ~= nil, "Copy Chat shows saved-session header cleanly")
     end
 end)
 
@@ -1923,16 +1914,15 @@ RunTest("T11: DynamicFPS and DynamicPrep never pass secret UI_ERROR_MESSAGE stri
     assertEqual(#addedMessages, 1, "Non-spam error forwarded exactly once without DynamicFPS/DynamicPrep double-posting")
     assertEqual(addedMessages[1], "Your bags are full.", "Forwarded error text matches")
 
-    -- (d) Disabling DynamicPrep's text filter hands back cleanly to DynamicFPS without breaking secret protection
+    -- (d) Disabling DynamicPrep's text filter hands UIErrorsFrame back to Blizzard; DynamicFPS leaves UIErrorsFrame untouched
     env.DynamicPrepDB.errorFilterEnabled = false
     env.DynamicPrep:SyncErrorFilterState(false)
+    assertTrue(env.UIErrorsFrame._events["UI_ERROR_MESSAGE"] == true, "UIErrorsFrame re-registers UI_ERROR_MESSAGE when DynamicPrep filter is disabled")
     addedMessages = {}
     state.FireEvent("UI_ERROR_MESSAGE", 50, MakeSecret("raid-secret-fps-only"))
-    assertEqual(#addedMessages, 0, "DynamicFPS alone never forwards secret UI_ERROR_MESSAGE strings")
-    state.FireEvent("UI_ERROR_MESSAGE", 50, "Ability is not ready yet.")
-    assertEqual(#addedMessages, 0, "DynamicFPS alone still suppresses non-secret combat spam")
+    assertEqual(#addedMessages, 0, "DynamicFPS never forwards secret UI_ERROR_MESSAGE strings into UIErrorsFrame:AddMessage")
     state.FireEvent("UI_ERROR_MESSAGE", 99, "Target is too far away.")
-    assertEqual(#addedMessages, 1, "DynamicFPS alone forwards non-secret non-spam error cleanly")
+    assertEqual(#addedMessages, 0, "DynamicFPS MUTE_SPEECH_ONLY never proxies UIErrorsFrame:AddMessage")
 
     -- (e) Static guards: no un-pcalled UIErrorsFrame:AddMessage or tainted uef.OnEvent; no UpdateVisibleLines hook on ChatFrame
     local function ReadSrc(p)
@@ -1947,6 +1937,126 @@ RunTest("T11: DynamicFPS and DynamicPrep never pass secret UI_ERROR_MESSAGE stri
     assertEqual(fpsSrc:find("UIErrorsFrame:AddMessage(", 1, true), nil, "DynamicFPS must not call UIErrorsFrame:AddMessage un-pcalled")
     assertEqual(prepSrc:find('uef.OnEvent, uef, "UI_ERROR_MESSAGE"', 1, true), nil, "DynamicPrep must not call tainted UIErrorsFrame:OnEvent")
     assertEqual(chatSrc:find('"UpdateVisibleLines"', 1, true), nil, "DynamicChat must not hook ScrollingMessageFrameMixin UpdateVisibleLines")
+end)
+
+-- ============================================================================
+-- T12: Raid & Chat Zero-Taint Hardening (ChatFrame1, EditBox, StaticPopupDialogs, DynamicFPS)
+-- ============================================================================
+RunTest("T12: Zero instance keys on ChatFrame1/EditBox, default typography no-op, StaticPopupDialogs clean, FPS/BossBanner safe", function()
+    local env, state, MakeWidget = CreateBaseEnv()
+    local sharedTbl = {}
+
+    local gdm = MakeWidget("Frame", "GeneralDockManager", env.UIParent)
+    gdm.DOCKED_CHAT_FRAMES = {}
+    env.GeneralDockManager = gdm
+
+    local cf1 = MakeWidget("ScrollingMessageFrame", "ChatFrame1", env.UIParent)
+    cf1:Show()
+    cf1.isDocked = 1
+    cf1.isLocked = true
+    cf1.FontStringContainer = MakeWidget("Frame", nil, cf1)
+    cf1.GetID = function() return 1 end
+    local setFadingCalls, setTimeVisibleCalls, setSpacingCalls, setFontCalls = 0, 0, 0, 0
+    cf1.GetFont = function() return "Fonts\\FRIZQT__.TTF", 12, "OUTLINE" end
+    cf1.SetFont = function() setFontCalls = setFontCalls + 1 end
+    cf1.GetFading = function() return true end
+    cf1.SetFading = function() setFadingCalls = setFadingCalls + 1 end
+    cf1.GetTimeVisible = function() return 120 end
+    cf1.SetTimeVisible = function() setTimeVisibleCalls = setTimeVisibleCalls + 1 end
+    cf1.GetSpacing = function() return 0 end
+    cf1.SetSpacing = function() setSpacingCalls = setSpacingCalls + 1 end
+    table.insert(gdm.DOCKED_CHAT_FRAMES, cf1)
+    env.SELECTED_DOCK_FRAME = cf1
+    env.SELECTED_CHAT_FRAME = cf1
+
+    local tab1 = MakeWidget("Button", "ChatFrame1Tab", gdm)
+    tab1:Show()
+    tab1.Text = tab1:CreateFontString()
+    tab1.Text:SetText("General")
+
+    local eb1 = MakeWidget("EditBox", "ChatFrame1EditBox", env.UIParent)
+    eb1:Show()
+    eb1.chatFrame = cf1
+
+    -- Snapshot initial keys on cf1 and eb1 before loading DynamicChat
+    local initCF1Keys, initEB1Keys = {}, {}
+    for k in pairs(cf1) do initCF1Keys[k] = true end
+    for k in pairs(eb1) do initEB1Keys[k] = true end
+
+    local origAddMessage = cf1.AddMessage
+    local origSetPoint = cf1.SetPoint
+    local origEBSetPoint = eb1.SetPoint
+
+    local staticPopupOnShowHooks = 0
+    env.StaticPopup_OnShow = function() end
+    env.StaticPopupMixin = { OnShow = function() end }
+    env.StaticPopupDialogs = {
+        DELETE_GOOD_ITEM = { OnShow = function() end },
+        NON_TRADEABLE_ITEM = { OnShow = function() end },
+    }
+    local origDeleteDlgOnShow = env.StaticPopupDialogs.DELETE_GOOD_ITEM.OnShow
+    local origDecorDlgOnShow = env.StaticPopupDialogs.NON_TRADEABLE_ITEM.OnShow
+
+    env.DELETE_ITEM_CONFIRM_STRING = "DELETE"
+    local delPopup = MakeWidget("Frame", "StaticPopup1", env.UIParent)
+    delPopup:Show()
+    delPopup.which = "DELETE_GOOD_ITEM"
+    delPopup.editBox = MakeWidget("EditBox", "StaticPopup1EditBox", delPopup)
+    delPopup.button1 = MakeWidget("Button", "StaticPopup1Button1", delPopup)
+    delPopup.button1.enabled = false
+    delPopup.button1.Enable = function(self) self.enabled = true end
+
+    local uefUnregCalls = 0
+    env.UIErrorsFrame = MakeWidget("Frame", "UIErrorsFrame", env.UIParent)
+    env.UIErrorsFrame.UnregisterEvent = function() uefUnregCalls = uefUnregCalls + 1 end
+    env.UIErrorsFrame.RegisterEvent = function() end
+
+    local bannerHides = 0
+    env.BossBanner = MakeWidget("Frame", "BossBanner", env.UIParent)
+    env.BossBanner:Show()
+    env.BossBanner.Hide = function() bannerHides = bannerHides + 1 end
+
+    env.DynamicChatDB = { enableSleekChatSkin = true, chatFontKey = "BLIZZ_FRIZQT", chatFontSize = 12, chatFontOutline = "OUTLINE" }
+    env.DynamicFPSDB = { enabled = true, declutterAudioMode = "MUTE_ALL" }
+
+    LoadChunk(CORE_PATH, env, "DynamicSuite", sharedTbl)
+    LoadChunk(CHAT_PATH, env, "DynamicSuite", sharedTbl)
+    LoadChunk("DynamicSuite/Modules/DynamicBags.lua", env, "DynamicSuite", sharedTbl)
+    LoadChunk("DynamicSuite/Modules/DynamicFPS.lua", env, "DynamicSuite", sharedTbl)
+
+    state.FireEvent("ADDON_LOADED", "DynamicSuite")
+    state.FireEvent("PLAYER_LOGIN")
+    state.FireEvent("PLAYER_ENTERING_WORLD", true, false)
+
+    -- 1. Zero instance hooks or Lua keys written onto ChatFrame1 / ChatFrame1EditBox
+    assertEqual(cf1.AddMessage, origAddMessage, "ChatFrame1.AddMessage must remain untouched")
+    assertEqual(cf1.SetPoint, origSetPoint, "ChatFrame1.SetPoint must remain untouched")
+    assertEqual(eb1.SetPoint, origEBSetPoint, "ChatFrame1EditBox.SetPoint must remain untouched")
+    for k in pairs(cf1) do
+        assertTrue(initCF1Keys[k] == true, "No new Lua key written onto ChatFrame1: " .. tostring(k))
+    end
+    for k in pairs(eb1) do
+        assertTrue(initEB1Keys[k] == true, "No new Lua key written onto ChatFrame1EditBox: " .. tostring(k))
+    end
+
+    -- 2. Default typography skips SetFading, SetTimeVisible, SetSpacing, and matching SetFont
+    assertEqual(setFadingCalls, 0, "Default ApplyChatFrameTypography skips SetFading on ChatFrame1")
+    assertEqual(setTimeVisibleCalls, 0, "Default ApplyChatFrameTypography skips SetTimeVisible on ChatFrame1")
+    assertEqual(setSpacingCalls, 0, "Default ApplyChatFrameTypography skips SetSpacing on ChatFrame1")
+    assertEqual(setFontCalls, 0, "ApplyChatFrameTypography skips SetFont when font already matches")
+
+    -- 3. DynamicBags does not mutate StaticPopupDialogs, and fills DELETE_GOOD_ITEM via StaticPopup_OnShow
+    assertEqual(env.StaticPopupDialogs.DELETE_GOOD_ITEM.OnShow, origDeleteDlgOnShow, "StaticPopupDialogs.DELETE_GOOD_ITEM.OnShow untouched")
+    assertEqual(env.StaticPopupDialogs.NON_TRADEABLE_ITEM.OnShow, origDecorDlgOnShow, "StaticPopupDialogs.NON_TRADEABLE_ITEM.OnShow untouched")
+    env.StaticPopup_OnShow(delPopup)
+    assertEqual(delPopup.editBox:GetText(), "DELETE", "StaticPopup_OnShow auto-fills DELETE_GOOD_ITEM")
+    assertEqual(delPopup.button1.enabled, true, "StaticPopup_OnShow enables button1 for DELETE_GOOD_ITEM")
+
+    -- 4. DynamicFPS leaves UIErrorsFrame untouched and BossBanner hook is combat-safe
+    assertEqual(uefUnregCalls, 0, "DynamicFPS never calls UIErrorsFrame:UnregisterEvent")
+    state.inCombat = true
+    env.BossBanner:GetScript("OnShow")(env.BossBanner)
+    assertEqual(bannerHides, 0, "BossBanner OnShow does not hide during InCombatLockdown")
 end)
 
 print(string.format("\nSummary: %d passed, %d failed", passed, failed))

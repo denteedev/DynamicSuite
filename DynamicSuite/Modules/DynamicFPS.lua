@@ -1777,78 +1777,25 @@ local function IsSpamCombatError(msg)
     return false
 end
 
-local errorFilterFrame = CreateFrame("Frame")
-local errorFilterHooked = false
 local bossBannerHooked = false
 
 local function ApplyDeclutterAudioSetting()
     EnsureDBInitialized()
-    if not DynamicFPSDB.enabled or IsYieldingSharedHooks() then
-        SafeSetCVar("Sound_EnableErrorSpeech", 1)
-        if UIErrorsFrame and errorFilterHooked then
-            errorFilterHooked = false
-            errorFilterFrame:UnregisterEvent("UI_ERROR_MESSAGE")
-            if not (_G.DynamicPrep and _G.DynamicPrep._errorFilterHooked == true) then
-                pcall(UIErrorsFrame.RegisterEvent, UIErrorsFrame, "UI_ERROR_MESSAGE")
-            end
-        end
-        return
+    local shouldMuteSpeech = false
+    if DynamicFPSDB.enabled and not IsYieldingSharedHooks() then
+        local mode = DynamicFPSDB.declutterAudioMode or "MUTE_SPEECH_ONLY"
+        shouldMuteSpeech = (mode == "MUTE_ALL" or mode == "MUTE_SPEECH_ONLY")
     end
-    local mode = DynamicFPSDB.declutterAudioMode or "MUTE_SPEECH_ONLY"
-    local muteSpeech = (mode == "MUTE_ALL" or mode == "MUTE_SPEECH_ONLY")
 
-    if muteSpeech then
-        SafeSetCVar("Sound_EnableErrorSpeech", 0)
-        local prepOwnsFilter = (_G.DynamicPrep and _G.DynamicPrep._errorFilterHooked == true) and true or false
-        if prepOwnsFilter then
-            if errorFilterHooked then
-                errorFilterHooked = false
-                errorFilterFrame:UnregisterEvent("UI_ERROR_MESSAGE")
-            end
-        elseif UIErrorsFrame and not errorFilterHooked then
-            errorFilterHooked = true
-            pcall(UIErrorsFrame.UnregisterEvent, UIErrorsFrame, "UI_ERROR_MESSAGE")
-            errorFilterFrame:RegisterEvent("UI_ERROR_MESSAGE")
-            errorFilterFrame:SetScript("OnEvent", function(_, _, errorType, message)
-                if _G.DynamicPrep and _G.DynamicPrep._errorFilterHooked == true then
-                    return
-                end
-                -- Retail 12.1.5 / 12.1.7 Zero-Taint Guard:
-                -- Never pass secret UI_ERROR_MESSAGE strings into Blizzard's UIErrorsFrame:AddMessage from
-                -- tainted addon execution (throws 'attempt to perform string conversion on a secret string value').
-                if _IsSecret(errorType) or _IsSecret(message) or type(message) ~= "string" or message == "" then
-                    return
-                end
-                local curMode = DynamicFPSDB and DynamicFPSDB.declutterAudioMode or "MUTE_SPEECH_ONLY"
-                local curMute = (curMode == "MUTE_ALL" or curMode == "MUTE_SPEECH_ONLY")
-                if not curMute or not IsSpamCombatError(message) then
-                    if UIErrorsFrame and type(UIErrorsFrame.AddMessage) == "function" then
-                        local r, g, b = 1.0, 0.1, 0.1
-                        if GetGameMessageInfo and errorType ~= nil then
-                            local okG, _, _, _, cr, cg, cb = pcall(GetGameMessageInfo, errorType)
-                            if okG and cr and cg and cb and not _IsSecret(cr) and not _IsSecret(cg) and not _IsSecret(cb) then
-                                r, g, b = cr, cg, cb
-                            end
-                        end
-                        pcall(UIErrorsFrame.AddMessage, UIErrorsFrame, message, r, g, b, 1.0)
-                    end
-                end
-            end)
-        end
-    else
-        SafeSetCVar("Sound_EnableErrorSpeech", 1)
-        if UIErrorsFrame and errorFilterHooked then
-            errorFilterHooked = false
-            errorFilterFrame:UnregisterEvent("UI_ERROR_MESSAGE")
-            if not (_G.DynamicPrep and _G.DynamicPrep._errorFilterHooked == true) then
-                pcall(UIErrorsFrame.RegisterEvent, UIErrorsFrame, "UI_ERROR_MESSAGE")
-            end
-        end
-    end
+    -- Retail 12.1.5 Zero-Taint Guard:
+    -- Never unregister UI_ERROR_MESSAGE from Blizzard's UIErrorsFrame or proxy error strings
+    -- through tainted UIErrorsFrame AddMessage calls in DynamicFPS. Use Sound_EnableErrorSpeech only.
+    SafeSetCVar("Sound_EnableErrorSpeech", shouldMuteSpeech and 0 or 1)
 
     if BossBanner and not bossBannerHooked then
         bossBannerHooked = true
         BossBanner:HookScript("OnShow", function(self)
+            if InCombatLockdown and InCombatLockdown() then return end
             if DynamicFPSDB and DynamicFPSDB.declutterAudioMode == "MUTE_ALL" then
                 self:Hide()
                 if type(TopBannerManager_BannerFinished) == "function" then
@@ -4160,7 +4107,7 @@ local function RenderFPSEmbedded(parent)
     ddQuestTracker:SetPoint("RIGHT", g2r4, "RIGHT", -14, 0)
     g2r4:ClampDescToControl(ddQuestTracker)
 
-    local g2r5 = CreateCardRow(gSec2, -302, 56, "Error Speech & Boss Loot Banner", "Silences repetitive 'not ready yet' vocal and red error spam in combat, and optionally hides boss loot banners.")
+    local g2r5 = CreateCardRow(gSec2, -302, 56, "Error Speech & Boss Loot Banner", "Silences repetitive 'not ready yet' character voice lines in combat, and optionally hides boss loot banners.")
     local ddDeclutterAudio = CreateSegmentedPills(g2r5, 278, DECLUTTER_AUDIO_PILLS, function()
         return DynamicFPSDB.declutterAudioMode or "MUTE_SPEECH_ONLY"
     end, function(val)

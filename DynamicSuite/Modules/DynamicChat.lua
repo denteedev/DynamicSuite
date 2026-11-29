@@ -515,7 +515,7 @@ local DEFAULTS = {
     chatFontSize                = 12,
     chatFontOutline             = "OUTLINE", -- "NONE" | "OUTLINE" | "THICKOUTLINE"
     chatFontShadow              = true,
-    chatLineSpacing             = 2,
+    chatLineSpacing             = 0,
     chatMessageFade             = true,
     chatMessageFadeDuration     = 120,
     drawerExpanded              = {},
@@ -567,7 +567,7 @@ local DEFAULTS = {
     enableQuickSlash            = true,
     preserveChatHistory         = true,
     replayChatHistoryInline     = false,
-    preserveWhisperTabs         = true,
+    preserveWhisperTabs         = false,
     maxSavedWhisperTabs         = 5,   -- 3 | 5 | 10
     maxSavedWhisperLines        = 50,  -- lines per tab
     savedWhisperTabs            = {},
@@ -828,7 +828,8 @@ local function EnsureDB()
         _G.DynamicChatDB.chatFontOutline = "OUTLINE"
     end
     _G.DynamicChatDB.chatFontShadow = (_G.DynamicChatDB.chatFontShadow ~= false)
-    local lSpace = tonumber(_G.DynamicChatDB.chatLineSpacing) or 2
+    local lSpace = tonumber(_G.DynamicChatDB.chatLineSpacing)
+    if lSpace == nil then lSpace = 0 end
     lSpace = math.floor(lSpace + 0.5)
     if lSpace < 0 then lSpace = 0 elseif lSpace > 8 then lSpace = 8 end
     _G.DynamicChatDB.chatLineSpacing = lSpace
@@ -842,7 +843,10 @@ local function EnsureDB()
     if bgAlpha == nil then bgAlpha = 0.25 end
     _G.DynamicChatDB.chatBgAlpha = math.max(0.0, math.min(0.95, bgAlpha))
     _G.DynamicChatDB.applySuiteChatFont = (_G.DynamicChatDB.chatFontKey == "SUITE")
-    _G.DynamicChatDB.preserveWhisperTabs = (_G.DynamicChatDB.preserveWhisperTabs ~= false)
+    -- Retail 12.1.5 Zero-Taint Migration: never auto-reopen whisper tabs or replay lines into ChatFrame1
+    -- on login/reload (preserves all saved General & whisper history non-destructively for Copy Chat).
+    _G.DynamicChatDB.replayChatHistoryInline = false
+    _G.DynamicChatDB.preserveWhisperTabs = false
     local wLimit = tonumber(_G.DynamicChatDB.maxSavedWhisperTabs) or 5
     if wLimit <= 4 then
         wLimit = 3
@@ -3180,22 +3184,47 @@ function DynamicChat:ShowFullChatHistoryModal(targetChatFrame)
     local seenURLs = {}
     local db = EnsureDB()
     local maxLines = math.min(500, math.max(50, tonumber(db.maxChatLines) or 500))
-    if cf == _G.ChatFrame1 and not self._chatHistoryReplayedInline and db.preserveChatHistory ~= false and db.enableGPUBufferCap ~= false and type(db.savedChatHistory) == "table" and #db.savedChatHistory > 0 then
-        local savedHist = db.savedChatHistory
-        local savedStart = math.max(1, #savedHist - maxLines + 1)
-        for sIdx = savedStart, #savedHist do
-            local item = savedHist[sIdx]
-            local rawSaved = type(item) == "table" and (item.t or item.text) or nil
-            local cleanSaved = SanitizeChatHistoryString(rawSaved)
-            if cleanSaved then
-                lines[#lines + 1] = cleanSaved
-                ExtractURLsFromText(cleanSaved, recentURLs, seenURLs)
+    if cf == _G.ChatFrame1 and db.preserveChatHistory ~= false and db.enableGPUBufferCap ~= false then
+        if type(db.savedChatHistory) == "table" and #db.savedChatHistory > 0 then
+            local savedHist = db.savedChatHistory
+            local savedStart = math.max(1, #savedHist - maxLines + 1)
+            for sIdx = savedStart, #savedHist do
+                local item = savedHist[sIdx]
+                local rawSaved = type(item) == "table" and (item.t or item.text) or nil
+                local cleanSaved = SanitizeChatHistoryString(rawSaved)
+                if cleanSaved then
+                    lines[#lines + 1] = cleanSaved
+                    ExtractURLsFromText(cleanSaved, recentURLs, seenURLs)
+                end
+            end
+            if #lines > 0 then
+                lines[#lines + 1] = "--- Saved From Previous Session ---"
             end
         end
-        if #lines > 0 then
-            lines[#lines + 1] = "--- Saved From Previous Session ---"
+        if type(db.savedWhisperTabs) == "table" and #db.savedWhisperTabs > 0 then
+            for _, wEntry in ipairs(db.savedWhisperTabs) do
+                if type(wEntry) == "table" and type(wEntry.target) == "string" and wEntry.target ~= ""
+                    and type(wEntry.lines) == "table" and #wEntry.lines > 0 then
+                    local wBlock = {}
+                    local maxWhisperLines = math.max(1, tonumber(db.maxSavedWhisperLines) or 50)
+                    local wStart = math.max(1, #wEntry.lines - maxWhisperLines + 1)
+                    for wIdx = wStart, #wEntry.lines do
+                        local cleanW = SanitizeChatHistoryString(wEntry.lines[wIdx])
+                        if cleanW then
+                            wBlock[#wBlock + 1] = cleanW
+                            ExtractURLsFromText(cleanW, recentURLs, seenURLs)
+                        end
+                    end
+                    if #wBlock > 0 then
+                        lines[#lines + 1] = "--- Saved Whisper History (" .. wEntry.target .. ") ---"
+                        for _, wLn in ipairs(wBlock) do
+                            lines[#lines + 1] = wLn
+                        end
+                    end
+                end
+            end
         end
-    elseif not IsSecretValue(cf.isTemporary) and cf.isTemporary == true and db.preserveWhisperTabs ~= false and db.preserveChatHistory ~= false and db.enableGPUBufferCap ~= false then
+    elseif not IsSecretValue(cf.isTemporary) and cf.isTemporary == true and db.preserveChatHistory ~= false and db.enableGPUBufferCap ~= false then
         local cfType = (not IsSecretValue(cf.chatType) and type(cf.chatType) == "string") and cf.chatType or nil
         local cfTarget = (not IsSecretValue(cf.chatTarget) and type(cf.chatTarget) == "string") and cf.chatTarget or nil
         if cfType == "WHISPER" and cfTarget and cfTarget ~= "" then
@@ -4745,7 +4774,6 @@ function DynamicChat:RefreshWhisperHistoryHint()
         or self._dsEditModeActive == true
         or self._dsDragging == true
         or not IsPrimaryChatDockVisible()
-        or db.preserveWhisperTabs == false
         or db.preserveChatHistory == false
         or db.enableGPUBufferCap == false then
         HideHint()
@@ -5063,36 +5091,6 @@ function DC_NS.SyncDockedEditBoxAnchorAndHook(curEB, cf1, curDB)
     if not curEB or not cf1 then return end
     if curEB ~= _G.ChatFrame1EditBox and not DC_NS.IsDockedSiblingEditBox(curEB) then
         return
-    end
-    if not DC_NS.hookedEditBoxSetPoint[curEB] and type(curEB.SetPoint) == "function" then
-        DC_NS.hookedEditBoxSetPoint[curEB] = true
-        if curEB == _G.ChatFrame1EditBox then
-            editBox1PosHooked = true
-        end
-        hooksecurefunc(curEB, "SetPoint", function()
-            if DynamicChat._applyingEditBoxPos or DynamicChat._dsDragging or DynamicChat._dsEditModeActive then return end
-            if InCombatLockdown and InCombatLockdown() then
-                DynamicChat._pendingChatPosAfterCombat = true
-                DC_NS._pendingEditBoxSkinFlush = true
-                return
-            end
-            if IsEditBoxSecretOrBNWhisper(curEB) then
-                return
-            end
-            if curEB ~= _G.ChatFrame1EditBox and not DC_NS.IsDockedSiblingEditBox(curEB) then
-                return
-            end
-            if DC_NS.IsEditBoxFocused(curEB) then
-                DC_NS._pendingEditBoxSkinFlush = true
-                return
-            end
-            if not DynamicChat:IsChatFrameLayoutOwned() then return end
-            local liveDB = EnsureDB()
-            if liveDB.enableSleekChatSkin == false or IsEllesmereUILoaded() then return end
-            if _G.ChatFrame1 then
-                DC_NS.ApplyEditBoxAnchorNow(curEB)
-            end
-        end)
     end
 
     local ebSecret = IsEditBoxSecretOrBNWhisper(curEB)
@@ -5739,34 +5737,12 @@ local function ReskinChatScrollBarAndBottomButton(cf, entry, skinEnabled)
 
     if not hookedScrollBars[cf] then
         hookedScrollBars[cf] = true
-        if type(hooksecurefunc) == "function" then
-            if type(cf.Show) == "function" then
-                hooksecurefunc(cf, "Show", function(selfCF) RefreshChatScrollBarVisibility(selfCF, false) end)
-            end
-            if type(cf.Hide) == "function" then
-                hooksecurefunc(cf, "Hide", function(selfCF) RefreshChatScrollBarVisibility(selfCF, false) end)
-            end
-            if type(cf.SetShown) == "function" then
-                hooksecurefunc(cf, "SetShown", function(selfCF) RefreshChatScrollBarVisibility(selfCF, false) end)
-            end
-        end
-        if type(cf.HookScript) == "function" then
-            cf:HookScript("OnSizeChanged", function(selfCF) RefreshChatScrollBarVisibility(selfCF, false) end)
-            cf:HookScript("OnMouseWheel", function(selfCF) RefreshChatScrollBarVisibility(selfCF, true) end)
-        end
-        for _, fnName in ipairs({ "ScrollUp", "ScrollDown", "ScrollToTop", "ScrollToBottom", "PageUp", "PageDown", "SetScrollOffset" }) do
-            if type(cf[fnName]) == "function" then
-                hooksecurefunc(cf, fnName, function(selfCF)
-                    RefreshChatScrollBarVisibility(selfCF, true)
-                end)
-            end
-        end
-        if type(cf.AddMessage) == "function" then
-            hooksecurefunc(cf, "AddMessage", function(selfCF)
-                RefreshChatScrollBarVisibility(selfCF, false)
-                if selfCF == _G.SELECTED_DOCK_FRAME then
-                    DynamicChat:RefreshWhisperHistoryHint()
-                end
+        -- Midnight 12.x Zero-Taint Guard:
+        -- Never attach instance hooksecurefunc(cf, "AddMessage"/"Show"/"Hide"/"Scroll*"/"SetScrollOffset")
+        -- onto Blizzard's ChatFrame instances. Scrollbar metrics refresh on OnMouseWheel and scrollbar hover.
+        if entry.customScrollBar and type(entry.customScrollBar.HookScript) == "function" then
+            entry.customScrollBar:HookScript("OnEnter", function()
+                RefreshChatScrollBarVisibility(cf, false)
             end)
         end
     end
@@ -7393,10 +7369,22 @@ do
 
     function TypographyMgr.ApplyToSingleFrame(cf, cfName, fontPath, size, flags, hasShadow, spacing, fading, fadeDuration)
         if not cf or DC_NS.IsTemporaryBNWhisperOrSecretFrame(cf) then return end
+        if InCombatLockdown and InCombatLockdown() then return end
         if cf.SetFont then
-            local ok, setOk = pcall(cf.SetFont, cf, fontPath, size, flags)
-            if not ok or setOk == false then
-                pcall(cf.SetFont, cf, "Fonts\\FRIZQT__.TTF", size, flags)
+            local needFont = true
+            if type(cf.GetFont) == "function" then
+                local okGF, curPath, curSize, curFlags = pcall(cf.GetFont, cf)
+                if okGF and not IsSecretValue(curPath) and not IsSecretValue(curSize) and not IsSecretValue(curFlags) then
+                    if curPath == fontPath and math.abs((tonumber(curSize) or 0) - size) <= 0.25 and (curFlags or "") == flags then
+                        needFont = false
+                    end
+                end
+            end
+            if needFont then
+                local ok, setOk = pcall(cf.SetFont, cf, fontPath, size, flags)
+                if not ok or setOk == false then
+                    pcall(cf.SetFont, cf, "Fonts\\FRIZQT__.TTF", size, flags)
+                end
             end
         end
         if cf.SetShadowOffset then
@@ -7405,14 +7393,44 @@ do
         if cf.SetShadowColor then
             pcall(cf.SetShadowColor, cf, 0, 0, 0, hasShadow and 0.90 or 0)
         end
-        if cf.SetSpacing then
-            pcall(cf.SetSpacing, cf, spacing)
+        local curDB = EnsureDB()
+        local hasCustomSpacing = (curDB._customLineSpacing == true) or (type(spacing) == "number" and spacing ~= 0 and spacing ~= 2)
+        if hasCustomSpacing and cf.SetSpacing then
+            local curSpacing = nil
+            if type(cf.GetSpacing) == "function" then
+                local okSP, spVal = pcall(cf.GetSpacing, cf)
+                if okSP and not IsSecretValue(spVal) then curSpacing = tonumber(spVal) end
+            end
+            if curSpacing == nil or math.abs(curSpacing - spacing) > 0.25 then
+                pcall(cf.SetSpacing, cf, spacing)
+            end
         end
         if cf.SetFading then
-            pcall(cf.SetFading, cf, fading)
+            local curFading = nil
+            if type(cf.GetFading) == "function" then
+                local okFD, fdVal = pcall(cf.GetFading, cf)
+                if okFD and not IsSecretValue(fdVal) and type(fdVal) == "boolean" then
+                    curFading = fdVal
+                end
+            end
+            if fading == false then
+                if curFading ~= false then
+                    pcall(cf.SetFading, cf, false)
+                end
+            elseif curFading == false then
+                pcall(cf.SetFading, cf, true)
+            end
         end
-        if fading and cf.SetTimeVisible then
-            pcall(cf.SetTimeVisible, cf, tonumber(fadeDuration) or 120)
+        local dur = tonumber(fadeDuration) or 120
+        if fading and dur ~= 120 and cf.SetTimeVisible then
+            local curTV = nil
+            if type(cf.GetTimeVisible) == "function" then
+                local okTV, tvVal = pcall(cf.GetTimeVisible, cf)
+                if okTV and not IsSecretValue(tvVal) then curTV = tonumber(tvVal) end
+            end
+            if curTV == nil or math.abs(curTV - dur) > 0.5 then
+                pcall(cf.SetTimeVisible, cf, dur)
+            end
         end
         local eb = cfName and _G[cfName .. "EditBox"]
         if eb then
@@ -7426,9 +7444,10 @@ do
         if type(_G.hooksecurefunc) == "function" then
             if type(_G.FCF_SetChatWindowFontSize) == "function" then
                 hooksecurefunc("FCF_SetChatWindowFontSize", function()
-                    if TypographyMgr.applying then return end
+                    if TypographyMgr.applying or (InCombatLockdown and InCombatLockdown()) then return end
                     if C_Timer and C_Timer.After then
                         C_Timer.After(0, function()
+                            if InCombatLockdown and InCombatLockdown() then return end
                             DynamicChat:ApplyChatFrameTypography()
                         end)
                     end
@@ -7449,8 +7468,10 @@ do
                     if IsSecretValue(chatType) or IsSecretValue(chatTarget) or chatType == "BN_WHISPER" or chatType == "BN_CONVERSATION" then
                         return
                     end
+                    if InCombatLockdown and InCombatLockdown() then return end
                     if C_Timer and C_Timer.After then
                         C_Timer.After(0, function()
+                            if InCombatLockdown and InCombatLockdown() then return end
                             DynamicChat:ApplyChatFrameTypography()
                         end)
                     end
@@ -8473,6 +8494,11 @@ function DynamicChat:ApplySleekChatSkin()
             return lastTemp
         end
         local function OnBlizzardImmediateTabLayout()
+            if InCombatLockdown and InCombatLockdown() then
+                DynamicChat._pendingChatPosAfterCombat = true
+                DynamicChat._pendingTabLayoutAfterCombat = true
+                return
+            end
             if not DynamicChat:IsExternalChatEngineLoaded() and EnsureDB().enableSleekChatSkin ~= false then
                 local a1, a2, a3 = GetSuiteAccent()
                 LayoutDockedChatTabs(true, EnsureDB().applySuiteChatFont ~= false, GetFontPath(), a1, a2, a3)
@@ -8514,6 +8540,7 @@ function DynamicChat:ApplySleekChatSkin()
         end
         if type(_G.FCF_OpenTemporaryWindow) == "function" then
             hooksecurefunc("FCF_OpenTemporaryWindow", function(chatType, chatTarget)
+                local inCombatNow = (InCombatLockdown and InCombatLockdown()) and true or false
                 local newCF = ResolveNewestTemporaryWhisperFrame(chatType, chatTarget)
                 if newCF then
                     local entry = chatSkinStore[newCF]
@@ -8527,11 +8554,16 @@ function DynamicChat:ApplySleekChatSkin()
                     end
                     if not DynamicChat._restoringSavedWhisperTabs then
                         pendingEnsureSelectedTabVisible = newCF
-                        if InCombatLockdown and InCombatLockdown() then
+                        if inCombatNow then
                             DynamicChat._pendingVisibleTabAfterCombat = newCF
                             DynamicChat._pendingTabLayoutAfterCombat = true
                         end
                     end
+                end
+                if inCombatNow then
+                    DynamicChat._pendingChatPosAfterCombat = true
+                    DynamicChat._pendingTabLayoutAfterCombat = true
+                    return
                 end
                 OnBlizzardImmediateTabLayout()
             end)
@@ -8625,7 +8657,7 @@ function DynamicChat:ApplySavedChatFramePosition()
     local cf = _G.ChatFrame1
     if not cf then return end
 
-    if not chatFrame1PosHooked and type(cf.SetPoint) == "function" then
+    if not chatFrame1PosHooked then
         chatFrame1PosHooked = true
         local function OnExternalChatGeometryChange()
             if DynamicChat._applyingChatPos or DynamicChat._dsDragging or DynamicChat._dsEditModeActive then return end
@@ -8649,19 +8681,6 @@ function DynamicChat:ApplySavedChatFramePosition()
                 ScheduleChatPosReassert()
             end
         end
-        hooksecurefunc(cf, "SetPoint", OnExternalChatGeometryChange)
-        if type(cf.SetSize) == "function" then
-            hooksecurefunc(cf, "SetSize", OnExternalChatGeometryChange)
-        end
-        if type(cf.SetWidth) == "function" then
-            hooksecurefunc(cf, "SetWidth", OnExternalChatGeometryChange)
-        end
-        if type(cf.SetHeight) == "function" then
-            hooksecurefunc(cf, "SetHeight", OnExternalChatGeometryChange)
-        end
-        if type(cf.ApplySystemAnchor) == "function" then
-            hooksecurefunc(cf, "ApplySystemAnchor", OnExternalChatGeometryChange)
-        end
         if _G.EditModeChatFrameSystemMixin and type(_G.EditModeChatFrameSystemMixin.ApplySystemAnchor) == "function" then
             hooksecurefunc(_G.EditModeChatFrameSystemMixin, "ApplySystemAnchor", function(frame)
                 if frame == _G.ChatFrame1 then
@@ -8670,9 +8689,6 @@ function DynamicChat:ApplySavedChatFramePosition()
             end)
         end
         for _, emFn in ipairs({ "UpdateSystem", "UpdateSystemSettingWidth", "UpdateSystemSettingHeight", "UpdateSystemSetting" }) do
-            if type(cf[emFn]) == "function" then
-                hooksecurefunc(cf, emFn, OnExternalChatGeometryChange)
-            end
             if _G.EditModeChatFrameSystemMixin and type(_G.EditModeChatFrameSystemMixin[emFn]) == "function" then
                 hooksecurefunc(_G.EditModeChatFrameSystemMixin, emFn, function(frame)
                     if frame == _G.ChatFrame1 then
@@ -8743,18 +8759,6 @@ function DynamicChat:ApplySavedChatFramePosition()
         end
         if _G.EditModeManagerFrame and type(_G.EditModeManagerFrame.ExitEditMode) == "function" then
             hooksecurefunc(_G.EditModeManagerFrame, "ExitEditMode", OnExternalChatGeometryChange)
-        end
-        if type(hooksecurefunc) == "function" then
-            if type(cf.Show) == "function" then
-                hooksecurefunc(cf, "Show", OnExternalChatGeometryChange)
-            end
-            if type(cf.SetShown) == "function" then
-                hooksecurefunc(cf, "SetShown", function(_, shown)
-                    if not IsSecretValue(shown) and shown == true then
-                        OnExternalChatGeometryChange()
-                    end
-                end)
-            end
         end
     end
 
@@ -9330,7 +9334,7 @@ local reloadHooksInstalled = false
 
 function DynamicChat:SaveWhisperTabsSnapshot()
     local db = EnsureDB()
-    if db.preserveWhisperTabs == false or db.preserveChatHistory == false or db.enableGPUBufferCap == false then
+    if db.preserveChatHistory == false or db.enableGPUBufferCap == false then
         db.savedWhisperTabs = {}
         return
     end
@@ -9340,15 +9344,13 @@ function DynamicChat:SaveWhisperTabsSnapshot()
     local existingList = DC_NS.PruneSavedWhisperTabs(db, now)
 
     local candidates = {}
-    if self._pendingWhisperTabRestoreAfterCombat or not self._whisperTabsRestored then
-        for _, prev in ipairs(existingList) do
-            candidates[#candidates + 1] = {
-                target      = prev.target,
-                chatType    = "WHISPER",
-                lastUpdated = prev.lastUpdated,
-                lines       = prev.lines,
-            }
-        end
+    for _, prev in ipairs(existingList) do
+        candidates[#candidates + 1] = {
+            target      = prev.target,
+            chatType    = "WHISPER",
+            lastUpdated = prev.lastUpdated,
+            lines       = prev.lines,
+        }
     end
 
     local seenFrames = {}
@@ -9524,80 +9526,17 @@ function DynamicChat:SaveChatHistoryOnLogout()
 end
 
 function DynamicChat:RestoreSavedWhisperTabs()
-    if self._whisperTabsRestored then return end
-    if IsModuleDisabledInSuite("DynamicChat") or self:IsExternalChatEngineLoaded() then return end
-
-    local db = EnsureDB()
-    local savedList = DC_NS.PruneSavedWhisperTabs(db)
-    if db.preserveWhisperTabs == false or db.preserveChatHistory == false or db.enableGPUBufferCap == false or #savedList == 0 then
-        self._whisperTabsRestored = true
-        self._pendingWhisperTabRestoreAfterCombat = false
-        return
-    end
-    if InCombatLockdown and InCombatLockdown() then
-        self._pendingWhisperTabRestoreAfterCombat = true
-        return
-    end
-    if type(_G.FCF_OpenTemporaryWindow) ~= "function" then
-        return
-    end
-
     self._whisperTabsRestored = true
     self._pendingWhisperTabRestoreAfterCombat = false
+    if IsModuleDisabledInSuite("DynamicChat") or self:IsExternalChatEngineLoaded() then return end
 
-    local openTargets = {}
-    local function RecordOpenFrame(cf)
-        if not cf or IsSecretValue(cf) or IsSecretValue(cf.isTemporary) or cf.isTemporary ~= true then return end
-        if not IsSecretValue(cf.chatType) and cf.chatType == "WHISPER"
-            and not IsSecretValue(cf.chatTarget) and type(cf.chatTarget) == "string" and cf.chatTarget ~= "" then
-            openTargets[#openTargets + 1] = cf.chatTarget
-        end
-    end
-    for _, item in ipairs(CollectAllChatFrames()) do
-        RecordOpenFrame(item.cf)
-    end
-    if _G.GeneralDockManager and type(_G.GeneralDockManager.DOCKED_CHAT_FRAMES) == "table" then
-        for _, cf in ipairs(_G.GeneralDockManager.DOCKED_CHAT_FRAMES) do
-            RecordOpenFrame(cf)
-        end
-    end
-
-    local prevSelected = _G.SELECTED_DOCK_FRAME or _G.ChatFrame1
-    local maxTabs = math.max(1, tonumber(db.maxSavedWhisperTabs) or 5)
-    local openedAny = false
-
-    self._restoringSavedWhisperTabs = true
-    local limit = math.min(#savedList, maxTabs)
-    for i = 1, limit do
-        local item = savedList[i]
-        if type(item) == "table" and not IsSecretValue(item.chatType) and item.chatType == "WHISPER" then
-            local target = DC_NS.NormalizeWhisperTarget(item.target)
-            if target then
-                local alreadyOpen = false
-                for _, openTarget in ipairs(openTargets) do
-                    if DC_NS.WhisperTargetsMatch(openTarget, target) then
-                        alreadyOpen = true
-                        break
-                    end
-                end
-                if not alreadyOpen then
-                    local okOpen = pcall(_G.FCF_OpenTemporaryWindow, "WHISPER", target)
-                    if okOpen then
-                        openedAny = true
-                        openTargets[#openTargets + 1] = target
-                    end
-                end
-            end
-        end
-    end
-    self._restoringSavedWhisperTabs = false
-
-    if openedAny and prevSelected and _G.SELECTED_DOCK_FRAME ~= prevSelected and type(_G.FCF_SelectDockFrame) == "function" then
-        pcall(_G.FCF_SelectDockFrame, prevSelected)
-    end
-    if openedAny then
-        self:HookAllChatFramesAndEditBoxes()
-        self:ApplySleekChatSkin()
+    -- Retail 12.1.5 Zero-Taint Guard:
+    -- Never call FCF_OpenTemporaryWindow or FCF_SelectDockFrame on login/reload from addon code,
+    -- which taints Blizzard's CHAT_FRAMES / GeneralDockManager / HistoryKeeper accessIDs tables
+    -- during raids and whispers. Saved whisper conversations remain available in Copy Chat.
+    local db = EnsureDB()
+    if db.preserveChatHistory ~= false and db.enableGPUBufferCap ~= false then
+        DC_NS.PruneSavedWhisperTabs(db)
     end
     self:RefreshWhisperHistoryHint()
 end
@@ -9606,54 +9545,11 @@ function DynamicChat:RestoreChatHistorySnapshot()
     if not self._chatHistoryRestored then
         self._chatHistoryRestored = true
     end
-    -- Opt-in inline replay into ChatFrame1 (General) once per session out of combat.
-    -- Default is replayChatHistoryInline = false (zero AddMessage calls; history is shown in Copy Chat).
-    -- Never calls SetMaxLines(), ScrollToBottom(), or any ScrollingMessageFrameMixin scroll mutator,
-    -- and never touches temporary Battle.net or secret whisper frames.
-    local db = EnsureDB()
-    if not self._chatHistoryReplayedInline
-        and db.replayChatHistoryInline == true
-        and db.preserveChatHistory ~= false
-        and db.enableGPUBufferCap ~= false
-        and not IsModuleDisabledInSuite("DynamicChat")
-        and not self:IsExternalChatEngineLoaded()
-        and not (InCombatLockdown and InCombatLockdown())
-        and type(db.savedChatHistory) == "table"
-        and #db.savedChatHistory > 0 then
-        local cf = _G.ChatFrame1
-        if cf and not DC_NS.IsTemporaryBNWhisperOrSecretFrame(cf) and type(cf.AddMessage) == "function" then
-            local savedHist = db.savedChatHistory
-            local maxLines = math.min(500, math.max(20, tonumber(db.maxChatLines) or 250))
-            local startIdx = math.max(1, #savedHist - maxLines + 1)
-            local replayedCount = 0
-            for idx = startIdx, #savedHist do
-                local item = savedHist[idx]
-                local rawText = (type(item) == "table" and (item.t or item.text))
-                    or (type(item) == "string" and item or nil)
-                if rawText and not IsSecretValue(rawText) and type(rawText) == "string" and rawText ~= "" then
-                    local okDiv1, isDiv1 = pcall(string.find, rawText, "Chat History Restored", 1, true)
-                    local okDiv2, isDiv2 = pcall(string.find, rawText, "--- Previous Session ---", 1, true)
-                    local okDiv3, isDiv3 = pcall(string.find, rawText, "--- Saved From Previous Session ---", 1, true)
-                    if not ((okDiv1 and isDiv1) or (okDiv2 and isDiv2) or (okDiv3 and isDiv3)) then
-                        local sr = (type(item) == "table" and not IsSecretValue(item.r) and tonumber(item.r)) or 1
-                        local sg = (type(item) == "table" and not IsSecretValue(item.g) and tonumber(item.g)) or 1
-                        local sb = (type(item) == "table" and not IsSecretValue(item.b) and tonumber(item.b)) or 1
-                        local dr = math.max(0.28, math.min(1, sr * 0.72))
-                        local dg = math.max(0.28, math.min(1, sg * 0.72))
-                        local dbCol = math.max(0.28, math.min(1, sb * 0.72))
-                        local okAdd = pcall(cf.AddMessage, cf, rawText, dr, dg, dbCol)
-                        if okAdd then
-                            replayedCount = replayedCount + 1
-                        end
-                    end
-                end
-            end
-            if replayedCount > 0 then
-                pcall(cf.AddMessage, cf, "--- Previous Session ---", 0.50, 0.56, 0.65)
-                self._chatHistoryReplayedInline = true
-            end
-        end
-    end
+    -- Retail 12.1.5 Zero-Taint Guard:
+    -- Never call ChatFrame1:AddMessage(), SetMaxLines(), or ScrollToBottom() during startup restore,
+    -- which taints ChatFrame1.historyBuffer when raid/instance secret strings arrive.
+    -- All saved General and whisper history is preserved in SavedVariables for Copy Chat.
+    self._chatHistoryReplayedInline = false
     self:RestoreSavedWhisperTabs()
 end
 
@@ -9721,30 +9617,19 @@ function DynamicChat:HookAllChatFramesAndEditBoxes()
                         end
                     end
                 end
+                RefreshChatScrollBarVisibility(selfFrame, true)
                 DynamicChat:RefreshLeftRailTelemetry()
             end)
-            if type(cf.AddMessage) == "function" and not hookedScrollBars[cf] then
-                DC_NS.whisperHintAddMessageHooked = DC_NS.whisperHintAddMessageHooked or setmetatable({}, { __mode = "k" })
-                if not DC_NS.whisperHintAddMessageHooked[cf] then
-                    DC_NS.whisperHintAddMessageHooked[cf] = true
-                    hooksecurefunc(cf, "AddMessage", function(selfCF)
-                        if selfCF == _G.SELECTED_DOCK_FRAME then
-                            DynamicChat:RefreshWhisperHistoryHint()
-                        end
-                    end)
-                end
-            end
         end
     end
 end
 
 function DynamicChat:HookSingleEditBox()
     -- Midnight 12.x Zero-Taint Guard:
-    -- Never attach HookScript OR instance hooksecurefunc("OnTextChanged"/"OnSpacePressed"/"ParseText")
+    -- Never attach HookScript OR instance hooksecurefunc("OnTextChanged"/"OnSpacePressed"/"ParseText"/"SetPoint")
     -- onto Blizzard ChatFrame*EditBox frames (writing keys onto Blizzard EditBox instances taints
     -- secret-string handling inside Blizzard's ChatFrameEditBox code).
-    -- /ww conversion relies strictly on safe global/mixin post-hooks plus our isolated external
-    -- focus-only watcher frame (DC_NS._wwWatcherFrame).
+    -- /ww conversion relies strictly on our isolated focus-only external watcher frame (DC_NS._wwWatcherFrame).
 end
 
 function DynamicChat:InstallChatHooks()
@@ -9754,40 +9639,13 @@ function DynamicChat:InstallChatHooks()
 
     self:HookAllChatFramesAndEditBoxes()
 
-    -- 2. Global & Mixin EditBox Lifecycle Post-Hooks via hooksecurefunc (OnTextChanged + OnSpacePressed only; never ParseText)
-    if type(_G.ChatEdit_OnTextChanged) == "function" then
-        hooksecurefunc("ChatEdit_OnTextChanged", function(editBox)
-            TryConvertTargetWhisperEditBox(editBox, false)
-        end)
-    end
-    if _G.ChatFrameEditBoxMixin and type(_G.ChatFrameEditBoxMixin.OnTextChanged) == "function" then
-        hooksecurefunc(_G.ChatFrameEditBoxMixin, "OnTextChanged", function(editBox)
-            TryConvertTargetWhisperEditBox(editBox, false)
-        end)
-    end
-    if _G.ChatFrameEditBoxBaseMixin and type(_G.ChatFrameEditBoxBaseMixin.OnTextChanged) == "function" then
-        hooksecurefunc(_G.ChatFrameEditBoxBaseMixin, "OnTextChanged", function(editBox)
-            TryConvertTargetWhisperEditBox(editBox, false)
-        end)
-    end
-    if type(_G.ChatEdit_OnSpacePressed) == "function" then
-        hooksecurefunc("ChatEdit_OnSpacePressed", function(editBox)
-            TryConvertTargetWhisperEditBox(editBox, true)
-        end)
-    end
-    if _G.ChatFrameEditBoxMixin and type(_G.ChatFrameEditBoxMixin.OnSpacePressed) == "function" then
-        hooksecurefunc(_G.ChatFrameEditBoxMixin, "OnSpacePressed", function(editBox)
-            TryConvertTargetWhisperEditBox(editBox, true)
-        end)
-    end
-    if _G.ChatFrameEditBoxBaseMixin and type(_G.ChatFrameEditBoxBaseMixin.OnSpacePressed) == "function" then
-        hooksecurefunc(_G.ChatFrameEditBoxBaseMixin, "OnSpacePressed", function(editBox)
-            TryConvertTargetWhisperEditBox(editBox, true)
-        end)
-    end
     if type(_G.FCF_OpenTemporaryWindow) == "function" then
         hooksecurefunc("FCF_OpenTemporaryWindow", function(chatType, chatTarget)
             if IsSecretValue(chatType) or IsSecretValue(chatTarget) or chatType == "BN_WHISPER" or chatType == "BN_CONVERSATION" then
+                return
+            end
+            if InCombatLockdown and InCombatLockdown() then
+                DynamicChat._pendingChatPosAfterCombat = true
                 return
             end
             DynamicChat:HookAllChatFramesAndEditBoxes()
@@ -9869,6 +9727,15 @@ function DynamicChat:InstallChatHooks()
                 return
             end
             DC_NS.RecordCapturedSessionMessage(event, msg, author, channelName)
+            if event == "CHAT_MSG_WHISPER" or event == "CHAT_MSG_WHISPER_INFORM" then
+                if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+                    _G.C_Timer.After(0, function()
+                        DynamicChat:RefreshWhisperHistoryHint()
+                    end)
+                else
+                    DynamicChat:RefreshWhisperHistoryHint()
+                end
+            end
             if not HasCandidateURL(msg) then return end
             if type(reusableFoundList) == "table" then wipe(reusableFoundList) else reusableFoundList = {} end
             if type(reusableSeenMap) == "table" then wipe(reusableSeenMap) else reusableSeenMap = {} end
@@ -14506,9 +14373,11 @@ local function RenderChatEmbedded(arg1, arg2)
                 "Drag to adjust vertical spacing between chat lines (0 px to 8 px)."
             )
             TypographyMgr.AttachSliderToCard(c2_typoSpacing, 0, 8, 1, " px",
-                function() return tonumber(EnsureDB().chatLineSpacing) or 2 end,
+                function() return tonumber(EnsureDB().chatLineSpacing) or 0 end,
                 function(val)
-                    EnsureDB().chatLineSpacing = val
+                    local curDB = EnsureDB()
+                    curDB.chatLineSpacing = val
+                    curDB._customLineSpacing = true
                     DynamicChat:ClearActivePreset()
                     DynamicChat:ApplyChatFrameTypography()
                 end,
@@ -15100,10 +14969,10 @@ local function RenderChatEmbedded(arg1, arg2)
 
         local c3_gpuCap = CreateGroupDrawerCard(sec3b, "chatHistory",
             "Save Chat History Across Reloads & Logins",
-            "Remembers your recent chat messages so your chat window isn't wiped blank when you type /reload or switch characters.",
+            "Saves your recent General and character whisper messages across /reload and logins so you can view or copy them anytime in Copy Chat without modifying Blizzard's chat windows.",
             function() return EnsureDB().preserveChatHistory ~= false and EnsureDB().enableGPUBufferCap ~= false end,
             "Save Chat History Across Reloads",
-            "Save and restore your recent chat messages across UI reloads and logins."
+            "Save your recent General and character whisper messages across UI reloads and logins for Copy Chat."
         )
         AttachSegmentedSwitchToCard(c3_gpuCap,
             function() return EnsureDB().preserveChatHistory ~= false and EnsureDB().enableGPUBufferCap ~= false end,
@@ -15160,85 +15029,6 @@ local function RenderChatEmbedded(arg1, arg2)
             "Select how many recent chat messages are saved."
         )
         root.allControls[#root.allControls + 1] = c3_gpuLines
-
-        local c3_replayInline = CreateSubCardRow(c3_gpuCap, 68,
-            "Show Saved History in General Tab",
-            "Replays your saved chat messages directly into your General chat tab after logging in or reloading. Switch this off anytime if Blizzard's combat chat restrictions conflict.",
-            "Show Saved History in General Tab",
-            "Replay saved chat messages directly into General after logging in or reloading. Off by default; switch off anytime if Blizzard's combat chat restrictions conflict."
-        )
-        AttachSegmentedSwitchToCard(c3_replayInline,
-            function() return EnsureDB().replayChatHistoryInline == true end,
-            function(val)
-                local db = EnsureDB()
-                db.replayChatHistoryInline = (val == true)
-                if db.replayChatHistoryInline then
-                    db.preserveChatHistory = true
-                    db.enableGPUBufferCap = true
-                    db.drawerExpanded = db.drawerExpanded or {}
-                    db.drawerExpanded.chatHistory = true
-                end
-                DynamicChat:RefreshConfigUI()
-            end,
-            "Off", "Enabled",
-            "Toggle replaying saved chat history directly into your General tab on login or reload."
-        )
-        root.allControls[#root.allControls + 1] = c3_replayInline
-
-        local c3_preserveWhispers = CreateSubCardRow(c3_gpuCap, 62,
-            "Keep Whisper Tabs After Reload",
-            "Reopens your recent character whisper tabs after a UI reload and keeps their messages in Copy Chat.",
-            "Keep Whisper Tabs After Reload",
-            "Toggle keeping recent character whisper tabs and their messages after /reload."
-        )
-        AttachSegmentedSwitchToCard(c3_preserveWhispers,
-            function() return EnsureDB().preserveWhisperTabs ~= false end,
-            function(val)
-                local db = EnsureDB()
-                db.preserveWhisperTabs = (val == true)
-                if not db.preserveWhisperTabs then
-                    db.savedWhisperTabs = {}
-                else
-                    db.preserveChatHistory = true
-                    db.enableGPUBufferCap = true
-                end
-                DynamicChat:RefreshWhisperHistoryHint()
-                DynamicChat:RefreshConfigUI()
-            end,
-            "Off", "Enabled",
-            "Toggle reopening recent character whisper tabs after a UI reload."
-        )
-        root.allControls[#root.allControls + 1] = c3_preserveWhispers
-
-        local c3_whisperTabLimit = CreateSubCardRow(c3_gpuCap, 60,
-            "Whisper Tab Limit",
-            "Choose how many recent character whisper tabs are reopened after a reload (up to 50 saved lines each).",
-            "Whisper Tab Limit",
-            "Select the maximum number of saved character whisper tabs to keep after a reload.",
-            function() return EnsureDB().preserveWhisperTabs ~= false end
-        )
-        AttachMultiPillSelectorToCard(c3_whisperTabLimit,
-            {
-                { value = 3,  label = "3 Tabs" },
-                { value = 5,  label = "5 Tabs" },
-                { value = 10, label = "10 Tabs" },
-            },
-            function()
-                local n = tonumber(EnsureDB().maxSavedWhisperTabs) or 5
-                if n <= 4 then return 3 end
-                if n <= 7 then return 5 end
-                return 10
-            end,
-            function(val)
-                local db = EnsureDB()
-                db.maxSavedWhisperTabs = tonumber(val) or 5
-                db.preserveWhisperTabs = true
-                DC_NS.PruneSavedWhisperTabs(db)
-                DynamicChat:RefreshConfigUI()
-            end,
-            "Select how many recent character whisper tabs to keep after a reload."
-        )
-        root.allControls[#root.allControls + 1] = c3_whisperTabLimit
 
         local c3_historyActions = CreateSubCardRow(c3_gpuCap, 56,
             "Copy & Clear Chat History",

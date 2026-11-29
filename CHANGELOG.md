@@ -5,6 +5,11 @@
 
 ## [Unreleased]
 
+### Raid & Whisper Secret-String / HistoryKeeper Zero-Taint Fixes (29/11/2026)
+- **Fixed - Raid Secret-String & `HistoryKeeper` Taint Errors (`DynamicChat`):** Removed automatic whisper-tab reopening (`Keep Whisper Tabs After Reload`) and inline General-tab history replay (`Show Saved History in General Tab`) on login and `/reload`, which tainted Blizzard's chat frame list and `HistoryKeeper` lookup tables during raids and whispers. Your saved General and character whisper history remains preserved in **Copy Chat** without altering Blizzard's chat frames.
+- **Fixed - Blizzard Chat Frame & EditBox Instance Hooks (`DynamicChat`):** Removed all remaining per-frame instance hooks (`AddMessage`, `Show`, `Hide`, `SetPoint`, `SetSize`, and scroll methods) from `ChatFrame1..10`, removed the instance `SetPoint` hook and remaining `ChatFrameEditBoxMixin` / `ChatFrameEditBoxBaseMixin` hooks from chat typing boxes (`/ww` continues cleanly via the isolated focus-only watcher), deferred `FCF_*` tab layout updates during combat lockdown, and avoided unnecessary `SetFading`, `SetTimeVisible`, `SetSpacing`, and `SetFont` calls on `ChatFrame1` when using Blizzard defaults.
+- **Fixed - `StaticPopupDialogs` & `UIErrorsFrame` Taint Vectors (`DynamicBags`, `DynamicFPS`, `DynamicPrep`):** Stopped `DynamicBags` from hooking inside Blizzard's global `StaticPopupDialogs` table (routing `DELETE` and decor confirmations through safe `StaticPopup_OnShow` post-hooks instead); updated `DynamicFPS` so its default Error Speech mode only mutes `Sound_EnableErrorSpeech` without unregistering `UI_ERROR_MESSAGE` from `UIErrorsFrame`, and combat-guarded `BossBanner`; and added secret-value guards around death popup checks and unit names in `DynamicPrep`.
+
 ---
 
 ## [2.11.5] - 29/11/2026
