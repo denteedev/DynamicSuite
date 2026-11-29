@@ -8,7 +8,7 @@ local addonName = ...
 local ADDON_FOLDER = (type(addonName) == "string" and addonName ~= "") and addonName or "DynamicSuite"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.11.5"
+    local fb = fallback or "2.11.6"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -57,7 +57,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     end
     if addonFolder ~= "DynamicSuite" then
         if type(globalTbl) == "table" and globalTbl._loadedBySuite then
-            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.11.5"
+            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.11.6"
             if CompareSemVer(thisVersion, suiteVer) <= 0 then
                 return true
             end
@@ -89,7 +89,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     return false
 end
 
-local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.11.5")
+local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.11.6")
 if ShouldYieldToOtherInstall(ADDON_FOLDER, "DynamicChat", VERSION, _G.DynamicChat) then
     return
 end
@@ -15779,11 +15779,11 @@ function DynamicChat._RegisterWithDynamicSuite()
         version = DynamicChat.version or VERSION,
         date = "29/11/2026",
         entries = {
+            { type = "FIX",      text = "Release v2.11.6 - Raid & Whisper Secret-String / HistoryKeeper Zero-Taint Fixes (29/11/2026): Removed automatic whisper-tab reopening and inline General-tab history replay on login/reload (keeping all saved General and whisper history in Copy Chat), removed all remaining per-frame ChatFrame/EditBox instance hooks and EditBox mixin hooks (/ww continues via the isolated focus-only watcher), deferred FCF tab layouts during combat, and avoided unnecessary ChatFrame1 fade and spacing writes on Blizzard defaults." },
             { type = "FIX",      text = "Release v2.11.5 - /ww Target Whisper, Reopened Whisper Tab Typing & Raid Chat Hardening (29/11/2026): Restored instant /ww target whispering via an isolated focus-only external watcher with zero EditBox instance or ParseText hooks; fixed blank typing boxes on reopened character whisper tabs (ChatFrame11+); cached external chat-engine checks on tab hovers; and removed redundant UpdateVisibleLines and duplicate AddMessage hooks." },
-    { type = "NEW",      text = "Release v2.11.4 - Docked Chat Typing & Scrollbar Fixes + Opt-In General History Replay (29/11/2026): Fixed typing appearing blank in newly created docked chat tabs by keeping the Obsidian typing bar on BACKGROUND strata and anchoring docked sibling typing boxes cleanly out of combat; fixed scrollbars not responding in newly created docked and undocked chat windows (handling Blizzard's numeric isDocked = 1 flag, hiding inactive docked scrollbars, and hooking FCF_OpenNewWindow, FCF_DockFrame, and FCF_UnDockFrame); and added an opt-in 'Show Saved History in General Tab' toggle (Off by default) in Tab 4 with automatic divider stripping and Copy Chat de-duplication." },
+            { type = "NEW",      text = "Release v2.11.4 - Docked Chat Typing & Scrollbar Fixes + Opt-In General History Replay (29/11/2026): Fixed typing appearing blank in newly created docked chat tabs by keeping the Obsidian typing bar on BACKGROUND strata and anchoring docked sibling typing boxes cleanly out of combat; fixed scrollbars not responding in newly created docked and undocked chat windows (handling Blizzard's numeric isDocked = 1 flag, hiding inactive docked scrollbars, and hooking FCF_OpenNewWindow, FCF_DockFrame, and FCF_UnDockFrame); and added an opt-in 'Show Saved History in General Tab' toggle (Off by default) in Tab 4 with automatic divider stripping and Copy Chat de-duplication." },
             { type = "PERF",     text = "Chat Tab Hover Speed-Up (28/11/2026): Hovering or leaving a chat tab no longer re-runs the full settings check and migration each time, so moving the mouse across your chat tabs stays smooth." },
             { type = "FIX",      text = "Combat Chat Tab, Scrollbar & Temporary Whisper Protection (28/11/2026): Prevented combat chat messages, whisper flash alerts, tab switching, hover events, and background dock updates from modifying Blizzard chat tabs, backgrounds, scrollbars, or middle-click close triggers during Mythic+, raid, or instance combat (deferring layout refreshes cleanly until combat ends); replaced primary chat window show/hide script hooks with safe post-hooks, protected whisper tab tooltips against restricted frames, and added readable-value checks before temporary-tab checks and text conversions." },
-            { type = "FIX",      text = "Secret-String Protection & Late Edit Mode Layout Stability Fix (28/11/2026): Added secret-value guards around chat frame names, tab titles, hover checks, and mention alert snippets so protected Blizzard chat values never trigger conversion errors; reset the coalesced layout timer on late post-reload Edit Mode updates so saved chat dimensions and typing box skinning are always applied cleanly." },
         },
     }
     _G.DynamicSuite.Changelogs = _G.DynamicSuite.Changelogs or {}

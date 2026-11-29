@@ -17,7 +17,7 @@ DynamicSuite._isHubLoaded = true
 local ADDON_TITLE = "|cFFCBD5E1DynamicSuite|r"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.11.5"
+    local fb = fallback or "2.11.6"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -45,7 +45,7 @@ local function CompareSemVer(vA, vB)
     return 0
 end
 
-local ADDON_VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.11.5")
+local ADDON_VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.11.6")
 addonTable.ADDON_VERSION = ADDON_VERSION
 addonTable.ResolveAddonVersion = ResolveAddonVersion
 addonTable.CompareSemVer = CompareSemVer
@@ -59,11 +59,11 @@ DynamicSuite.Changelogs["DynamicSuite"] = {
     version = ADDON_VERSION,
     date = "29/11/2026",
     entries = {
+        { type = "FIX",     text = "Release v2.11.6 (29/11/2026): Eliminated remaining Midnight 12.1.5 / 12.1.7 raid secret-string and HistoryKeeper taint errors across DynamicChat (removed automatic whisper-tab reopening, inline General history replay, per-frame ChatFrame/EditBox instance hooks, and EditBox mixin hooks while keeping all saved history in Copy Chat; combat-deferred FCF tab layouts and avoided unnecessary ChatFrame1 fade/spacing writes), DynamicBags (replaced StaticPopupDialogs hooks with safe StaticPopup_OnShow post-hooks), DynamicFPS (muted Error Speech via CVar only without hijacking UIErrorsFrame, and combat-guarded BossBanner), and DynamicPrep (secret-guarded popup and unit name checks)." },
         { type = "FIX",     text = "Release v2.11.5 (29/11/2026): Fixed raid combat secret-string taint errors in UI_ERROR_MESSAGE filtering (DynamicFPS & DynamicPrep); fixed post-/ds mouseover and background lag by guarding hidden module workspaces with IsVisible() and caching hot-path C_AddOns lookups; and restored /ww target whispering and reopened character whisper tab typing in DynamicChat without EditBox instance or ParseText hooks." },
-    { type = "FIX",     text = "Release v2.11.4 (29/11/2026): Fixed the unclickable Dungeon Teleport Toast button by keeping SecureActionButtonTemplate toast buttons completely untainted (preserving OnClick, RegisterForClicks, and button tooltips); fixed blank typing and unresponsive scrollbars in newly created docked and undocked chat windows; and added an opt-in 'Show Saved History in General Tab' toggle (Off by default) in DynamicChat with divider stripping and Copy Chat de-duplication." },
+        { type = "FIX",     text = "Release v2.11.4 (29/11/2026): Fixed the unclickable Dungeon Teleport Toast button by keeping SecureActionButtonTemplate toast buttons completely untainted (preserving OnClick, RegisterForClicks, and button tooltips); fixed blank typing and unresponsive scrollbars in newly created docked and undocked chat windows; and added an opt-in 'Show Saved History in General Tab' toggle (Off by default) in DynamicChat with divider stripping and Copy Chat de-duplication." },
         { type = "FIX",     text = "Release v2.11.3 (29/11/2026): Completed the Pre-12.1.7 Tooltip & Chat Hardening Pass (restricted-tooltip, protected-value, and EditBox chrome/anchor/combat-flush fixes, zero-churn DynamicCursor updates, and Guild/Community link safety), eliminated mouseover and Premade Group Finder hover delays, fixed 1-Click Sign-Up and Dungeon Teleport Toasts, preserved Shift-Drag HUD positions and chat window size across reloads, and fixed Guild & Communities tab-switch jumping." },
         { type = "FIX",     text = "Pre-Release Stability & Secret-String Protection Pass (28/11/2026): Switched Blizzard window-scaling and Talent panel minimise hooks to safe post-hooks so Guild & Communities, Group Finder, and other Blizzard windows never taint protected text; added secret-value guards across frame names, tooltips, chat tabs, and Premade Group Sign-Up; and ensured late post-reload Edit Mode updates keep your saved chat size and typing box skin." },
-        { type = "FIX",     text = "Shift-Drag HUD Position Reload Persistence Fix (28/11/2026): Fixed HUD bars reverting after reloading when moved directly with Shift + Left-Drag across all 6 suite HUDs (Top Info Bar, Clickable Raid Buffs, Focus Icons, World Flares, Chat Frame, and Shared Alert Toast); direct Shift-Drag now writes to both module settings and suite HUD layout stores (including active character-scoped layouts) and skips premature clamping while the interface is still loading." },
     },
 }
 DynamicSuite.Changelogs["suite"] = DynamicSuite.Changelogs["DynamicSuite"]
@@ -14330,7 +14330,7 @@ do
         local payload = {
             v = SCHEMA_VERSION,
             app = "DynamicSuite",
-            ver = tostring(ADDON_VERSION or "2.11.5"),
+            ver = tostring(ADDON_VERSION or "2.11.6"),
             date = exportDate,
             opts = {
                 hud = includeHud,

@@ -1,9 +1,13 @@
 # DynamicSuite Changelog
-*Author: Dentee-Frostmourne  |  Release: v2.11.5 (29/11/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
+*Author: Dentee-Frostmourne  |  Release: v2.11.6 (29/11/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
 
 ---
 
 ## [Unreleased]
+
+---
+
+## [2.11.6] - 29/11/2026
 
 ### Raid & Whisper Secret-String / HistoryKeeper Zero-Taint Fixes (29/11/2026)
 - **Fixed - Raid Secret-String & `HistoryKeeper` Taint Errors (`DynamicChat`):** Removed automatic whisper-tab reopening (`Keep Whisper Tabs After Reload`) and inline General-tab history replay (`Show Saved History in General Tab`) on login and `/reload`, which tainted Blizzard's chat frame list and `HistoryKeeper` lookup tables during raids and whispers. Your saved General and character whisper history remains preserved in **Copy Chat** without altering Blizzard's chat frames.
