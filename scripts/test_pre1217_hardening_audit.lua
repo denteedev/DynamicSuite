@@ -1126,7 +1126,27 @@ RunTest("T6: DynamicChat BACKGROUND EditBox skin strata, docked sibling anchorin
     assertEqual(drP1, "BOTTOMLEFT", "SetPoint drift guard restores ChatFrame3EditBox to BOTTOMLEFT")
     assertEqual(drRel1, cf1, "SetPoint drift guard restores ChatFrame3EditBox to ChatFrame1")
 
-    -- (c) ChatFrame2EditBox and temporary BN_WHISPER EditBox remain untouched
+    -- (c) ChatFrame2EditBox and temporary BN_WHISPER EditBox remain untouched;
+    --     reopened non-BNet character WHISPER tab (ChatFrame12) IS anchored into ChatFrame1's embedded slot
+    local cfW = MakeWidget("ScrollingMessageFrame", "ChatFrame12", env.UIParent)
+    cfW:Show()
+    cfW.isTemporary = true
+    cfW.chatType = "WHISPER"
+    cfW.chatTarget = "Hhorizon"
+    cfW.isDocked = 1
+    cfW.GetID = function() return 12 end
+    table.insert(gdm.DOCKED_CHAT_FRAMES, cfW)
+    local ebW = MakeWidget("EditBox", "ChatFrame12EditBox", env.UIParent)
+    ebW:Show()
+    ebW.chatFrame = cfW
+    ebW.Left = ebW:CreateTexture()
+    ebW.NineSlice = MakeWidget("Frame", nil, ebW)
+    ebW:SetPoint("TOPLEFT", env.UIParent, "TOPLEFT", 200, -200)
+    env.DynamicChat:ApplySleekChatSkin()
+    local _, relW = ebW:GetPoint(1)
+    assertEqual(relW, cf1, "Reopened non-BNet character WHISPER EditBox (ChatFrame12EditBox) must anchor into ChatFrame1's embedded slot")
+    assertEqual(ebW.Left:GetAlpha(), 0, "Reopened non-BNet character WHISPER EditBox chrome stripped cleanly")
+
     local _, rel2 = eb2:GetPoint(1)
     assertEqual(rel2, env.UIParent, "ChatFrame2EditBox anchor must never be altered")
     local _, relBN = ebBN:GetPoint(1)

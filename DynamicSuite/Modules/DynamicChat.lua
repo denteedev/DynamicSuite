@@ -1522,11 +1522,19 @@ function DC_NS.IsDockedSiblingEditBox(editBox)
     end
     if DC_NS.IsTemporaryBNWhisperOrSecretFrame(ownerCF) then return false end
     local okTemp, isTemp = pcall(function() return ownerCF.isTemporary end)
-    if not okTemp or IsSecretValue(isTemp) or isTemp == true then
+    if not okTemp or IsSecretValue(isTemp) then
         return false
     end
+    -- Allow docked ChatFrame3..10 AND non-secret, non-Battle.net temporary character WHISPER tabs (ChatFrame11+).
+    -- Temporary Battle.net / secret whisper frames are already excluded above.
+    if isTemp == true then
+        local okCT, ct = pcall(function() return ownerCF.chatType end)
+        if not okCT or IsSecretValue(ct) or ct ~= "WHISPER" then
+            return false
+        end
+    end
     local idx = cfName and tonumber(cfName:match("^ChatFrame(%d+)$")) or nil
-    if not idx or idx < 3 or idx > 10 then
+    if not idx or idx < 3 then
         return false
     end
     if DC_NS.SafeIsDocked(ownerCF) then return true end
@@ -5149,7 +5157,8 @@ function DC_NS.FlushPendingEditBoxSkinAndAnchors(curDB)
     end
 
     FlushOne(_G.ChatFrame1EditBox, "ChatFrame1")
-    for idx = 3, 10 do
+    local maxIdx = math.max(20, tonumber(_G.NUM_CHAT_WINDOWS) or 10)
+    for idx = 3, maxIdx do
         local sibEB = _G["ChatFrame" .. idx .. "EditBox"]
         if sibEB and DC_NS.IsDockedSiblingEditBox(sibEB) then
             FlushOne(sibEB, "ChatFrame" .. idx)
@@ -7995,10 +8004,15 @@ function DynamicChat:ApplySleekChatSkin()
         local ebSecret = IsEditBoxSecretOrBNWhisper(eb1)
         if cf1 then
             DC_NS.SyncDockedEditBoxAnchorAndHook(eb1, cf1, db)
-            for idx = 3, 10 do
-                local sibEB = _G["ChatFrame" .. idx .. "EditBox"]
-                if sibEB and DC_NS.IsDockedSiblingEditBox(sibEB) then
-                    DC_NS.SyncDockedEditBoxAnchorAndHook(sibEB, cf1, db)
+            local syncedEBs = { [eb1] = true }
+            for _, item in ipairs(allFrames) do
+                local cf = item.cf
+                if cf and cf ~= cf1 and not DC_NS.IsTemporaryBNWhisperOrSecretFrame(cf) then
+                    local sibEB = cf.editBox or _G[item.name .. "EditBox"]
+                    if sibEB and not syncedEBs[sibEB] and DC_NS.IsDockedSiblingEditBox(sibEB) then
+                        syncedEBs[sibEB] = true
+                        DC_NS.SyncDockedEditBoxAnchorAndHook(sibEB, cf1, db)
+                    end
                 end
             end
         end
@@ -9664,7 +9678,7 @@ function DynamicChat:HookAllChatFramesAndEditBoxes()
             end
         end
     end
-    local maxWindows = math.max(10, tonumber(_G.NUM_CHAT_WINDOWS) or 10)
+    local maxWindows = math.max(20, tonumber(_G.NUM_CHAT_WINDOWS) or 10)
     for i = 1, maxWindows do
         self:HookSingleEditBox(_G["ChatFrame" .. i .. "EditBox"])
     end
