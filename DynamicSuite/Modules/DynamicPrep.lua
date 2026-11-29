@@ -8538,20 +8538,25 @@ do
     local errorFilterFrame = CreateFrame("Frame")
     errorFilterFrame:SetScript("OnEvent", function(_, event, errorType, message)
         if event ~= "UI_ERROR_MESSAGE" then return end
-        local function ForwardToBlizzard()
-            local uef = _G.UIErrorsFrame
-            if not uef then return end
-            if type(uef.OnEvent) == "function" then
-                pcall(uef.OnEvent, uef, "UI_ERROR_MESSAGE", errorType, message)
-            elseif type(uef.AddMessage) == "function" and not _IsSecret(message) and type(message) == "string" then
-                pcall(uef.AddMessage, uef, message, 1.0, 0.1, 0.1, 1.0)
-            end
-        end
-
-        if _IsSecret(errorType) or _IsSecret(message) or type(message) ~= "string" then
-            ForwardToBlizzard()
+        -- Retail 12.1.5 / 12.1.7 Zero-Taint Guard:
+        -- Never forward secret errorType/message payloads into Blizzard's UIErrorsFrame:OnEvent or AddMessage
+        -- from tainted addon execution (triggers 'attempt to perform string conversion on a secret string value').
+        if _IsSecret(errorType) or _IsSecret(message) or type(message) ~= "string" or message == "" then
             return
         end
+        local function ForwardToBlizzard()
+            local uef = _G.UIErrorsFrame
+            if not uef or type(uef.AddMessage) ~= "function" then return end
+            local r, g, b = 1.0, 0.1, 0.1
+            if type(_G.GetGameMessageInfo) == "function" and errorType ~= nil then
+                local okG, _, _, _, cr, cg, cb = pcall(_G.GetGameMessageInfo, errorType)
+                if okG and cr and cg and cb and not _IsSecret(cr) and not _IsSecret(cg) and not _IsSecret(cb) then
+                    r, g, b = cr, cg, cb
+                end
+            end
+            pcall(uef.AddMessage, uef, message, r, g, b, 1.0)
+        end
+
         local db = DynamicPrep.db
         if IsModuleDisabledInSuite("DynamicPrep") or not db or db.errorFilterEnabled ~= true or DynamicPrep:GetErrorFilterYieldAddon() then
             ForwardToBlizzard()
@@ -8600,8 +8605,11 @@ do
         else
             errorFilterFrame:UnregisterEvent("UI_ERROR_MESSAGE")
             if self._errorFilterHooked and _G.UIErrorsFrame and type(_G.UIErrorsFrame.RegisterEvent) == "function" then
-                pcall(_G.UIErrorsFrame.RegisterEvent, _G.UIErrorsFrame, "UI_ERROR_MESSAGE")
                 self._errorFilterHooked = false
+                pcall(_G.UIErrorsFrame.RegisterEvent, _G.UIErrorsFrame, "UI_ERROR_MESSAGE")
+                if _G.DynamicFPS and type(_G.DynamicFPS.ApplyDeclutterAudioSetting) == "function" then
+                    pcall(_G.DynamicFPS.ApplyDeclutterAudioSetting)
+                end
             end
         end
 

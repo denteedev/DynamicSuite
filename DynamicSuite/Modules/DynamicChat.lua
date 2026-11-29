@@ -5754,7 +5754,7 @@ local function ReskinChatScrollBarAndBottomButton(cf, entry, skinEnabled)
             cf:HookScript("OnSizeChanged", function(selfCF) RefreshChatScrollBarVisibility(selfCF, false) end)
             cf:HookScript("OnMouseWheel", function(selfCF) RefreshChatScrollBarVisibility(selfCF, true) end)
         end
-        for _, fnName in ipairs({ "ScrollUp", "ScrollDown", "ScrollToTop", "ScrollToBottom", "PageUp", "PageDown", "SetScrollOffset", "UpdateVisibleLines" }) do
+        for _, fnName in ipairs({ "ScrollUp", "ScrollDown", "ScrollToTop", "ScrollToBottom", "PageUp", "PageDown", "SetScrollOffset" }) do
             if type(cf[fnName]) == "function" then
                 hooksecurefunc(cf, fnName, function(selfCF)
                     RefreshChatScrollBarVisibility(selfCF, true)
@@ -8204,6 +8204,7 @@ function DynamicChat:ApplySleekChatSkin()
         end
 
         local function OnBlizzardChatBackgroundUpdate(chatFrame)
+            if InCombatLockdown and InCombatLockdown() then return end
             if DynamicChat:IsExternalChatEngineLoaded() then return end
             if chatFrame ~= nil and (IsSecretValue(chatFrame) or DC_NS.IsTemporaryBNWhisperOrSecretFrame(chatFrame)) then
                 return
@@ -9722,7 +9723,7 @@ function DynamicChat:HookAllChatFramesAndEditBoxes()
                 end
                 DynamicChat:RefreshLeftRailTelemetry()
             end)
-            if type(cf.AddMessage) == "function" then
+            if type(cf.AddMessage) == "function" and not hookedScrollBars[cf] then
                 DC_NS.whisperHintAddMessageHooked = DC_NS.whisperHintAddMessageHooked or setmetatable({}, { __mode = "k" })
                 if not DC_NS.whisperHintAddMessageHooked[cf] then
                     DC_NS.whisperHintAddMessageHooked[cf] = true
@@ -9913,8 +9914,11 @@ function DynamicChat:InstallChatHooks()
         self.sendChatHooked = true
         local function RecordSentChatType(_, chatType)
             if not IsSecretValue(chatType) and type(chatType) == "string" and type(_G.GetTime) == "function" then
-                self._lastSentByType = self._lastSentByType or {}
-                self._lastSentByType[chatType:upper()] = _G.GetTime()
+                local okU, up = pcall(string.upper, chatType)
+                if okU and type(up) == "string" and not IsSecretValue(up) then
+                    self._lastSentByType = self._lastSentByType or {}
+                    self._lastSentByType[up] = _G.GetTime()
+                end
             end
         end
         if _G.C_ChatInfo and type(_G.C_ChatInfo.SendChatMessage) == "function" then

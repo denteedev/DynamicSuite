@@ -120,8 +120,14 @@ end
 
 local function _IsSecret(v)
     if v == nil then return false end
-    if issecretvalue and issecretvalue(v) then return true end
-    if canaccessvalue and not canaccessvalue(v) then return true end
+    if type(issecretvalue) == "function" then
+        local ok, res = pcall(issecretvalue, v)
+        if not ok or res == true then return true end
+    end
+    if type(canaccessvalue) == "function" then
+        local ok, can = pcall(canaccessvalue, v)
+        if not ok or can == false then return true end
+    end
     return false
 end
 
@@ -1782,7 +1788,9 @@ local function ApplyDeclutterAudioSetting()
         if UIErrorsFrame and errorFilterHooked then
             errorFilterHooked = false
             errorFilterFrame:UnregisterEvent("UI_ERROR_MESSAGE")
-            UIErrorsFrame:RegisterEvent("UI_ERROR_MESSAGE")
+            if not (_G.DynamicPrep and _G.DynamicPrep._errorFilterHooked == true) then
+                pcall(UIErrorsFrame.RegisterEvent, UIErrorsFrame, "UI_ERROR_MESSAGE")
+            end
         end
         return
     end
@@ -1791,23 +1799,38 @@ local function ApplyDeclutterAudioSetting()
 
     if muteSpeech then
         SafeSetCVar("Sound_EnableErrorSpeech", 0)
-        if UIErrorsFrame and not errorFilterHooked then
+        local prepOwnsFilter = (_G.DynamicPrep and _G.DynamicPrep._errorFilterHooked == true) and true or false
+        if prepOwnsFilter then
+            if errorFilterHooked then
+                errorFilterHooked = false
+                errorFilterFrame:UnregisterEvent("UI_ERROR_MESSAGE")
+            end
+        elseif UIErrorsFrame and not errorFilterHooked then
             errorFilterHooked = true
-            UIErrorsFrame:UnregisterEvent("UI_ERROR_MESSAGE")
+            pcall(UIErrorsFrame.UnregisterEvent, UIErrorsFrame, "UI_ERROR_MESSAGE")
             errorFilterFrame:RegisterEvent("UI_ERROR_MESSAGE")
             errorFilterFrame:SetScript("OnEvent", function(_, _, errorType, message)
+                if _G.DynamicPrep and _G.DynamicPrep._errorFilterHooked == true then
+                    return
+                end
+                -- Retail 12.1.5 / 12.1.7 Zero-Taint Guard:
+                -- Never pass secret UI_ERROR_MESSAGE strings into Blizzard's UIErrorsFrame:AddMessage from
+                -- tainted addon execution (throws 'attempt to perform string conversion on a secret string value').
+                if _IsSecret(errorType) or _IsSecret(message) or type(message) ~= "string" or message == "" then
+                    return
+                end
                 local curMode = DynamicFPSDB and DynamicFPSDB.declutterAudioMode or "MUTE_SPEECH_ONLY"
                 local curMute = (curMode == "MUTE_ALL" or curMode == "MUTE_SPEECH_ONLY")
                 if not curMute or not IsSpamCombatError(message) then
-                    if UIErrorsFrame and UIErrorsFrame.AddMessage and message then
+                    if UIErrorsFrame and type(UIErrorsFrame.AddMessage) == "function" then
                         local r, g, b = 1.0, 0.1, 0.1
-                        if GetGameMessageInfo and errorType and not _IsSecret(errorType) then
+                        if GetGameMessageInfo and errorType ~= nil then
                             local okG, _, _, _, cr, cg, cb = pcall(GetGameMessageInfo, errorType)
-                            if okG and cr and cg and cb and not _IsSecret(cr) then
+                            if okG and cr and cg and cb and not _IsSecret(cr) and not _IsSecret(cg) and not _IsSecret(cb) then
                                 r, g, b = cr, cg, cb
                             end
                         end
-                        UIErrorsFrame:AddMessage(message, r, g, b, 1.0)
+                        pcall(UIErrorsFrame.AddMessage, UIErrorsFrame, message, r, g, b, 1.0)
                     end
                 end
             end)
@@ -1817,7 +1840,9 @@ local function ApplyDeclutterAudioSetting()
         if UIErrorsFrame and errorFilterHooked then
             errorFilterHooked = false
             errorFilterFrame:UnregisterEvent("UI_ERROR_MESSAGE")
-            UIErrorsFrame:RegisterEvent("UI_ERROR_MESSAGE")
+            if not (_G.DynamicPrep and _G.DynamicPrep._errorFilterHooked == true) then
+                pcall(UIErrorsFrame.RegisterEvent, UIErrorsFrame, "UI_ERROR_MESSAGE")
+            end
         end
     end
 

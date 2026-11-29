@@ -1849,6 +1849,106 @@ RunTest("T10: DynamicChat /ww works on pre-mixed EditBox instance methods, after
     assertEqual(eb1:GetAttribute("tellTarget"), "Healer-Frostmourne", "Deferred /ww slash command sets friendly target")
 end)
 
+-- ============================================================================
+-- T11: Raid UI_ERROR_MESSAGE Secret-String Isolation & Zero Double-Posting
+-- ============================================================================
+RunTest("T11: DynamicFPS and DynamicPrep never pass secret UI_ERROR_MESSAGE strings into UIErrorsFrame and never double-post", function()
+    local env, state = CreateBaseEnv()
+    local sharedTbl = {}
+    local addedMessages = {}
+    local onEventCalls = 0
+
+    local uef = env.CreateFrame("MessageFrame", "UIErrorsFrame", env.UIParent)
+    function uef:AddMessage(msg, r, g, b, a)
+        if env.issecretvalue(msg) then
+            error("attempt to perform string conversion on a secret string value (UIErrorsFrame:AddMessage)")
+        end
+        table.insert(addedMessages, tostring(msg))
+    end
+    function uef:OnEvent(...)
+        onEventCalls = onEventCalls + 1
+        error("UIErrorsFrame:OnEvent must never be invoked from tainted DynamicSuite code")
+    end
+    env.UIErrorsFrame = uef
+    env.GetGameMessageInfo = function() return "ERR_GENERIC", 0, 0, 1.0, 0.1, 0.1 end
+    env.C_EventUtils = { IsEventValid = function() return true end }
+    env.GetInventoryItemDurability = function() return 100, 100 end
+    env.GetInventoryItemLink = function() return nil end
+    env.GetInventoryItemID = function() return nil end
+    env.GetFramerate = function() return 120 end
+    env.GetNetStats = function() return 0, 0, 20, 25 end
+    env.GetAverageItemLevel = function() return 639, 639, 639 end
+    env.GetLootSpecialization = function() return 0 end
+    env.C_SpecializationInfo = { GetSpecialization = function() return 1 end, GetSpecializationInfo = function() return 62, "Arcane", "", 135932, "DAMAGER" end }
+    env.GetSpecialization = env.C_SpecializationInfo.GetSpecialization
+    env.GetSpecializationInfo = env.C_SpecializationInfo.GetSpecializationInfo
+    env.C_SpellBook = { IsSpellKnown = function() return true end, IsSpellInSpellBook = function() return true end }
+    env.C_Spell = { GetSpellName = function() return "Arcane Intellect" end, IsSpellUsable = function() return true, false end }
+    env.GetSpellInfo = function() return "Arcane Intellect", nil, 135932 end
+    env.C_Item = { GetItemCount = function() return 0 end, GetItemInfo = function() return nil end }
+    env.GetItemCount = function() return 0 end
+    env.C_Container = { GetContainerNumSlots = function() return 0 end, GetContainerItemID = function() return nil end }
+    env.C_UnitAuras = { GetAuraDataByIndex = function() return nil end }
+    env.C_PetBattles = { IsInBattle = function() return false end }
+    env.C_Map = { GetMapInfo = function() return { name = "Dornogal" } end }
+    env.RegisterStateDriver = function() end
+    env.UnregisterStateDriver = function() end
+
+    env.DynamicFPSDB = { enabled = true, declutterAudioMode = "MUTE_SPEECH_ONLY" }
+    env.DynamicPrepDB = { errorFilterEnabled = true, errorFilterHideCombatSpam = true, errorFilterHideMovement = true }
+
+    LoadChunk(CORE_PATH, env, "DynamicSuite", sharedTbl)
+    LoadChunk("DynamicSuite/Modules/DynamicFPS.lua", env, "DynamicSuite", sharedTbl)
+    LoadChunk("DynamicSuite/Modules/DynamicPrep.lua", env, "DynamicSuite", sharedTbl)
+
+    state.FireEvent("ADDON_LOADED", "DynamicSuite")
+    state.FireEvent("PLAYER_LOGIN")
+    state.FireEvent("PLAYER_ENTERING_WORLD", true, false)
+
+    -- (a) 200 raid secret UI_ERROR_MESSAGE payloads: 0 errors, 0 tainted AddMessage/OnEvent calls
+    for i = 1, 200 do
+        state.FireEvent("UI_ERROR_MESSAGE", 50, MakeSecret("raid-secret-error-" .. i))
+        state.FireEvent("UI_ERROR_MESSAGE", MakeSecret("raid-secret-type-" .. i), "Normal text")
+    end
+    assertEqual(#addedMessages, 0, "Secret UI_ERROR_MESSAGE payloads are never forwarded through tainted UIErrorsFrame:AddMessage")
+    assertEqual(onEventCalls, 0, "UIErrorsFrame:OnEvent is never called from tainted DynamicSuite code")
+
+    -- (b) Known non-secret combat spam is suppressed cleanly
+    state.FireEvent("UI_ERROR_MESSAGE", 50, "Ability is not ready yet.")
+    state.FireEvent("UI_ERROR_MESSAGE", 50, "Out of range.")
+    assertEqual(#addedMessages, 0, "Known non-secret combat spam messages stay suppressed")
+
+    -- (c) Non-secret, non-spam error is forwarded exactly ONCE (no DynamicFPS + DynamicPrep double-posting)
+    state.FireEvent("UI_ERROR_MESSAGE", 99, "Your bags are full.")
+    assertEqual(#addedMessages, 1, "Non-spam error forwarded exactly once without DynamicFPS/DynamicPrep double-posting")
+    assertEqual(addedMessages[1], "Your bags are full.", "Forwarded error text matches")
+
+    -- (d) Disabling DynamicPrep's text filter hands back cleanly to DynamicFPS without breaking secret protection
+    env.DynamicPrepDB.errorFilterEnabled = false
+    env.DynamicPrep:SyncErrorFilterState(false)
+    addedMessages = {}
+    state.FireEvent("UI_ERROR_MESSAGE", 50, MakeSecret("raid-secret-fps-only"))
+    assertEqual(#addedMessages, 0, "DynamicFPS alone never forwards secret UI_ERROR_MESSAGE strings")
+    state.FireEvent("UI_ERROR_MESSAGE", 50, "Ability is not ready yet.")
+    assertEqual(#addedMessages, 0, "DynamicFPS alone still suppresses non-secret combat spam")
+    state.FireEvent("UI_ERROR_MESSAGE", 99, "Target is too far away.")
+    assertEqual(#addedMessages, 1, "DynamicFPS alone forwards non-secret non-spam error cleanly")
+
+    -- (e) Static guards: no un-pcalled UIErrorsFrame:AddMessage or tainted uef.OnEvent; no UpdateVisibleLines hook on ChatFrame
+    local function ReadSrc(p)
+        local fh = assert(io.open(p, "rb"))
+        local d = fh:read("*a")
+        fh:close()
+        return d
+    end
+    local fpsSrc = ReadSrc("DynamicSuite/Modules/DynamicFPS.lua")
+    local prepSrc = ReadSrc("DynamicSuite/Modules/DynamicPrep.lua")
+    local chatSrc = ReadSrc("DynamicSuite/Modules/DynamicChat.lua")
+    assertEqual(fpsSrc:find("UIErrorsFrame:AddMessage(", 1, true), nil, "DynamicFPS must not call UIErrorsFrame:AddMessage un-pcalled")
+    assertEqual(prepSrc:find('uef.OnEvent, uef, "UI_ERROR_MESSAGE"', 1, true), nil, "DynamicPrep must not call tainted UIErrorsFrame:OnEvent")
+    assertEqual(chatSrc:find('"UpdateVisibleLines"', 1, true), nil, "DynamicChat must not hook ScrollingMessageFrameMixin UpdateVisibleLines")
+end)
+
 print(string.format("\nSummary: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)
