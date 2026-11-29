@@ -1,9 +1,13 @@
 # DynamicSuite Changelog
-*Author: Dentee-Frostmourne  |  Release: v2.11.4 (29/11/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
+*Author: Dentee-Frostmourne  |  Release: v2.11.5 (29/11/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
 
 ---
 
 ## [Unreleased]
+
+---
+
+## [2.11.5] - 29/11/2026
 
 ### Raid Combat Secret-String Error Filter & Chat Guard Fixes (29/11/2026)
 - **Fixed - Raid Combat `UI_ERROR_MESSAGE` Secret-String Taint Errors (`DynamicFPS`, `DynamicPrep`):** Stopped `DynamicFPS` from calling `UIErrorsFrame:AddMessage` unguarded on secret combat error strings and stopped `DynamicPrep` from forwarding secret `UI_ERROR_MESSAGE` payloads into Blizzard's `UIErrorsFrame:OnEvent` from addon execution, eliminating repeated `attempt to perform string conversion on a secret string value` errors in raids. Coordinated both modules so they never double-post errors when both are active, while keeping non-secret combat spam suppression working cleanly.
