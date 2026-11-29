@@ -1378,6 +1378,79 @@ local function IsEditBoxSecretOrBNWhisper(editBox)
     return false
 end
 
+function DC_NS.IsEditBoxBlockedForTargetWhisper(editBox)
+    if not editBox then return true end
+    if IsSecretValue(editBox) then return true end
+    if type(editBox.IsForbidden) == "function" then
+        local okF, forb = pcall(editBox.IsForbidden, editBox)
+        if not okF or IsSecretValue(forb) or forb == true then
+            return true
+        end
+    end
+    local curChatType = nil
+    if type(editBox.GetAttribute) == "function" then
+        local okC, chatType = pcall(editBox.GetAttribute, editBox, "chatType")
+        if not okC or IsSecretValue(chatType) or chatType == "BN_WHISPER" or chatType == "BN_CONVERSATION" then
+            return true
+        end
+        curChatType = chatType
+        -- Only block on secret tellTarget when actively in a whisper mode; a stale secret
+        -- tellTarget left over on ChatFrame1EditBox after an earlier BNet whisper must not
+        -- break /ww when the player is now typing in SAY/PARTY/GUILD/RAID.
+        if curChatType == "WHISPER" then
+            local okT, tellTarget = pcall(editBox.GetAttribute, editBox, "tellTarget")
+            if not okT or IsSecretValue(tellTarget) then
+                return true
+            end
+        end
+    end
+    local ebName = nil
+    if type(editBox.GetName) == "function" then
+        local okN, n = pcall(editBox.GetName, editBox)
+        if not okN or IsSecretValue(n) then
+            return true
+        end
+        if type(n) == "string" then
+            ebName = n
+        end
+    end
+    local hdr = editBox.header or (ebName and _G[ebName .. "Header"])
+    if hdr then
+        if type(hdr.GetStringWidth) == "function" then
+            local okW, w = pcall(hdr.GetStringWidth, hdr)
+            if not okW or IsSecretValue(w) then
+                return true
+            end
+        end
+        if type(hdr.GetText) == "function" then
+            local okHT, ht = pcall(hdr.GetText, hdr)
+            if not okHT or IsSecretValue(ht) then
+                return true
+            end
+        end
+    end
+    local hdrSuffix = editBox.headerSuffix or (ebName and _G[ebName .. "HeaderSuffix"])
+    if hdrSuffix then
+        if type(hdrSuffix.GetStringWidth) == "function" then
+            local okSW, sw = pcall(hdrSuffix.GetStringWidth, hdrSuffix)
+            if not okSW or IsSecretValue(sw) then
+                return true
+            end
+        end
+        if type(hdrSuffix.GetText) == "function" then
+            local okST, st = pcall(hdrSuffix.GetText, hdrSuffix)
+            if not okST or IsSecretValue(st) then
+                return true
+            end
+        end
+    end
+    local ownerCF = DC_NS.ResolveEditBoxOwnerChatFrame(editBox)
+    if DC_NS.IsTemporaryBNWhisperOrSecretFrame(ownerCF) then
+        return true
+    end
+    return false
+end
+
 function DC_NS.IsEditBoxFocused(editBox)
     if not editBox then return false end
     if DynamicChat._editBoxFocused == true
@@ -1556,15 +1629,7 @@ local function StripDeferredSpaceAfterWhisperConvert(editBox)
     if not editBox or not (_G.C_Timer and type(_G.C_Timer.After) == "function") then return end
     _G.C_Timer.After(0, function()
         if not editBox or isConvertingEditBox then return end
-        if IsEditBoxSecretOrBNWhisper(editBox) then return end
-        local okC, chatType = pcall(editBox.GetAttribute, editBox, "chatType")
-        if not okC or IsSecretValue(chatType) or chatType == "BN_WHISPER" then
-            return
-        end
-        local okT, tellTarget = pcall(editBox.GetAttribute, editBox, "tellTarget")
-        if not okT or IsSecretValue(tellTarget) then
-            return
-        end
+        if DC_NS.IsEditBoxBlockedForTargetWhisper(editBox) then return end
         local ok, curTxt = pcall(editBox.GetText, editBox)
         if not ok or IsSecretValue(curTxt) or type(curTxt) ~= "string" then
             return
@@ -1585,15 +1650,7 @@ end
 
 local function SwitchEditBoxToTargetWhisper(editBox, fullTarget, initialText)
     if not editBox or not fullTarget then return end
-    if IsEditBoxSecretOrBNWhisper(editBox) then return end
-    local okC, chatType = pcall(editBox.GetAttribute, editBox, "chatType")
-    if not okC or IsSecretValue(chatType) or chatType == "BN_WHISPER" then
-        return
-    end
-    local okT, tellTarget = pcall(editBox.GetAttribute, editBox, "tellTarget")
-    if not okT or IsSecretValue(tellTarget) then
-        return
-    end
+    if DC_NS.IsEditBoxBlockedForTargetWhisper(editBox) then return end
     isConvertingEditBox = true
     if type(_G.ChatEdit_ActivateChat) == "function" and not DynamicChat.SafeFrameIsShown(editBox, false) then
         pcall(_G.ChatEdit_ActivateChat, editBox)
@@ -1615,17 +1672,9 @@ local function TryConvertTargetWhisperEditBox(editBox, isSpacePress)
     if isConvertingEditBox or not editBox then return end
     if IsModuleDisabledInSuite("DynamicChat") then return end
 
-    -- Only bail out early if chatType is BN_WHISPER or tellTarget/header/text is a secret value.
-    -- Never block /ww on InCombatLockdown()!
-    if IsEditBoxSecretOrBNWhisper(editBox) then
-        return
-    end
-    local okC, chatType = pcall(editBox.GetAttribute, editBox, "chatType")
-    if not okC or IsSecretValue(chatType) or chatType == "BN_WHISPER" then
-        return
-    end
-    local okT, tellTarget = pcall(editBox.GetAttribute, editBox, "tellTarget")
-    if not okT or IsSecretValue(tellTarget) then
+    -- Only bail out early if chatType is BN_WHISPER/BN_CONVERSATION or header/text is a secret value.
+    -- Never block /ww on InCombatLockdown() or on a stale tellTarget left over in SAY/PARTY/GUILD!
+    if DC_NS.IsEditBoxBlockedForTargetWhisper(editBox) then
         return
     end
 
@@ -1728,7 +1777,19 @@ local function HandleTargetWhisperSlashCommand(msg)
         end
     else
         if editBox then
-            SwitchEditBoxToTargetWhisper(editBox, fullTarget, "")
+            local function OpenTargetWhisperBox()
+                if type(_G.ChatEdit_ActivateChat) == "function" then
+                    pcall(_G.ChatEdit_ActivateChat, editBox)
+                end
+                SwitchEditBoxToTargetWhisper(editBox, fullTarget, "")
+            end
+            -- Defer by 1 frame so Blizzard's ChatEdit_SendText -> ChatEdit_DeactivateChat
+            -- does not immediately close the newly opened whisper EditBox after pressing Enter.
+            if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+                _G.C_Timer.After(0, OpenTargetWhisperBox)
+            else
+                OpenTargetWhisperBox()
+            end
         elseif type(_G.ChatFrame_SendTell) == "function" then
             pcall(_G.ChatFrame_SendTell, fullTarget, _G.DEFAULT_CHAT_FRAME)
         end
@@ -9603,14 +9664,44 @@ function DynamicChat:HookAllChatFramesAndEditBoxes()
             end
         end
     end
+    local maxWindows = math.max(10, tonumber(_G.NUM_CHAT_WINDOWS) or 10)
+    for i = 1, maxWindows do
+        self:HookSingleEditBox(_G["ChatFrame" .. i .. "EditBox"])
+    end
 end
 
-function DynamicChat:HookSingleEditBox()
+function DynamicChat:HookSingleEditBox(eb)
     -- Midnight 12.x Zero-Taint Guard:
     -- Never attach direct HookScript("OnTextChanged", ...) handlers to Blizzard ChatFrameEditBox frames,
     -- which taints the EditBox widget script table during BN_WHISPER replies.
-    -- /ww conversion relies strictly on hooksecurefunc post-hooks on ChatEdit_OnTextChanged,
-    -- ChatFrameEditBoxMixin.OnTextChanged, ChatEdit_OnSpacePressed, and ChatFrameEditBoxMixin.OnSpacePressed.
+    -- Instead, attach hooksecurefunc post-hooks directly to the EditBox instance methods
+    -- (OnSpacePressed, OnTextChanged, ParseText) since Blizzard mixes ChatFrameEditBoxMixin
+    -- into ChatFrame1..10EditBox before addons load.
+    if not eb or IsSecretValue(eb) then return end
+    if DC_NS.IsTemporaryBNWhisperOrSecretFrame(DC_NS.ResolveEditBoxOwnerChatFrame(eb)) then
+        return
+    end
+    DC_NS.hookedEditBoxMethods = DC_NS.hookedEditBoxMethods or setmetatable({}, { __mode = "k" })
+    if DC_NS.hookedEditBoxMethods[eb] then return end
+    DC_NS.hookedEditBoxMethods[eb] = true
+    if type(hooksecurefunc) ~= "function" then return end
+    if type(eb.OnSpacePressed) == "function" then
+        hooksecurefunc(eb, "OnSpacePressed", function(selfEB)
+            TryConvertTargetWhisperEditBox(selfEB, true)
+        end)
+    end
+    if type(eb.OnTextChanged) == "function" then
+        hooksecurefunc(eb, "OnTextChanged", function(selfEB)
+            TryConvertTargetWhisperEditBox(selfEB, false)
+        end)
+    end
+    if type(eb.ParseText) == "function" then
+        hooksecurefunc(eb, "ParseText", function(selfEB, send)
+            if send == 0 then
+                TryConvertTargetWhisperEditBox(selfEB, true)
+            end
+        end)
+    end
 end
 
 function DynamicChat:InstallChatHooks()
@@ -9620,7 +9711,7 @@ function DynamicChat:InstallChatHooks()
 
     self:HookAllChatFramesAndEditBoxes()
 
-    -- 2. Global EditBox Lifecycle Post-Hooks via hooksecurefunc (OnTextChanged + OnSpacePressed)
+    -- 2. Global & Mixin EditBox Lifecycle Post-Hooks via hooksecurefunc (OnTextChanged + OnSpacePressed + ParseText)
     if type(_G.ChatEdit_OnTextChanged) == "function" then
         hooksecurefunc("ChatEdit_OnTextChanged", function(editBox)
             TryConvertTargetWhisperEditBox(editBox, false)
@@ -9628,6 +9719,11 @@ function DynamicChat:InstallChatHooks()
     end
     if _G.ChatFrameEditBoxMixin and type(_G.ChatFrameEditBoxMixin.OnTextChanged) == "function" then
         hooksecurefunc(_G.ChatFrameEditBoxMixin, "OnTextChanged", function(editBox)
+            TryConvertTargetWhisperEditBox(editBox, false)
+        end)
+    end
+    if _G.ChatFrameEditBoxBaseMixin and type(_G.ChatFrameEditBoxBaseMixin.OnTextChanged) == "function" then
+        hooksecurefunc(_G.ChatFrameEditBoxBaseMixin, "OnTextChanged", function(editBox)
             TryConvertTargetWhisperEditBox(editBox, false)
         end)
     end
@@ -9639,6 +9735,32 @@ function DynamicChat:InstallChatHooks()
     if _G.ChatFrameEditBoxMixin and type(_G.ChatFrameEditBoxMixin.OnSpacePressed) == "function" then
         hooksecurefunc(_G.ChatFrameEditBoxMixin, "OnSpacePressed", function(editBox)
             TryConvertTargetWhisperEditBox(editBox, true)
+        end)
+    end
+    if _G.ChatFrameEditBoxBaseMixin and type(_G.ChatFrameEditBoxBaseMixin.OnSpacePressed) == "function" then
+        hooksecurefunc(_G.ChatFrameEditBoxBaseMixin, "OnSpacePressed", function(editBox)
+            TryConvertTargetWhisperEditBox(editBox, true)
+        end)
+    end
+    if type(_G.ChatEdit_ParseText) == "function" then
+        hooksecurefunc("ChatEdit_ParseText", function(editBox, send)
+            if send == 0 then
+                TryConvertTargetWhisperEditBox(editBox, true)
+            end
+        end)
+    end
+    if _G.ChatFrameEditBoxMixin and type(_G.ChatFrameEditBoxMixin.ParseText) == "function" then
+        hooksecurefunc(_G.ChatFrameEditBoxMixin, "ParseText", function(editBox, send)
+            if send == 0 then
+                TryConvertTargetWhisperEditBox(editBox, true)
+            end
+        end)
+    end
+    if _G.ChatFrameEditBoxBaseMixin and type(_G.ChatFrameEditBoxBaseMixin.ParseText) == "function" then
+        hooksecurefunc(_G.ChatFrameEditBoxBaseMixin, "ParseText", function(editBox, send)
+            if send == 0 then
+                TryConvertTargetWhisperEditBox(editBox, true)
+            end
         end)
     end
     if type(_G.FCF_OpenTemporaryWindow) == "function" then
@@ -9659,6 +9781,7 @@ function DynamicChat:InstallChatHooks()
         hooksecurefunc("ChatEdit_ActivateChat", function(editBox)
             if DynamicChat:IsExternalChatEngineLoaded() then return end
             if not editBox then return end
+            DynamicChat:HookSingleEditBox(editBox)
             if InCombatLockdown and InCombatLockdown() then return end
             if IsEditBoxSecretOrBNWhisper(editBox) then
                 return

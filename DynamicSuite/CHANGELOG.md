@@ -5,6 +5,9 @@
 
 ## [Unreleased]
 
+### Target Whisper (/ww) Fix (29/11/2026)
+- **Fixed - Target Whisper (`/ww`) Not Triggering (`DynamicChat`):** Restored instant `/ww` target whispering in Retail 12.1.5 / 12.1.7. Attached zero-taint `hooksecurefunc` post-hooks directly to pre-mixed `ChatFrame1EditBox`..`ChatFrame10EditBox` instance methods (`OnSpacePressed`, `OnTextChanged`, `ParseText`) alongside `ChatFrameEditBoxBaseMixin` and `ChatEdit_ParseText` (with zero `HookScript` calls on Blizzard EditBoxes); prevented a stale Battle.net `tellTarget` or `stickyType` left over from an earlier Battle.net whisper from blocking `/ww` when typing in Say, Party, Guild, or Raid (while keeping active `BN_WHISPER` and secret-header guards strictly enforced); and deferred opening the whisper box by one frame when pressing Enter on `/ww` so Blizzard does not immediately close it.
+
 ---
 
 ## [2.11.4] - 29/11/2026

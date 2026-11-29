@@ -1689,6 +1689,118 @@ RunTest("T9: DynamicChat opt-in inline history replay (default off, combat skip,
     end
 end)
 
+-- ============================================================================
+-- T10: DynamicChat /ww Target Whisper (Retail 12.x Instance Mixin & Stale BNet)
+-- ============================================================================
+RunTest("T10: DynamicChat /ww works on pre-mixed EditBox instance methods, after stale BNet tellTarget, and via /ww Enter", function()
+    local env, state, MakeWidget = CreateBaseEnv()
+    local shared = {}
+
+    local function FlushTimers()
+        local guard = 0
+        while #state.timers > 0 and guard < 20 do
+            guard = guard + 1
+            local batch = state.timers
+            state.timers = {}
+            for _, t in ipairs(batch) do
+                if not t.cancelled and type(t.fn) == "function" then
+                    t.fn()
+                end
+            end
+        end
+    end
+
+    env.UnitExists = function(u) return u == "target" end
+    env.UnitIsPlayer = function(u) return u == "target" end
+    env.UnitIsFriend = function() return true end
+    env.UnitIsUnit = function() return false end
+    env.UnitInParty = function() return false end
+    env.UnitInRaid = function() return false end
+    env.GetUnitName = function(u) return (u == "target") and "Healer-Frostmourne" or "Player" end
+
+    local gdm = MakeWidget("Frame", "GeneralDockManager", env.UIParent)
+    gdm.DOCKED_CHAT_FRAMES = {}
+    env.GeneralDockManager = gdm
+
+    local cf1 = MakeWidget("ScrollingMessageFrame", "ChatFrame1", env.UIParent)
+    cf1:Show()
+    cf1.isDocked = 1
+    cf1.isLocked = true
+    cf1.GetID = function() return 1 end
+    table.insert(gdm.DOCKED_CHAT_FRAMES, cf1)
+    env.SELECTED_DOCK_FRAME = cf1
+    env.SELECTED_CHAT_FRAME = cf1
+
+    -- Simulate Retail 12.x pre-mixed ChatFrame1EditBox: Mixin() copied OnSpacePressed / OnTextChanged / ParseText
+    -- onto the instance BEFORE addons load, and globals ChatEdit_OnSpacePressed / ChatEdit_OnTextChanged are NOT called.
+    local eb1 = MakeWidget("EditBox", "ChatFrame1EditBox", env.UIParent)
+    eb1:Show()
+    eb1.chatFrame = cf1
+    eb1.header = eb1:CreateFontString()
+    eb1._hookScriptCalls = 0
+    local origHookScript = eb1.HookScript
+    eb1.HookScript = function(self, ev, fn)
+        self._hookScriptCalls = self._hookScriptCalls + 1
+        return origHookScript(self, ev, fn)
+    end
+    eb1.OnSpacePressed = function() end
+    eb1.OnTextChanged = function() end
+    eb1.ParseText = function() end
+    env.ChatEdit_ActivateChat = function(eb) eb:Show() end
+    env.ChatEdit_ChooseBoxForSend = function() return eb1 end
+    env.ChatEdit_UpdateHeader = function() end
+
+    env.DynamicChatDB = {
+        enableTargetWhisper = true,
+        whisperTriggerMode = "WW",
+        enableSleekChatSkin = true,
+    }
+
+    LoadChunk(CORE_PATH, env, "DynamicSuite", shared)
+    LoadChunk(CHAT_PATH, env, "DynamicSuite", shared)
+    state.FireEvent("ADDON_LOADED", "DynamicSuite")
+    state.FireEvent("PLAYER_LOGIN")
+    FlushTimers()
+
+    -- (a) Zero direct HookScript calls on ChatFrame1EditBox (strictly hooksecurefunc on instance methods)
+    assertEqual(eb1._hookScriptCalls, 0, "DynamicChat must NEVER call HookScript on ChatFrame1EditBox")
+
+    -- (b) Typing '/ww ' via instance eb1:OnSpacePressed() converts to WHISPER Healer-Frostmourne
+    eb1:SetAttribute("chatType", "SAY")
+    eb1:SetAttribute("tellTarget", nil)
+    eb1:SetText("/ww")
+    eb1:OnSpacePressed()
+    assertEqual(eb1:GetAttribute("chatType"), "WHISPER", "Instance OnSpacePressed converts /ww to WHISPER")
+    assertEqual(eb1:GetAttribute("tellTarget"), "Healer-Frostmourne", "Instance OnSpacePressed sets friendly target tellTarget")
+
+    -- (c) Stale secret tellTarget & stickyType='BN_WHISPER' left over in SAY mode must NOT break /ww
+    eb1:SetAttribute("chatType", "SAY")
+    eb1:SetAttribute("stickyType", "BN_WHISPER")
+    eb1:SetAttribute("tellTarget", MakeSecret("stale-bnet-friend"))
+    eb1:SetText("/ww hello there")
+    eb1:OnTextChanged()
+    assertEqual(eb1:GetAttribute("chatType"), "WHISPER", "Stale BNet tellTarget/stickyType in SAY mode must not block /ww")
+    assertEqual(eb1:GetAttribute("tellTarget"), "Healer-Frostmourne", "/ww overwrites stale tellTarget with friendly target")
+    assertEqual(eb1:GetText(), "hello there", "/ww preserves message remainder text")
+
+    -- (d) Active BN_WHISPER mode MUST still block /ww cleanly
+    eb1:SetAttribute("chatType", "BN_WHISPER")
+    eb1:SetAttribute("tellTarget", MakeSecret("active-bnet-friend"))
+    eb1:SetText("/ww ")
+    eb1:OnSpacePressed()
+    assertEqual(eb1:GetAttribute("chatType"), "BN_WHISPER", "Active BN_WHISPER must still block /ww conversion")
+
+    -- (e) Submitting '/ww' with Enter via SlashCmdList defers opening whisper EditBox cleanly after DeactivateChat
+    eb1:SetAttribute("chatType", "SAY")
+    eb1:SetAttribute("tellTarget", nil)
+    eb1:Hide() -- simulate Blizzard's ChatEdit_DeactivateChat right after SlashCmdList runs
+    env.SlashCmdList["DYNAMICCHATWW"]("")
+    FlushTimers()
+    assertEqual(eb1:IsShown(), true, "Deferred /ww slash command re-activates EditBox after Enter")
+    assertEqual(eb1:GetAttribute("chatType"), "WHISPER", "Deferred /ww slash command sets WHISPER mode")
+    assertEqual(eb1:GetAttribute("tellTarget"), "Healer-Frostmourne", "Deferred /ww slash command sets friendly target")
+end)
+
 print(string.format("\nSummary: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)
