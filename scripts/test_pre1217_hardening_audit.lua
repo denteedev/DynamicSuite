@@ -924,6 +924,256 @@ RunTest("T5: DynamicChat secret lists, EditBox chrome/anchor/combat-flush, BN_WH
     assertTrue(okLink, "HandleDynamicChatLinkClick skips forbidden ItemRefTooltip cleanly")
 end)
 
+-- ============================================================================
+-- T6: DynamicChat Docked Sibling EditBoxes, FCF_OpenNewWindow & Strata Layering
+-- ============================================================================
+RunTest("T6: DynamicChat BACKGROUND EditBox skin strata, docked sibling anchoring & FCF_OpenNewWindow", function()
+    local env, state, MakeWidget = CreateBaseEnv()
+    local shared = {}
+
+    local function FlushTimers()
+        local guard = 0
+        while #state.timers > 0 and guard < 20 do
+            guard = guard + 1
+            local batch = state.timers
+            state.timers = {}
+            for _, t in ipairs(batch) do
+                if not t.cancelled and type(t.fn) == "function" then
+                    t.fn()
+                end
+            end
+        end
+    end
+
+    local gdm = MakeWidget("Frame", "GeneralDockManager", env.UIParent)
+    gdm.DOCKED_CHAT_FRAMES = {}
+    env.GeneralDockManager = gdm
+
+    local cf1 = MakeWidget("ScrollingMessageFrame", "ChatFrame1", env.UIParent)
+    cf1:Show()
+    cf1.isDocked = true
+    cf1.isLocked = true
+    cf1.FontStringContainer = MakeWidget("Frame", nil, cf1)
+    cf1.GetNumMessages = function() return 0 end
+    cf1.GetMessageInfo = function() return nil end
+    cf1.GetID = function() return 1 end
+    table.insert(gdm.DOCKED_CHAT_FRAMES, cf1)
+    env.SELECTED_DOCK_FRAME = cf1
+    env.SELECTED_CHAT_FRAME = cf1
+
+    local tab1 = MakeWidget("Button", "ChatFrame1Tab", gdm)
+    tab1:Show()
+    tab1.Text = tab1:CreateFontString()
+    tab1.Text:SetText("General")
+
+    local eb1 = MakeWidget("EditBox", "ChatFrame1EditBox", env.UIParent)
+    eb1:Show()
+    eb1:SetFrameStrata("LOW")
+    eb1:SetFrameLevel(3)
+    eb1.chatFrame = cf1
+    eb1.Left = eb1:CreateTexture()
+    eb1.Mid = eb1:CreateTexture()
+    eb1.Right = eb1:CreateTexture()
+    eb1.NineSlice = MakeWidget("Frame", nil, eb1)
+    eb1.header = eb1:CreateFontString()
+
+    -- Combat Log (ChatFrame2) must never be anchored into ChatFrame1's embedded slot
+    local cf2 = MakeWidget("ScrollingMessageFrame", "ChatFrame2", env.UIParent)
+    cf2:Show()
+    cf2.isDocked = true
+    cf2.GetID = function() return 2 end
+    table.insert(gdm.DOCKED_CHAT_FRAMES, cf2)
+    local tab2 = MakeWidget("Button", "ChatFrame2Tab", gdm)
+    tab2:Show()
+    tab2.Text = tab2:CreateFontString()
+    tab2.Text:SetText("Combat Log")
+    local eb2 = MakeWidget("EditBox", "ChatFrame2EditBox", env.UIParent)
+    eb2:Show()
+    eb2.chatFrame = cf2
+    eb2:SetPoint("TOPLEFT", env.UIParent, "TOPLEFT", 111, -222)
+
+    -- Temporary BN_WHISPER frame + EditBox must stay completely untouched
+    local cfBN = MakeWidget("ScrollingMessageFrame", "ChatFrame11", env.UIParent)
+    cfBN:Show()
+    cfBN.isTemporary = true
+    cfBN.chatType = "BN_WHISPER"
+    cfBN.chatTarget = MakeSecret("bnet-friend")
+    cfBN.isDocked = true
+    cfBN.GetID = function() return 11 end
+    table.insert(gdm.DOCKED_CHAT_FRAMES, cfBN)
+    local ebBN = MakeWidget("EditBox", "ChatFrame11EditBox", env.UIParent)
+    ebBN:Show()
+    ebBN.chatFrame = cfBN
+    ebBN.Left = ebBN:CreateTexture()
+    ebBN.NineSlice = MakeWidget("Frame", nil, ebBN)
+    ebBN:SetPoint("TOPLEFT", env.UIParent, "TOPLEFT", 333, -444)
+
+    local nextNewIndex = 3
+    env.FCF_OpenNewWindow = function(winName)
+        local idx = nextNewIndex
+        nextNewIndex = nextNewIndex + 1
+        local cf = MakeWidget("ScrollingMessageFrame", "ChatFrame" .. idx, env.UIParent)
+        cf:Show()
+        cf.isDocked = true
+        cf.isTemporary = false
+        cf.FontStringContainer = MakeWidget("Frame", nil, cf)
+        cf.GetNumMessages = function() return 0 end
+        cf.GetMessageInfo = function() return nil end
+        cf.GetID = function() return idx end
+        table.insert(gdm.DOCKED_CHAT_FRAMES, cf)
+
+        local tab = MakeWidget("Button", "ChatFrame" .. idx .. "Tab", gdm)
+        tab:Show()
+        tab.Text = tab:CreateFontString()
+        tab.Text:SetText(winName or ("Window " .. idx))
+
+        local eb = MakeWidget("EditBox", "ChatFrame" .. idx .. "EditBox", env.UIParent)
+        eb:Show()
+        eb:SetFrameStrata("LOW")
+        eb:SetFrameLevel(3)
+        eb.chatFrame = cf
+        eb.Left = eb:CreateTexture()
+        eb.Mid = eb:CreateTexture()
+        eb.Right = eb:CreateTexture()
+        eb.NineSlice = MakeWidget("Frame", nil, eb)
+        eb.header = eb:CreateFontString()
+        eb:SetPoint("TOPLEFT", env.UIParent, "TOPLEFT", 75, -75)
+        return cf
+    end
+    env.FCF_Close = function() state.calls.fcfClose = state.calls.fcfClose + 1 end
+    env.FCF_SetLocked = function(f, v) f.isLocked = v end
+    env.FCF_SelectDockFrame = function(f) env.SELECTED_DOCK_FRAME = f end
+    env.SetItemRef = function() end
+    env.ChatEdit_UpdateHeader = function() end
+
+    env.DynamicChatDB = {
+        enableSleekChatSkin = true,
+        editBoxPosition = "BOTTOM",
+        editBoxBackgroundMode = "ALWAYS",
+        chatFramePos = { point = "BOTTOMLEFT", relPoint = "BOTTOMLEFT", x = 24, y = 18, width = 520, height = 260 },
+    }
+
+    LoadChunk(CORE_PATH, env, "DynamicSuite", shared)
+    LoadChunk(CHAT_PATH, env, "DynamicSuite", shared)
+    state.FireEvent("ADDON_LOADED", "DynamicSuite")
+    state.FireEvent("PLAYER_LOGIN")
+    FlushTimers()
+
+    local skinBar = nil
+    for _, fr in ipairs(state.allFrames) do
+        if fr.promptHint ~= nil and fr.leftBar ~= nil then
+            skinBar = fr
+            break
+        end
+    end
+    assertTrue(skinBar ~= nil, "Located external chatEditBoxSkin frame")
+
+    -- (a) Focused chatEditBoxSkin MUST remain on BACKGROUND strata (Level 4), strictly below LOW-strata EditBoxes
+    assertEqual(skinBar:GetFrameStrata(), "BACKGROUND", "Idle chatEditBoxSkin uses BACKGROUND strata")
+    assertEqual(skinBar:GetFrameLevel(), 3, "Idle chatEditBoxSkin uses BACKGROUND level 3")
+    env.EventRegistry:TriggerEvent("ChatFrame.OnEditBoxFocusGained", eb1)
+    assertEqual(skinBar:GetFrameStrata(), "BACKGROUND", "Focused chatEditBoxSkin must stay on BACKGROUND strata (never occlude LOW EditBox)")
+    assertEqual(skinBar:GetFrameLevel(), 4, "Focused chatEditBoxSkin uses BACKGROUND level 4 (above panel level 1, below LOW)")
+    env.EventRegistry:TriggerEvent("ChatFrame.OnEditBoxFocusLost", eb1)
+    assertEqual(skinBar:GetFrameStrata(), "BACKGROUND", "Unfocused chatEditBoxSkin stays on BACKGROUND strata")
+    assertEqual(skinBar:GetFrameLevel(), 3, "Unfocused chatEditBoxSkin returns to BACKGROUND level 3")
+
+    -- (b) FCF_OpenNewWindow('Party') immediately skins & anchors ChatFrame3EditBox into ChatFrame1's embedded slot
+    local cf3 = env.FCF_OpenNewWindow("Party")
+    FlushTimers()
+    local eb3 = env.ChatFrame3EditBox
+    assertTrue(cf3 ~= nil and eb3 ~= nil, "FCF_OpenNewWindow created ChatFrame3 and ChatFrame3EditBox")
+    assertEqual(eb3.Left:GetAlpha(), 0, "Newly created ChatFrame3EditBox default Left chrome stripped without /reload")
+    assertEqual(eb3.NineSlice:GetAlpha(), 0, "Newly created ChatFrame3EditBox NineSlice stripped without /reload")
+    local p3a, rel3a, rp3a, x3a, y3a = eb3:GetPoint(1)
+    local p3b, rel3b, rp3b, x3b = eb3:GetPoint(2)
+    assertEqual(p3a, "BOTTOMLEFT", "ChatFrame3EditBox point 1 anchored to BOTTOMLEFT")
+    assertEqual(rel3a, cf1, "ChatFrame3EditBox point 1 anchored to ChatFrame1 embedded slot")
+    assertEqual(rp3a, "BOTTOMLEFT", "ChatFrame3EditBox point 1 relativePoint is BOTTOMLEFT")
+    assertEqual(x3a, 0, "ChatFrame3EditBox X offset is 0")
+    assertEqual(y3a, 0, "ChatFrame3EditBox Y offset is 0")
+    assertEqual(p3b, "TOPRIGHT", "ChatFrame3EditBox point 2 anchored to TOPRIGHT")
+    assertEqual(rel3b, cf1, "ChatFrame3EditBox point 2 anchored to ChatFrame1 embedded slot")
+    assertEqual(rp3b, "BOTTOMRIGHT", "ChatFrame3EditBox point 2 relativePoint is BOTTOMRIGHT")
+    assertEqual(x3b, 0, "ChatFrame3EditBox point 2 X offset is 0")
+    for _, v in ipairs(cf1._clampedCalls) do
+        assertEqual(v, false, "ChatFrame1 never receives SetClampedToScreen(true)")
+    end
+    for _, v in ipairs(cf3._clampedCalls) do
+        assertEqual(v, false, "ChatFrame3 never receives SetClampedToScreen(true)")
+    end
+    for _, v in ipairs(eb3._clampedCalls) do
+        assertEqual(v, false, "ChatFrame3EditBox never receives SetClampedToScreen(true)")
+    end
+
+    -- Focusing ChatFrame3EditBox keeps chatEditBoxSkin on BACKGROUND/4 anchored to ChatFrame1 without mutating eb3
+    local preClear = eb3._clearAllPointsCalls
+    local preSetPt = eb3._setPointCalls
+    env.EventRegistry:TriggerEvent("ChatFrame.OnEditBoxFocusGained", eb3)
+    assertEqual(eb3._clearAllPointsCalls, preClear, "OnEditBoxFocusGained must never ClearAllPoints on ChatFrame3EditBox")
+    assertEqual(eb3._setPointCalls, preSetPt, "OnEditBoxFocusGained must never SetPoint on ChatFrame3EditBox")
+    assertEqual(skinBar:GetFrameStrata(), "BACKGROUND", "chatEditBoxSkin stays on BACKGROUND strata when ChatFrame3EditBox has focus")
+    assertEqual(skinBar:GetFrameLevel(), 4, "chatEditBoxSkin stays at level 4 (below LOW ChatFrame3EditBox)")
+    local skP1, skRel1 = skinBar:GetPoint(1)
+    assertEqual(skP1, "BOTTOMLEFT", "chatEditBoxSkin anchors to BOTTOMLEFT slot when docked ChatFrame3EditBox gains focus")
+    assertEqual(skRel1, cf1, "chatEditBoxSkin anchors to ChatFrame1 when docked ChatFrame3EditBox gains focus")
+    env.EventRegistry:TriggerEvent("ChatFrame.OnEditBoxFocusLost", eb3)
+
+    -- Idle drift guard: Blizzard SetPoint drift on ChatFrame3EditBox snaps back cleanly
+    eb3:SetPoint("TOPLEFT", env.UIParent, "TOPLEFT", 12, -12)
+    local drP1, drRel1 = eb3:GetPoint(1)
+    assertEqual(drP1, "BOTTOMLEFT", "SetPoint drift guard restores ChatFrame3EditBox to BOTTOMLEFT")
+    assertEqual(drRel1, cf1, "SetPoint drift guard restores ChatFrame3EditBox to ChatFrame1")
+
+    -- (c) ChatFrame2EditBox and temporary BN_WHISPER EditBox remain untouched
+    local _, rel2 = eb2:GetPoint(1)
+    assertEqual(rel2, env.UIParent, "ChatFrame2EditBox anchor must never be altered")
+    local _, relBN = ebBN:GetPoint(1)
+    assertEqual(relBN, env.UIParent, "Temporary BN_WHISPER EditBox anchor must never be altered")
+    assertEqual(ebBN.Left:GetAlpha(), 1.0, "Temporary BN_WHISPER EditBox chrome must never be stripped")
+
+    -- (d) Focused docked sibling EditBox is skipped until OnEditBoxFocusLost flushes it
+    local cf4 = MakeWidget("ScrollingMessageFrame", "ChatFrame4", env.UIParent)
+    cf4:Show()
+    cf4.isDocked = true
+    cf4.isTemporary = false
+    cf4.GetID = function() return 4 end
+    table.insert(gdm.DOCKED_CHAT_FRAMES, cf4)
+    local eb4 = MakeWidget("EditBox", "ChatFrame4EditBox", env.UIParent)
+    eb4:Show()
+    eb4.chatFrame = cf4
+    eb4.Left = eb4:CreateTexture()
+    eb4.NineSlice = MakeWidget("Frame", nil, eb4)
+    eb4:SetPoint("TOPLEFT", env.UIParent, "TOPLEFT", 40, -40)
+    eb4:SetFocus()
+    env.DynamicChat:ApplySleekChatSkin()
+    assertEqual(eb4.Left:GetAlpha(), 1.0, "Actively focused ChatFrame4EditBox chrome must not be mutated")
+    local _, rel4Focused = eb4:GetPoint(1)
+    assertEqual(rel4Focused, env.UIParent, "Actively focused ChatFrame4EditBox anchor must not be mutated")
+    eb4:ClearFocus()
+    env.EventRegistry:TriggerEvent("ChatFrame.OnEditBoxFocusLost", eb4)
+    assertEqual(eb4.Left:GetAlpha(), 0, "OnEditBoxFocusLost flushes deferred skinning on ChatFrame4EditBox")
+    local _, rel4Flushed = eb4:GetPoint(1)
+    assertEqual(rel4Flushed, cf1, "OnEditBoxFocusLost flushes deferred embedded anchor on ChatFrame4EditBox")
+
+    -- (e) Combat FCF_OpenNewWindow defers cleanly until PLAYER_REGEN_ENABLED
+    nextNewIndex = 5
+    state.inCombat = true
+    env.FCF_OpenNewWindow("Guild")
+    FlushTimers()
+    local eb5 = env.ChatFrame5EditBox
+    assertTrue(eb5 ~= nil, "Combat FCF_OpenNewWindow created ChatFrame5EditBox")
+    assertEqual(eb5.Left:GetAlpha(), 1.0, "In combat: ChatFrame5EditBox chrome is not mutated")
+    local _, rel5Combat = eb5:GetPoint(1)
+    assertEqual(rel5Combat, env.UIParent, "In combat: ChatFrame5EditBox anchor is not mutated")
+    state.inCombat = false
+    state.FireEvent("PLAYER_REGEN_ENABLED")
+    FlushTimers()
+    assertEqual(eb5.Left:GetAlpha(), 0, "PLAYER_REGEN_ENABLED flushes passive skinning on combat-created ChatFrame5EditBox")
+    local _, rel5After = eb5:GetPoint(1)
+    assertEqual(rel5After, cf1, "PLAYER_REGEN_ENABLED flushes embedded slot anchor on combat-created ChatFrame5EditBox")
+end)
+
 print(string.format("\nSummary: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)

@@ -5,6 +5,9 @@
 
 ## [Unreleased]
 
+### Docked Chat Window Typing Fix (29/11/2026)
+- **Fixed - Blank Typing in Newly Created Docked Chat Windows (`DynamicChat`):** Typing in a newly created docked chat tab (such as a custom Party window) no longer appears blank or unusable. Kept the Obsidian typing bar strictly on `BACKGROUND` strata (below Blizzard's `LOW`-strata chat frames and typing boxes, while staying above the Smoked-Glass backdrop) so it can never cover typed text, headers, or cursors; anchored docked sibling chat typing boxes (`ChatFrame3EditBox` through `ChatFrame10EditBox`) into the same embedded slot inside `ChatFrame1` out of combat while idle; hooked `FCF_OpenNewWindow` safely so newly created docked chat tabs immediately receive typing-box skinning, embedded anchoring, typography, and tab layout without requiring a `/reload`; and left `ChatFrame2`, temporary Battle.net or protected whisper frames, and actively focused typing boxes completely untouched.
+
 ---
 
 ## [2.11.3] - 29/11/2026

@@ -1355,6 +1355,12 @@ local function IsEditBoxSecretOrBNWhisper(editBox)
         end
     end
     local ownerCF = editBox.chatFrame
+    if not ownerCF and ebName then
+        local matchedCF = ebName:match("^(ChatFrame%d+)EditBox$")
+        if matchedCF and _G[matchedCF] and not IsSecretValue(_G[matchedCF]) then
+            ownerCF = _G[matchedCF]
+        end
+    end
     if not ownerCF and type(editBox.GetParent) == "function" then
         local okP, parent = pcall(editBox.GetParent, editBox)
         if not okP or IsSecretValue(parent) then
@@ -1384,6 +1390,100 @@ function DC_NS.IsEditBoxFocused(editBox)
     end
     if DynamicChat.SafeEditBoxHasFocus(editBox) then
         return true
+    end
+    return false
+end
+
+function DC_NS.ResolveEditBoxOwnerChatFrame(editBox)
+    if not editBox or IsSecretValue(editBox) then return nil, nil end
+    local ownerCF = nil
+    local cfName = nil
+    local okCF, rawCF = pcall(function() return editBox.chatFrame end)
+    if okCF and rawCF ~= nil and not IsSecretValue(rawCF) and type(rawCF) == "table" then
+        ownerCF = rawCF
+    end
+    if not ownerCF and type(editBox.GetName) == "function" then
+        local okN, ebName = pcall(editBox.GetName, editBox)
+        if okN and not IsSecretValue(ebName) and type(ebName) == "string" then
+            local matched = ebName:match("^(ChatFrame%d+)EditBox$")
+            if matched then
+                cfName = matched
+                local gCF = _G[matched]
+                if gCF and not IsSecretValue(gCF) then
+                    ownerCF = gCF
+                end
+            end
+        end
+    end
+    if not ownerCF and type(editBox.GetParent) == "function" then
+        local okP, parent = pcall(editBox.GetParent, editBox)
+        if okP and parent ~= nil and not IsSecretValue(parent) and type(parent) == "table" then
+            if type(parent.GetName) == "function" then
+                local okPN, pName = pcall(parent.GetName, parent)
+                if okPN and not IsSecretValue(pName) and type(pName) == "string" and pName:match("^ChatFrame%d+$") then
+                    ownerCF = parent
+                    cfName = pName
+                end
+            end
+        end
+    end
+    if ownerCF and not cfName and type(ownerCF.GetName) == "function" then
+        local okCN, rawCN = pcall(ownerCF.GetName, ownerCF)
+        if okCN and not IsSecretValue(rawCN) and type(rawCN) == "string" and rawCN ~= "" then
+            cfName = rawCN
+        end
+    end
+    return ownerCF, cfName
+end
+
+function DC_NS.IsDockedSiblingEditBox(editBox)
+    if not editBox or IsSecretValue(editBox) then return false end
+    if editBox == _G.ChatFrame1EditBox then return false end
+    if IsEditBoxSecretOrBNWhisper(editBox) then return false end
+    local ownerCF, cfName = DC_NS.ResolveEditBoxOwnerChatFrame(editBox)
+    if not ownerCF or IsSecretValue(ownerCF) then return false end
+    if ownerCF == _G.ChatFrame1 or ownerCF == _G.ChatFrame2 or cfName == "ChatFrame1" or cfName == "ChatFrame2" then
+        return false
+    end
+    if DC_NS.IsTemporaryBNWhisperOrSecretFrame(ownerCF) then return false end
+    local okTemp, isTemp = pcall(function() return ownerCF.isTemporary end)
+    if not okTemp or IsSecretValue(isTemp) or isTemp == true then
+        return false
+    end
+    local idx = cfName and tonumber(cfName:match("^ChatFrame(%d+)$")) or nil
+    if not idx or idx < 3 or idx > 10 then
+        return false
+    end
+    if DC_NS.SafeIsDocked(ownerCF) then return true end
+    local gdm = _G.GeneralDockManager
+    if gdm and type(gdm.DOCKED_CHAT_FRAMES) == "table" then
+        for _, dockedCF in ipairs(gdm.DOCKED_CHAT_FRAMES) do
+            if dockedCF == ownerCF then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+function DC_NS.IsEditBoxDockedToPrimary(editBox)
+    if not editBox or IsSecretValue(editBox) then return false end
+    if editBox == _G.ChatFrame1EditBox then return true end
+    if DC_NS.IsDockedSiblingEditBox(editBox) then return true end
+    if IsEditBoxSecretOrBNWhisper(editBox) then return false end
+    local ownerCF, cfName = DC_NS.ResolveEditBoxOwnerChatFrame(editBox)
+    if not ownerCF or IsSecretValue(ownerCF) then return false end
+    if ownerCF == _G.ChatFrame1 or cfName == "ChatFrame1" then return true end
+    if ownerCF == _G.ChatFrame2 or cfName == "ChatFrame2" then return false end
+    if DC_NS.IsTemporaryBNWhisperOrSecretFrame(ownerCF) then return false end
+    if DC_NS.SafeIsDocked(ownerCF) then return true end
+    local gdm = _G.GeneralDockManager
+    if gdm and type(gdm.DOCKED_CHAT_FRAMES) == "table" then
+        for _, dockedCF in ipairs(gdm.DOCKED_CHAT_FRAMES) do
+            if dockedCF == ownerCF then
+                return true
+            end
+        end
     end
     return false
 end
@@ -1673,7 +1773,7 @@ function DynamicChat:ApplyEditBoxSettings()
             local okSec, isSec = pcall(IsEditBoxSecretOrBNWhisper, eb)
             if okSec and not isSec then
                 if DC_NS.IsEditBoxFocused(eb) then
-                    if eb == _G.ChatFrame1EditBox then
+                    if eb == _G.ChatFrame1EditBox or DC_NS.IsDockedSiblingEditBox(eb) then
                         DC_NS._pendingEditBoxSkinFlush = true
                     end
                 else
@@ -4659,7 +4759,7 @@ local function ApplyPassiveEditBoxSkinOnInit(editBox, cfName, skinEnabled, syncF
     if not editBox then return end
     if IsEllesmereUILoaded() then return end
     if InCombatLockdown and InCombatLockdown() then
-        if editBox == _G.ChatFrame1EditBox then
+        if editBox == _G.ChatFrame1EditBox or DC_NS.IsDockedSiblingEditBox(editBox) then
             DC_NS._pendingEditBoxSkinFlush = true
             DynamicChat._pendingChatPosAfterCombat = true
         end
@@ -4672,7 +4772,7 @@ local function ApplyPassiveEditBoxSkinOnInit(editBox, cfName, skinEnabled, syncF
         return
     end
     if DC_NS.IsEditBoxFocused(editBox) then
-        if editBox == _G.ChatFrame1EditBox then
+        if editBox == _G.ChatFrame1EditBox or DC_NS.IsDockedSiblingEditBox(editBox) then
             DC_NS._pendingEditBoxSkinFlush = true
         end
         return
@@ -4781,8 +4881,11 @@ local function RefreshSleekEditBoxBarColor(editBox, hasFocusOverride)
     end
 
     if hasFocus then
-        chatEditBoxSkin:SetFrameStrata("LOW")
-        chatEditBoxSkin:SetFrameLevel(5)
+        -- Keep chatEditBoxSkin strictly below Blizzard's LOW-strata ChatFrames and EditBoxes
+        -- (ChatFrame1EditBox and ChatFrame3..10EditBox) while staying above entry.panel (BACKGROUND/1)
+        -- and entry.headerDragStrip (BACKGROUND/2) so active typing text, headers, and cursors are never covered.
+        chatEditBoxSkin:SetFrameStrata("BACKGROUND")
+        chatEditBoxSkin:SetFrameLevel(4)
         chatEditBoxSkin:SetBackdropColor(0.035, 0.039, 0.051, 0.94) -- #090A0D low-glare focused dock
         chatEditBoxSkin:SetBackdropBorderColor(cr, cg, cb, 0.40)
         if chatEditBoxSkin.leftBar then
@@ -4816,6 +4919,174 @@ local function RefreshSleekEditBoxBarColor(editBox, hasFocusOverride)
             chatEditBoxSkin.promptHint:SetShown(bgAlpha > 0.02)
         end
     end
+end
+
+DC_NS.hookedEditBoxSetPoint = DC_NS.hookedEditBoxSetPoint or setmetatable({}, { __mode = "k" })
+
+function DC_NS.BuildEmbeddedEditBoxAnchorKey(cf1, curDB)
+    local isTopEB = (curDB.editBoxPosition == "TOP")
+    local ebH = DC_NS.GetEmbeddedEditBoxHeight(curDB)
+    local rawW = (cf1.GetWidth and cf1:GetWidth()) or 430
+    local rawH = (cf1.GetHeight and cf1:GetHeight()) or 200
+    local cf1W = (not IsSecretValue(rawW) and type(rawW) == "number") and math.floor(rawW + 0.5) or 430
+    local cf1H = (not IsSecretValue(rawH) and type(rawH) == "number") and math.floor(rawH + 0.5) or 200
+    return tostring(cf1) .. ":" .. (isTopEB and "TOP" or "BOT") .. ":" .. tostring(ebH) .. ":" .. tostring(cf1W) .. "x" .. tostring(cf1H), isTopEB, ebH
+end
+
+function DC_NS.ApplyEditBoxAnchorNow(targetEB)
+    if DynamicChat._applyingEditBoxPos then return false end
+    local cfNow = _G.ChatFrame1
+    if not cfNow then return false end
+    if InCombatLockdown and InCombatLockdown() then return false end
+    local curEB = targetEB or _G.ChatFrame1EditBox
+    if not curEB or IsEditBoxSecretOrBNWhisper(curEB) then
+        return false
+    end
+    if curEB ~= _G.ChatFrame1EditBox and not DC_NS.IsDockedSiblingEditBox(curEB) then
+        return false
+    end
+    if DC_NS.IsEditBoxFocused(curEB) then
+        DC_NS._pendingEditBoxSkinFlush = true
+        return false
+    end
+    local curDB = EnsureDB()
+    local curTop = (curDB.editBoxPosition == "TOP")
+    local curH = DC_NS.GetEmbeddedEditBoxHeight(curDB)
+    DynamicChat._applyingEditBoxPos = true
+    pcall(function()
+        if curEB.SetClampRectInsets then curEB:SetClampRectInsets(0, 0, 0, 0) end
+        if curEB.SetClampedToScreen then curEB:SetClampedToScreen(false) end
+        curEB:ClearAllPoints()
+        if curTop then
+            curEB:SetPoint("TOPLEFT", cfNow, "TOPLEFT", 0, 0)
+            curEB:SetPoint("BOTTOMRIGHT", cfNow, "TOPRIGHT", 0, -curH)
+        else
+            curEB:SetPoint("BOTTOMLEFT", cfNow, "BOTTOMLEFT", 0, 0)
+            curEB:SetPoint("TOPRIGHT", cfNow, "BOTTOMRIGHT", 0, curH)
+        end
+    end)
+    DynamicChat._applyingEditBoxPos = false
+    return true
+end
+
+function DC_NS.SyncDockedEditBoxAnchorAndHook(curEB, cf1, curDB)
+    if not curEB or not cf1 then return end
+    if curEB ~= _G.ChatFrame1EditBox and not DC_NS.IsDockedSiblingEditBox(curEB) then
+        return
+    end
+    if not DC_NS.hookedEditBoxSetPoint[curEB] and type(curEB.SetPoint) == "function" then
+        DC_NS.hookedEditBoxSetPoint[curEB] = true
+        if curEB == _G.ChatFrame1EditBox then
+            editBox1PosHooked = true
+        end
+        hooksecurefunc(curEB, "SetPoint", function()
+            if DynamicChat._applyingEditBoxPos or DynamicChat._dsDragging or DynamicChat._dsEditModeActive then return end
+            if InCombatLockdown and InCombatLockdown() then
+                DynamicChat._pendingChatPosAfterCombat = true
+                DC_NS._pendingEditBoxSkinFlush = true
+                return
+            end
+            if IsEditBoxSecretOrBNWhisper(curEB) then
+                return
+            end
+            if curEB ~= _G.ChatFrame1EditBox and not DC_NS.IsDockedSiblingEditBox(curEB) then
+                return
+            end
+            if DC_NS.IsEditBoxFocused(curEB) then
+                DC_NS._pendingEditBoxSkinFlush = true
+                return
+            end
+            if not DynamicChat:IsChatFrameLayoutOwned() then return end
+            local liveDB = EnsureDB()
+            if liveDB.enableSleekChatSkin == false or IsEllesmereUILoaded() then return end
+            if _G.ChatFrame1 then
+                DC_NS.ApplyEditBoxAnchorNow(curEB)
+            end
+        end)
+    end
+
+    local ebSecret = IsEditBoxSecretOrBNWhisper(curEB)
+    local ebFocused = not ebSecret and DC_NS.IsEditBoxFocused(curEB)
+    if InCombatLockdown and InCombatLockdown() then
+        DC_NS._pendingEditBoxSkinFlush = true
+        DynamicChat._pendingChatPosAfterCombat = true
+        return
+    end
+    if ebFocused then
+        DC_NS._pendingEditBoxSkinFlush = true
+        return
+    end
+    if ebSecret then return end
+
+    local state = passiveSkinnedEditBoxes[curEB]
+    if not state then
+        state = {}
+        passiveSkinnedEditBoxes[curEB] = state
+    end
+    local anchorKey, isTopEB, ebH = DC_NS.BuildEmbeddedEditBoxAnchorKey(cf1, curDB)
+    local expectedPt = isTopEB and "TOPLEFT" or "BOTTOMLEFT"
+    local expectedPt2 = isTopEB and "BOTTOMRIGHT" or "TOPRIGHT"
+    local expectedRelPt2 = isTopEB and "TOPRIGHT" or "BOTTOMRIGHT"
+    local expectedY2 = isTopEB and -ebH or ebH
+    local okPt, curPt, relTo, curRelPt, curX1, curY1 = pcall(curEB.GetPoint, curEB, 1)
+    local okPt2, curPt2, relTo2, curRelPt2, curX2, curY2 = pcall(curEB.GetPoint, curEB, 2)
+    local anchorMatches = okPt
+        and not IsSecretValue(curPt) and not IsSecretValue(relTo) and not IsSecretValue(curRelPt)
+        and not IsSecretValue(curX1) and not IsSecretValue(curY1)
+        and curPt == expectedPt and relTo == cf1 and curRelPt == expectedPt
+        and math.abs((tonumber(curX1) or 0)) < 0.5 and math.abs((tonumber(curY1) or 0)) < 0.5
+        and okPt2
+        and not IsSecretValue(curPt2) and not IsSecretValue(relTo2) and not IsSecretValue(curRelPt2)
+        and not IsSecretValue(curX2) and not IsSecretValue(curY2)
+        and curPt2 == expectedPt2 and relTo2 == cf1 and curRelPt2 == expectedRelPt2
+        and math.abs((tonumber(curX2) or 0)) < 0.5 and math.abs((tonumber(curY2) or 0) - expectedY2) < 0.5
+    if state.anchorKey ~= anchorKey or not anchorMatches then
+        if DC_NS.ApplyEditBoxAnchorNow(curEB) then
+            state.anchorKey = anchorKey
+        end
+    end
+end
+
+function DC_NS.FlushPendingEditBoxSkinAndAnchors(curDB)
+    if not DC_NS._pendingEditBoxSkinFlush then return end
+    if InCombatLockdown and InCombatLockdown() then return end
+    if DynamicChat:IsExternalChatEngineLoaded() or IsEllesmereUILoaded() then
+        DC_NS._pendingEditBoxSkinFlush = false
+        return
+    end
+    curDB = curDB or EnsureDB()
+    local skinEnabled = (curDB.enableSleekChatSkin ~= false)
+    local syncFont = (curDB.applySuiteChatFont ~= false)
+    local fontPath = GetFontPath()
+    local cf1 = _G.ChatFrame1
+    local anyDeferred = false
+    local anchorKey = cf1 and DC_NS.BuildEmbeddedEditBoxAnchorKey(cf1, curDB) or nil
+
+    local function FlushOne(eb, cfName)
+        if not eb then return end
+        if IsEditBoxSecretOrBNWhisper(eb) or DC_NS.IsEditBoxFocused(eb) then
+            anyDeferred = true
+            return
+        end
+        ApplyPassiveEditBoxSkinOnInit(eb, cfName, skinEnabled, syncFont, fontPath)
+        if skinEnabled and cf1 and DC_NS.ApplyEditBoxAnchorNow(eb) then
+            local st = passiveSkinnedEditBoxes[eb]
+            if st and anchorKey then
+                st.anchorKey = anchorKey
+            end
+        end
+    end
+
+    FlushOne(_G.ChatFrame1EditBox, "ChatFrame1")
+    for idx = 3, 10 do
+        local sibEB = _G["ChatFrame" .. idx .. "EditBox"]
+        if sibEB and DC_NS.IsDockedSiblingEditBox(sibEB) then
+            FlushOne(sibEB, "ChatFrame" .. idx)
+        end
+    end
+
+    DC_NS._pendingEditBoxSkinFlush = anyDeferred
+    DynamicChat:ApplyEditBoxSettings()
 end
 
 local function CollectAllChatFrames()
@@ -7035,6 +7306,16 @@ do
                     end
                 end)
             end
+            if type(_G.FCF_OpenNewWindow) == "function" then
+                hooksecurefunc("FCF_OpenNewWindow", function()
+                    if C_Timer and C_Timer.After then
+                        C_Timer.After(0, function()
+                            if InCombatLockdown and InCombatLockdown() then return end
+                            DynamicChat:ApplyChatFrameTypography()
+                        end)
+                    end
+                end)
+            end
             if type(_G.FCF_OpenTemporaryWindow) == "function" then
                 hooksecurefunc("FCF_OpenTemporaryWindow", function(chatType, chatTarget)
                     if IsSecretValue(chatType) or IsSecretValue(chatTarget) or chatType == "BN_WHISPER" or chatType == "BN_CONVERSATION" then
@@ -7597,97 +7878,12 @@ function DynamicChat:ApplySleekChatSkin()
         local alwaysShadedEB = (db.editBoxBackgroundMode ~= "FOCUS_ONLY")
         local ebH = DC_NS.GetEmbeddedEditBoxHeight(db)
         local ebSecret = IsEditBoxSecretOrBNWhisper(eb1)
-        local ebFocused = not ebSecret and DC_NS.IsEditBoxFocused(eb1)
-        local ebActive = ebSecret or ebFocused
-        if ebFocused and not (InCombatLockdown and InCombatLockdown()) then
-            DC_NS._pendingEditBoxSkinFlush = true
-        end
-        function DC_NS.ApplyEditBoxAnchorNow()
-            if DynamicChat._applyingEditBoxPos then return false end
-            local cfNow = _G.ChatFrame1
-            if not cfNow then return false end
-            if InCombatLockdown and InCombatLockdown() then return false end
-            local curEB = _G.ChatFrame1EditBox
-            if not curEB or IsEditBoxSecretOrBNWhisper(curEB) then
-                return false
-            end
-            if DC_NS.IsEditBoxFocused(curEB) then
-                DC_NS._pendingEditBoxSkinFlush = true
-                return false
-            end
-            local curDB = EnsureDB()
-            local curTop = (curDB.editBoxPosition == "TOP")
-            local curH = DC_NS.GetEmbeddedEditBoxHeight(curDB)
-            DynamicChat._applyingEditBoxPos = true
-            pcall(function()
-                if curEB.SetClampRectInsets then curEB:SetClampRectInsets(0, 0, 0, 0) end
-                if curEB.SetClampedToScreen then curEB:SetClampedToScreen(false) end
-                curEB:ClearAllPoints()
-                if curTop then
-                    curEB:SetPoint("TOPLEFT", cfNow, "TOPLEFT", 0, 0)
-                    curEB:SetPoint("BOTTOMRIGHT", cfNow, "TOPRIGHT", 0, -curH)
-                else
-                    curEB:SetPoint("BOTTOMLEFT", cfNow, "BOTTOMLEFT", 0, 0)
-                    curEB:SetPoint("TOPRIGHT", cfNow, "BOTTOMRIGHT", 0, curH)
-                end
-            end)
-            DynamicChat._applyingEditBoxPos = false
-            return true
-        end
-        if not editBox1PosHooked and type(eb1.SetPoint) == "function" then
-            editBox1PosHooked = true
-            hooksecurefunc(eb1, "SetPoint", function()
-                if DynamicChat._applyingEditBoxPos or DynamicChat._dsDragging or DynamicChat._dsEditModeActive then return end
-                if InCombatLockdown and InCombatLockdown() then
-                    DynamicChat._pendingChatPosAfterCombat = true
-                    return
-                end
-                local curEB = _G.ChatFrame1EditBox
-                if not curEB or IsEditBoxSecretOrBNWhisper(curEB) then
-                    return
-                end
-                if DC_NS.IsEditBoxFocused(curEB) then
-                    DC_NS._pendingEditBoxSkinFlush = true
-                    return
-                end
-                if not DynamicChat:IsChatFrameLayoutOwned() then return end
-                local curDB = EnsureDB()
-                if curDB.enableSleekChatSkin == false or IsEllesmereUILoaded() then return end
-                if _G.ChatFrame1 then
-                    DC_NS.ApplyEditBoxAnchorNow()
-                end
-            end)
-        end
-        if cf1 and not ebActive and not (InCombatLockdown and InCombatLockdown()) then
-            local state = passiveSkinnedEditBoxes[eb1]
-            if not state then
-                state = {}
-                passiveSkinnedEditBoxes[eb1] = state
-            end
-            local rawW = (cf1.GetWidth and cf1:GetWidth()) or 430
-            local rawH = (cf1.GetHeight and cf1:GetHeight()) or 200
-            local cf1W = (not IsSecretValue(rawW) and type(rawW) == "number") and math.floor(rawW + 0.5) or 430
-            local cf1H = (not IsSecretValue(rawH) and type(rawH) == "number") and math.floor(rawH + 0.5) or 200
-            local anchorKey = tostring(cf1) .. ":" .. (isTopEB and "TOP" or "BOT") .. ":" .. tostring(ebH) .. ":" .. tostring(cf1W) .. "x" .. tostring(cf1H)
-            local expectedPt = isTopEB and "TOPLEFT" or "BOTTOMLEFT"
-            local expectedPt2 = isTopEB and "BOTTOMRIGHT" or "TOPRIGHT"
-            local expectedRelPt2 = isTopEB and "TOPRIGHT" or "BOTTOMRIGHT"
-            local expectedY2 = isTopEB and -ebH or ebH
-            local okPt, curPt, relTo, curRelPt, curX1, curY1 = pcall(eb1.GetPoint, eb1, 1)
-            local okPt2, curPt2, relTo2, curRelPt2, curX2, curY2 = pcall(eb1.GetPoint, eb1, 2)
-            local anchorMatches = okPt
-                and not IsSecretValue(curPt) and not IsSecretValue(relTo) and not IsSecretValue(curRelPt)
-                and not IsSecretValue(curX1) and not IsSecretValue(curY1)
-                and curPt == expectedPt and relTo == cf1 and curRelPt == expectedPt
-                and math.abs((tonumber(curX1) or 0)) < 0.5 and math.abs((tonumber(curY1) or 0)) < 0.5
-                and okPt2
-                and not IsSecretValue(curPt2) and not IsSecretValue(relTo2) and not IsSecretValue(curRelPt2)
-                and not IsSecretValue(curX2) and not IsSecretValue(curY2)
-                and curPt2 == expectedPt2 and relTo2 == cf1 and curRelPt2 == expectedRelPt2
-                and math.abs((tonumber(curX2) or 0)) < 0.5 and math.abs((tonumber(curY2) or 0) - expectedY2) < 0.5
-            if state.anchorKey ~= anchorKey or not anchorMatches then
-                if DC_NS.ApplyEditBoxAnchorNow() then
-                    state.anchorKey = anchorKey
+        if cf1 then
+            DC_NS.SyncDockedEditBoxAnchorAndHook(eb1, cf1, db)
+            for idx = 3, 10 do
+                local sibEB = _G["ChatFrame" .. idx .. "EditBox"]
+                if sibEB and DC_NS.IsDockedSiblingEditBox(sibEB) then
+                    DC_NS.SyncDockedEditBoxAnchorAndHook(sibEB, cf1, db)
                 end
             end
         end
@@ -7745,7 +7941,7 @@ function DynamicChat:ApplySleekChatSkin()
                     -- only position our external UIParent-hosted bar.
                     local cf1 = _G.ChatFrame1
                     bar:ClearAllPoints()
-                    if cf1 and (targetBox == _G.ChatFrame1EditBox or IsEditBoxSecretOrBNWhisper(targetBox)) then
+                    if cf1 and (targetBox == _G.ChatFrame1EditBox or IsEditBoxSecretOrBNWhisper(targetBox) or DC_NS.IsEditBoxDockedToPrimary(targetBox)) then
                         if isTopEB then
                             bar:SetPoint("TOPLEFT", cf1, "TOPLEFT", 0, 0)
                             bar:SetPoint("BOTTOMRIGHT", cf1, "TOPRIGHT", 0, -curH)
@@ -7800,29 +7996,7 @@ function DynamicChat:ApplySleekChatSkin()
                     end
                 end
                 if DC_NS._pendingEditBoxSkinFlush and not (InCombatLockdown and InCombatLockdown()) then
-                    local eb1 = _G.ChatFrame1EditBox
-                    if eb1 and not IsEditBoxSecretOrBNWhisper(eb1) and not DC_NS.IsEditBoxFocused(eb1) then
-                        DC_NS._pendingEditBoxSkinFlush = false
-                        local skinEnabled = (curDB.enableSleekChatSkin ~= false)
-                        local syncFont = (curDB.applySuiteChatFont ~= false)
-                        local fontPath = GetFontPath()
-                        ApplyPassiveEditBoxSkinOnInit(eb1, "ChatFrame1", skinEnabled, syncFont, fontPath)
-                        if skinEnabled and not IsEllesmereUILoaded() and type(DC_NS.ApplyEditBoxAnchorNow) == "function" then
-                            if DC_NS.ApplyEditBoxAnchorNow() then
-                                local st = passiveSkinnedEditBoxes[eb1]
-                                if st and _G.ChatFrame1 then
-                                    local isTop = (curDB.editBoxPosition == "TOP")
-                                    local ebHNow = DC_NS.GetEmbeddedEditBoxHeight(curDB)
-                                    local rawW2 = (_G.ChatFrame1.GetWidth and _G.ChatFrame1:GetWidth()) or 430
-                                    local rawH2 = (_G.ChatFrame1.GetHeight and _G.ChatFrame1:GetHeight()) or 200
-                                    local cf1W2 = (not IsSecretValue(rawW2) and type(rawW2) == "number") and math.floor(rawW2 + 0.5) or 430
-                                    local cf1H2 = (not IsSecretValue(rawH2) and type(rawH2) == "number") and math.floor(rawH2 + 0.5) or 200
-                                    st.anchorKey = tostring(_G.ChatFrame1) .. ":" .. (isTop and "TOP" or "BOT") .. ":" .. tostring(ebHNow) .. ":" .. tostring(cf1W2) .. "x" .. tostring(cf1H2)
-                                end
-                            end
-                        end
-                        DynamicChat:ApplyEditBoxSettings()
-                    end
+                    DC_NS.FlushPendingEditBoxSkinAndAnchors(curDB)
                 end
             end, DynamicChat)
         end
@@ -7903,6 +8077,9 @@ function DynamicChat:ApplySleekChatSkin()
                     end
                     if DynamicChat.HookAllChatFramesAndEditBoxes then
                         DynamicChat:HookAllChatFramesAndEditBoxes()
+                    end
+                    if DynamicChat.ApplyEditBoxSettings then
+                        DynamicChat:ApplyEditBoxSettings()
                     end
                     if DynamicChat.OptimizeCombatLogTab then
                         DynamicChat:OptimizeCombatLogTab()
@@ -8079,6 +8256,17 @@ function DynamicChat:ApplySleekChatSkin()
                 LayoutDockedChatTabs(true, EnsureDB().applySuiteChatFont ~= false, GetFontPath(), a1, a2, a3)
             end
             OnBlizzardDockOrTabUpdate()
+        end
+        if type(_G.FCF_OpenNewWindow) == "function" then
+            hooksecurefunc("FCF_OpenNewWindow", function()
+                if InCombatLockdown and InCombatLockdown() then
+                    DynamicChat._pendingChatPosAfterCombat = true
+                    DynamicChat._pendingTabLayoutAfterCombat = true
+                    DC_NS._pendingEditBoxSkinFlush = true
+                    return
+                end
+                OnBlizzardImmediateTabLayout()
+            end)
         end
         if type(_G.FCF_OpenTemporaryWindow) == "function" then
             hooksecurefunc("FCF_OpenTemporaryWindow", function(chatType, chatTarget)
@@ -15685,19 +15873,8 @@ DynamicChat:SetScript("OnEvent", function(self, event, arg1, arg2, _, _, _, _, _
             self:HookAllChatFramesAndEditBoxes()
         end
         if DC_NS._pendingEditBoxSkinFlush and not (InCombatLockdown and InCombatLockdown()) then
-            local eb1 = _G.ChatFrame1EditBox
-            if eb1 and not IsEditBoxSecretOrBNWhisper(eb1) and not DC_NS.IsEditBoxFocused(eb1) then
-                DC_NS._pendingEditBoxSkinFlush = false
-                if not self:IsExternalChatEngineLoaded() and not IsEllesmereUILoaded() then
-                    local curDB = EnsureDB()
-                    local skinEnabled = (curDB.enableSleekChatSkin ~= false)
-                    local syncFont = (curDB.applySuiteChatFont ~= false)
-                    ApplyPassiveEditBoxSkinOnInit(eb1, "ChatFrame1", skinEnabled, syncFont, GetFontPath())
-                    if skinEnabled and type(DC_NS.ApplyEditBoxAnchorNow) == "function" then
-                        DC_NS.ApplyEditBoxAnchorNow()
-                    end
-                    self:ApplyEditBoxSettings()
-                end
+            if type(DC_NS.FlushPendingEditBoxSkinAndAnchors) == "function" then
+                DC_NS.FlushPendingEditBoxSkinAndAnchors(EnsureDB())
             end
         end
         if self._pendingTabLayoutAfterCombat then
