@@ -1537,6 +1537,158 @@ RunTest("T8: DynamicSuite_Core BindHoverPauseButton & DynamicGroup Teleport Toas
     assertEqual(env.GameTooltip._lines[1], "Ruby Life Pools", "DynamicGroupTeleportToastBtn displays its dungeon tooltip instead of generic Alert Toast tooltip")
 end)
 
+-- ============================================================================
+-- T9: DynamicChat Opt-In Inline Chat History Replay, De-Duplication & Safety
+-- ============================================================================
+RunTest("T9: DynamicChat opt-in inline history replay (default off, combat skip, once/session, divider strip & Copy Chat dedup)", function()
+    local function BuildHistoryHarness(replayEnabled, savedEntries)
+        local env, state, MakeWidget = CreateBaseEnv()
+        local shared = {}
+
+        local gdm = MakeWidget("Frame", "GeneralDockManager", env.UIParent)
+        gdm.DOCKED_CHAT_FRAMES = {}
+        env.GeneralDockManager = gdm
+
+        local cf1 = MakeWidget("ScrollingMessageFrame", "ChatFrame1", env.UIParent)
+        cf1:Show()
+        cf1.isDocked = 1
+        cf1.isLocked = true
+        cf1.FontStringContainer = MakeWidget("Frame", nil, cf1)
+        cf1.GetID = function() return 1 end
+        cf1._messages = {}
+        cf1._addCalls = 0
+        cf1._setMaxLinesCalls = 0
+        cf1._scrollToBottomCalls = 0
+        cf1.AddMessage = function(self, text, r, g, b)
+            self._addCalls = self._addCalls + 1
+            table.insert(self._messages, { text = text, r = r or 1, g = g or 1, b = b or 1 })
+        end
+        cf1.GetNumMessages = function(self) return #self._messages end
+        cf1.GetMessageInfo = function(self, idx)
+            local m = self._messages[idx]
+            if not m then return nil end
+            return m.text, m.r, m.g, m.b
+        end
+        cf1.SetMaxLines = function(self) self._setMaxLinesCalls = self._setMaxLinesCalls + 1 end
+        cf1.ScrollToBottom = function(self) self._scrollToBottomCalls = self._scrollToBottomCalls + 1 end
+        table.insert(gdm.DOCKED_CHAT_FRAMES, cf1)
+        env.SELECTED_DOCK_FRAME = cf1
+        env.SELECTED_CHAT_FRAME = cf1
+
+        local tab1 = MakeWidget("Button", "ChatFrame1Tab", gdm)
+        tab1:Show()
+        tab1.Text = tab1:CreateFontString()
+        tab1.Text:SetText("General")
+
+        local eb1 = MakeWidget("EditBox", "ChatFrame1EditBox", env.UIParent)
+        eb1:Show()
+        eb1.chatFrame = cf1
+
+        -- Temporary BN_WHISPER frame must never be touched during inline replay
+        local cfBN = MakeWidget("ScrollingMessageFrame", "ChatFrame11", env.UIParent)
+        cfBN:Show()
+        cfBN.isTemporary = true
+        cfBN.chatType = "BN_WHISPER"
+        cfBN.chatTarget = MakeSecret("bnet-user")
+        cfBN._addCalls = 0
+        cfBN.AddMessage = function(self) self._addCalls = self._addCalls + 1 end
+
+        env.DynamicChatDB = {
+            enableSleekChatSkin = true,
+            preserveChatHistory = true,
+            enableGPUBufferCap = true,
+            replayChatHistoryInline = replayEnabled,
+            maxChatLines = 250,
+            savedChatHistory = savedEntries,
+        }
+
+        LoadChunk(CORE_PATH, env, "DynamicSuite", shared)
+        LoadChunk(CHAT_PATH, env, "DynamicSuite", shared)
+        state.FireEvent("ADDON_LOADED", "DynamicSuite")
+        state.FireEvent("PLAYER_LOGIN")
+        return env, state, cf1, cfBN
+    end
+
+    local sampleSaved = {
+        { t = "[10:01] [Party] Tank: Ready check!", r = 0.67, g = 0.67, b = 1.0 },
+        { t = "[10:02] [Guild] Healer: On my way!", r = 0.25, g = 1.0, b = 0.25 },
+    }
+
+    -- (1) Default (replayChatHistoryInline = false): NEVER calls ChatFrame1:AddMessage; Copy Chat prepends saved history
+    do
+        local env, _, cf1, cfBN = BuildHistoryHarness(false, {
+            { t = sampleSaved[1].t, r = sampleSaved[1].r, g = sampleSaved[1].g, b = sampleSaved[1].b },
+            { t = sampleSaved[2].t, r = sampleSaved[2].r, g = sampleSaved[2].g, b = sampleSaved[2].b },
+        })
+        env.DynamicChat:RestoreChatHistorySnapshot()
+        assertEqual(cf1._addCalls, 0, "Default replayChatHistoryInline=false must NEVER call ChatFrame1:AddMessage")
+        assertEqual(cfBN._addCalls, 0, "Temporary BN_WHISPER frame must NEVER receive AddMessage")
+        assertEqual(env.DynamicChat._chatHistoryReplayedInline, nil, "Default off does not mark _chatHistoryReplayedInline")
+
+        env.DynamicChat:ShowFullChatHistoryModal(cf1)
+        local modal = env.DynamicChatHistoryModal
+        assertTrue(modal ~= nil and modal.editBox ~= nil, "Copy Chat modal opened")
+        local txt = modal.editBox:GetText()
+        assertTrue(txt:find("Ready check!", 1, true) ~= nil, "Default Copy Chat prepends saved history line 1")
+        assertTrue(txt:find("--- Saved From Previous Session ---", 1, true) ~= nil, "Default Copy Chat includes saved-session divider")
+    end
+
+    -- (2) Enabled: skips in combat, replays once out of combat with 1 dimmed divider, zero SetMaxLines/ScrollToBottom,
+    --     strips dividers on SaveChatHistorySnapshot, and does NOT duplicate lines in Copy Chat
+    do
+        local env, state, cf1, cfBN = BuildHistoryHarness(true, {
+            { t = sampleSaved[1].t, r = sampleSaved[1].r, g = sampleSaved[1].g, b = sampleSaved[1].b },
+            { t = sampleSaved[2].t, r = sampleSaved[2].r, g = sampleSaved[2].g, b = sampleSaved[2].b },
+        })
+
+        -- In combat: must skip replay cleanly
+        state.inCombat = true
+        env.DynamicChat:RestoreChatHistorySnapshot()
+        assertEqual(cf1._addCalls, 0, "In combat: RestoreChatHistorySnapshot must skip inline replay")
+        assertTrue(not env.DynamicChat._chatHistoryReplayedInline, "In combat skip leaves _chatHistoryReplayedInline unset")
+
+        -- Out of combat: replays saved lines once with dimmed colours + single divider
+        state.inCombat = false
+        env.DynamicChat:RestoreChatHistorySnapshot()
+        assertEqual(cf1._addCalls, 3, "Out of combat: replays 2 saved lines + 1 '--- Previous Session ---' divider")
+        assertEqual(cf1._messages[1].text, sampleSaved[1].t, "Replayed line 1 matches saved message")
+        assertTrue(cf1._messages[1].b < sampleSaved[1].b, "Replayed line 1 colour is dimmed cleanly")
+        assertEqual(cf1._messages[2].text, sampleSaved[2].t, "Replayed line 2 matches saved message")
+        assertEqual(cf1._messages[3].text, "--- Previous Session ---", "Single muted previous-session divider appended at end")
+        assertEqual(cf1._setMaxLinesCalls, 0, "Inline replay must NEVER call SetMaxLines()")
+        assertEqual(cf1._scrollToBottomCalls, 0, "Inline replay must NEVER call ScrollToBottom()")
+        assertEqual(cfBN._addCalls, 0, "Inline replay must NEVER touch temporary BN_WHISPER frame")
+        assertEqual(env.DynamicChat._chatHistoryReplayedInline, true, "_chatHistoryReplayedInline guard set after replay")
+
+        -- Calling RestoreChatHistorySnapshot a second time in the same session does NOT replay again
+        env.DynamicChat:RestoreChatHistorySnapshot()
+        assertEqual(cf1._addCalls, 3, "Second RestoreChatHistorySnapshot call in same session must not replay again")
+
+        -- (3) SaveChatHistorySnapshot strips '--- Previous Session ---' and 'Chat History Restored' dividers
+        cf1:AddMessage("Chat History Restored", 0.5, 0.5, 0.5)
+        cf1:AddMessage("[10:05] [Party] DPS: Let's pull!", 0.67, 0.67, 1.0)
+        env.DynamicChat:SaveChatHistorySnapshot()
+        local saved = env.DynamicChatDB.savedChatHistory
+        assertEqual(#saved, 3, "SaveChatHistorySnapshot saves 3 real messages and strips both divider types")
+        for _, entry in ipairs(saved) do
+            assertTrue(entry.t:find("--- Previous Session ---", 1, true) == nil, "Saved history never retains '--- Previous Session ---' divider")
+            assertTrue(entry.t:find("Chat History Restored", 1, true) == nil, "Saved history never retains 'Chat History Restored' divider")
+        end
+
+        -- (4) ShowFullChatHistoryModal does NOT duplicate already-replayed lines for ChatFrame1
+        env.DynamicChat:ShowFullChatHistoryModal(cf1)
+        local modal = env.DynamicChatHistoryModal
+        local modalText = modal.editBox:GetText()
+        local _, countReady = modalText:gsub("Ready check!", "")
+        local _, countOnMyWay = modalText:gsub("On my way!", "")
+        local _, countPull = modalText:gsub("Let's pull!", "")
+        assertEqual(countReady, 1, "Copy Chat shows replayed line 1 exactly once (no duplication)")
+        assertEqual(countOnMyWay, 1, "Copy Chat shows replayed line 2 exactly once (no duplication)")
+        assertEqual(countPull, 1, "Copy Chat shows new live session line once")
+        assertTrue(modalText:find("--- Saved From Previous Session ---", 1, true) == nil, "Copy Chat omits duplicate saved-session header when already replayed inline")
+    end
+end)
+
 print(string.format("\nSummary: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)

@@ -566,6 +566,7 @@ local DEFAULTS = {
     ctrlJumpScroll              = true,
     enableQuickSlash            = true,
     preserveChatHistory         = true,
+    replayChatHistoryInline     = false,
     preserveWhisperTabs         = true,
     maxSavedWhisperTabs         = 5,   -- 3 | 5 | 10
     maxSavedWhisperLines        = 50,  -- lines per tab
@@ -3099,7 +3100,7 @@ function DynamicChat:ShowFullChatHistoryModal(targetChatFrame)
     local seenURLs = {}
     local db = EnsureDB()
     local maxLines = math.min(500, math.max(50, tonumber(db.maxChatLines) or 500))
-    if cf == _G.ChatFrame1 and db.preserveChatHistory ~= false and db.enableGPUBufferCap ~= false and type(db.savedChatHistory) == "table" and #db.savedChatHistory > 0 then
+    if cf == _G.ChatFrame1 and not self._chatHistoryReplayedInline and db.preserveChatHistory ~= false and db.enableGPUBufferCap ~= false and type(db.savedChatHistory) == "table" and #db.savedChatHistory > 0 then
         local savedHist = db.savedChatHistory
         local savedStart = math.max(1, #savedHist - maxLines + 1)
         for sIdx = savedStart, #savedHist do
@@ -9363,8 +9364,10 @@ function DynamicChat:SaveChatHistorySnapshot()
             for idx = startIdx, total do
                 local okM, text, r, g, b = pcall(cf.GetMessageInfo, cf, idx)
                 if okM and text and not IsSecretValue(text) and type(text) == "string" and text ~= "" then
-                    local okDiv, isDiv = pcall(string.find, text, "Chat History Restored", 1, true)
-                    if not (okDiv and isDiv) then
+                    local okDiv1, isDiv1 = pcall(string.find, text, "Chat History Restored", 1, true)
+                    local okDiv2, isDiv2 = pcall(string.find, text, "--- Previous Session ---", 1, true)
+                    local okDiv3, isDiv3 = pcall(string.find, text, "--- Saved From Previous Session ---", 1, true)
+                    if not ((okDiv1 and isDiv1) or (okDiv2 and isDiv2) or (okDiv3 and isDiv3)) then
                         local sr = (not IsSecretValue(r) and tonumber(r)) or 1
                         local sg = (not IsSecretValue(g) and tonumber(g)) or 1
                         local sb = (not IsSecretValue(b) and tonumber(b)) or 1
@@ -9470,11 +9473,54 @@ function DynamicChat:RestoreChatHistorySnapshot()
     if not self._chatHistoryRestored then
         self._chatHistoryRestored = true
     end
-    -- Retail 12.1.5 Zero-Taint Guard:
-    -- Never call cf:AddMessage() or cf:ScrollToBottom() on live Blizzard chat frames,
-    -- which taints historyBuffer and fontStringPool when secret strings arrive.
-    -- Instead, savedChatHistory and savedWhisperTabs are preserved in memory and prepended
-    -- above a "--- Saved From Previous Session ---" divider inside DynamicChat:ShowFullChatHistoryModal().
+    -- Opt-in inline replay into ChatFrame1 (General) once per session out of combat.
+    -- Default is replayChatHistoryInline = false (zero AddMessage calls; history is shown in Copy Chat).
+    -- Never calls SetMaxLines(), ScrollToBottom(), or any ScrollingMessageFrameMixin scroll mutator,
+    -- and never touches temporary Battle.net or secret whisper frames.
+    local db = EnsureDB()
+    if not self._chatHistoryReplayedInline
+        and db.replayChatHistoryInline == true
+        and db.preserveChatHistory ~= false
+        and db.enableGPUBufferCap ~= false
+        and not IsModuleDisabledInSuite("DynamicChat")
+        and not self:IsExternalChatEngineLoaded()
+        and not (InCombatLockdown and InCombatLockdown())
+        and type(db.savedChatHistory) == "table"
+        and #db.savedChatHistory > 0 then
+        local cf = _G.ChatFrame1
+        if cf and not DC_NS.IsTemporaryBNWhisperOrSecretFrame(cf) and type(cf.AddMessage) == "function" then
+            local savedHist = db.savedChatHistory
+            local maxLines = math.min(500, math.max(20, tonumber(db.maxChatLines) or 250))
+            local startIdx = math.max(1, #savedHist - maxLines + 1)
+            local replayedCount = 0
+            for idx = startIdx, #savedHist do
+                local item = savedHist[idx]
+                local rawText = (type(item) == "table" and (item.t or item.text))
+                    or (type(item) == "string" and item or nil)
+                if rawText and not IsSecretValue(rawText) and type(rawText) == "string" and rawText ~= "" then
+                    local okDiv1, isDiv1 = pcall(string.find, rawText, "Chat History Restored", 1, true)
+                    local okDiv2, isDiv2 = pcall(string.find, rawText, "--- Previous Session ---", 1, true)
+                    local okDiv3, isDiv3 = pcall(string.find, rawText, "--- Saved From Previous Session ---", 1, true)
+                    if not ((okDiv1 and isDiv1) or (okDiv2 and isDiv2) or (okDiv3 and isDiv3)) then
+                        local sr = (type(item) == "table" and not IsSecretValue(item.r) and tonumber(item.r)) or 1
+                        local sg = (type(item) == "table" and not IsSecretValue(item.g) and tonumber(item.g)) or 1
+                        local sb = (type(item) == "table" and not IsSecretValue(item.b) and tonumber(item.b)) or 1
+                        local dr = math.max(0.28, math.min(1, sr * 0.72))
+                        local dg = math.max(0.28, math.min(1, sg * 0.72))
+                        local dbCol = math.max(0.28, math.min(1, sb * 0.72))
+                        local okAdd = pcall(cf.AddMessage, cf, rawText, dr, dg, dbCol)
+                        if okAdd then
+                            replayedCount = replayedCount + 1
+                        end
+                    end
+                end
+            end
+            if replayedCount > 0 then
+                pcall(cf.AddMessage, cf, "--- Previous Session ---", 0.50, 0.56, 0.65)
+                self._chatHistoryReplayedInline = true
+            end
+        end
+    end
     self:RestoreSavedWhisperTabs()
 end
 
@@ -14967,6 +15013,30 @@ local function RenderChatEmbedded(arg1, arg2)
         )
         root.allControls[#root.allControls + 1] = c3_gpuLines
 
+        local c3_replayInline = CreateSubCardRow(c3_gpuCap, 68,
+            "Show Saved History in General Tab",
+            "Replays your saved chat messages directly into your General chat tab after logging in or reloading. Switch this off anytime if Blizzard's combat chat restrictions conflict.",
+            "Show Saved History in General Tab",
+            "Replay saved chat messages directly into General after logging in or reloading. Off by default; switch off anytime if Blizzard's combat chat restrictions conflict."
+        )
+        AttachSegmentedSwitchToCard(c3_replayInline,
+            function() return EnsureDB().replayChatHistoryInline == true end,
+            function(val)
+                local db = EnsureDB()
+                db.replayChatHistoryInline = (val == true)
+                if db.replayChatHistoryInline then
+                    db.preserveChatHistory = true
+                    db.enableGPUBufferCap = true
+                    db.drawerExpanded = db.drawerExpanded or {}
+                    db.drawerExpanded.chatHistory = true
+                end
+                DynamicChat:RefreshConfigUI()
+            end,
+            "Off", "Enabled",
+            "Toggle replaying saved chat history directly into your General tab on login or reload."
+        )
+        root.allControls[#root.allControls + 1] = c3_replayInline
+
         local c3_preserveWhispers = CreateSubCardRow(c3_gpuCap, 62,
             "Keep Whisper Tabs After Reload",
             "Reopens your recent character whisper tabs after a UI reload and keeps their messages in Copy Chat.",
@@ -15036,6 +15106,7 @@ local function RenderChatEmbedded(arg1, arg2)
             EnsureDB().savedChatHistory = {}
             EnsureDB().savedWhisperTabs = {}
             DynamicChat._sessionPlainLog = {}
+            DynamicChat._chatHistoryReplayedInline = false
             DynamicChat:RefreshWhisperHistoryHint()
             PrintMsg("Cleared active chat window, saved reload history, and saved whisper tabs.")
         end)
