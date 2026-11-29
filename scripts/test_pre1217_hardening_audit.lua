@@ -21,6 +21,7 @@ local CURSOR_PATH = "DynamicSuite/Modules/DynamicCursor.lua"
 local BAGS_PATH   = "DynamicSuite/Modules/DynamicBags.lua"
 local TALENT_PATH = "DynamicSuite/Modules/DynamicTalent.lua"
 local CHAT_PATH   = "DynamicSuite/Modules/DynamicChat.lua"
+local GROUP_PATH  = "DynamicSuite/Modules/DynamicGroup.lua"
 
 local passed = 0
 local failed = 0
@@ -1422,6 +1423,118 @@ RunTest("T7: DynamicChat SafeIsDocked (isDocked=1/true), scrollbar handoff on Ch
     assertEqual(csb3:IsShown(), true, "Re-docked active ChatFrame3 customScrollBar stays shown and usable")
     csb3:GetScript("OnMouseWheel")(csb3, 1)
     assertEqual(cf3:GetScrollOffset(), 3, "Scrolling re-docked ChatFrame3 scrollbar updates ChatFrame3 offset cleanly")
+end)
+
+-- ============================================================================
+-- T8: Shared Toast BindHoverPauseButton SecureActionButtonTemplate Protection
+-- ============================================================================
+RunTest("T8: DynamicSuite_Core BindHoverPauseButton & DynamicGroup Teleport Toast preserve SecureActionButtonTemplate", function()
+    local env, state, MakeWidget = CreateBaseEnv()
+    local shared = {}
+
+    local shiftDown = false
+    env.IsShiftKeyDown = function() return shiftDown end
+    env.SecureActionButton_OnClick = function() end
+
+    -- Track RegisterForClicks calls and simulate SecureActionButtonTemplate on CreateFrame
+    local origCreateFrame = env.CreateFrame
+    env.CreateFrame = function(fType, name, parent, template)
+        local fr = origCreateFrame(fType, name, parent, template)
+        fr._registerForClicksCalls = {}
+        fr.RegisterForClicks = function(self, ...)
+            table.insert(self._registerForClicksCalls, { ... })
+        end
+        if type(template) == "string" and template:find("SecureActionButtonTemplate", 1, true) then
+            fr._isProtected = true
+            fr.IsProtected = function(self) return self._isProtected == true end
+            fr:SetScript("OnClick", env.SecureActionButton_OnClick)
+        end
+        return fr
+    end
+
+    LoadChunk(CORE_PATH, env, "DynamicSuite", shared)
+    state.FireEvent("ADDON_LOADED", "DynamicSuite")
+    state.FireEvent("PLAYER_LOGIN")
+
+    local toast = env.DynamicSuite.EnsureSharedToastFrame("DynamicSuiteSecureToastTest", {
+        toastKind = "ACTION",
+        autoFade = true,
+    })
+    assertTrue(toast ~= nil, "EnsureSharedToastFrame created shared toast")
+
+    -- (a) Button detected strictly via OnClick == SecureActionButton_OnClick (no _dsIsSecureAction flag set)
+    local secBtn = env.CreateFrame("Button", "TestSecureToastBtn", toast, "BackdropTemplate")
+    secBtn:SetSize(76, 24)
+    secBtn:SetScript("OnClick", env.SecureActionButton_OnClick)
+    secBtn:RegisterForClicks("AnyUp", "AnyDown")
+    secBtn:SetScript("OnEnter", function(s)
+        env.GameTooltip:SetOwner(s, "ANCHOR_TOP")
+        env.GameTooltip:ClearLines()
+        env.GameTooltip:AddLine("Custom Portal Tooltip", 1, 1, 1)
+        env.GameTooltip:Show()
+    end)
+
+    toast.SetRightTextAnchor(secBtn, 8)
+
+    assertEqual(secBtn:GetScript("OnClick"), env.SecureActionButton_OnClick, "BindHoverPauseButton must NEVER replace SecureActionButton_OnClick")
+    assertEqual(#secBtn._registerForClicksCalls, 1, "BindHoverPauseButton must NEVER call RegisterForClicks on a secure button")
+    assertEqual(secBtn._registerForClicksCalls[1][1], "AnyUp", "Secure button keeps AnyUp click registration")
+    assertEqual(secBtn._registerForClicksCalls[1][2], "AnyDown", "Secure button keeps AnyDown click registration")
+
+    -- OnEnter must NOT overwrite the button's own GameTooltip (even without _dsHasOwnTooltip when GameTooltip is owned by secBtn)
+    secBtn:GetScript("OnEnter")(secBtn)
+    assertEqual(env.GameTooltip:GetOwner(), secBtn, "GameTooltip remains owned by secure button after BindHoverPauseButton OnEnter")
+    assertEqual(env.GameTooltip._lines[1], "Custom Portal Tooltip", "Secure button's own tooltip is NOT overwritten by Alert Toast tooltip")
+
+    -- PostClick hook opens HUD Edit Mode on Shift+Right-Click out of combat, and skips in combat
+    local hudEditCalls = 0
+    env.DynamicSuite.OpenHudEditForTarget = function() hudEditCalls = hudEditCalls + 1 end
+    shiftDown = true
+    state.inCombat = true
+    secBtn:GetScript("PostClick")(secBtn, "RightButton", false)
+    assertEqual(hudEditCalls, 0, "Secure button PostClick hook skips HUD Edit Mode during combat")
+    state.inCombat = false
+    secBtn:GetScript("PostClick")(secBtn, "RightButton", false)
+    assertEqual(hudEditCalls, 1, "Secure button PostClick hook handles Shift+Right-Click HUD Edit Mode out of combat")
+    shiftDown = false
+
+    -- (b) Button detected via IsProtected() == true + _dsHasOwnTooltip = true
+    local protBtn = env.CreateFrame("Button", "TestProtectedToastBtn", toast, "SecureActionButtonTemplate,BackdropTemplate")
+    protBtn:RegisterForClicks("AnyUp", "AnyDown")
+    protBtn._dsHasOwnTooltip = true
+    toast.BindHoverPauseButton(protBtn)
+    assertEqual(protBtn:GetScript("OnClick"), env.SecureActionButton_OnClick, "IsProtected() button keeps SecureActionButton_OnClick intact")
+    assertEqual(#protBtn._registerForClicksCalls, 1, "IsProtected() button keeps original RegisterForClicks intact")
+
+    -- (c) Non-secure regular button still gets RegisterForClicks and wrapped OnClick cleanly
+    local regClicked = 0
+    local origRegClick = function() regClicked = regClicked + 1 end
+    local regBtn = env.CreateFrame("Button", "TestRegularToastBtn", toast, "BackdropTemplate")
+    regBtn:SetScript("OnClick", origRegClick)
+    toast.BindHoverPauseButton(regBtn)
+    assertTrue(regBtn:GetScript("OnClick") ~= origRegClick, "Regular non-secure button still wraps OnClick for drag/Shift+Right-Click")
+    assertEqual(#regBtn._registerForClicksCalls, 1, "Regular non-secure button receives RegisterForClicks")
+    assertEqual(regBtn._registerForClicksCalls[1][1], "LeftButtonUp", "Regular non-secure button registers LeftButtonUp")
+    regBtn:GetScript("OnClick")(regBtn, "LeftButton", false)
+    assertEqual(regClicked, 1, "Regular non-secure button wrapped OnClick still invokes original handler")
+
+    -- (d) End-to-end DynamicGroup:EnsureTeleportToast() with real DynamicSuite_Core.lua
+    LoadChunk(GROUP_PATH, env, "DynamicSuite", shared)
+    env.DynamicGroupDB = { showGroupTeleportToast = true }
+    local dgToast = env.DynamicGroup:EnsureTeleportToast()
+    assertTrue(dgToast ~= nil and dgToast.teleportBtn ~= nil, "DynamicGroup:EnsureTeleportToast created teleport toast and secure button")
+    local tpBtn = dgToast.teleportBtn
+    assertEqual(tpBtn._dsIsSecureAction, true, "DynamicGroupTeleportToastBtn sets _dsIsSecureAction = true")
+    assertEqual(tpBtn._dsHasOwnTooltip, true, "DynamicGroupTeleportToastBtn sets _dsHasOwnTooltip = true")
+    assertEqual(tpBtn:GetScript("OnClick"), env.SecureActionButton_OnClick, "DynamicGroupTeleportToastBtn keeps untainted SecureActionButton_OnClick")
+    assertEqual(#tpBtn._registerForClicksCalls, 1, "DynamicGroupTeleportToastBtn RegisterForClicks is never overwritten by shared toast")
+    assertEqual(tpBtn._registerForClicksCalls[1][1], "AnyUp", "DynamicGroupTeleportToastBtn preserves AnyUp")
+    assertEqual(tpBtn._registerForClicksCalls[1][2], "AnyDown", "DynamicGroupTeleportToastBtn preserves AnyDown")
+
+    env.DynamicGroup.activeTeleportToastData = { dungeonName = "Ruby Life Pools", spellKnown = true, spellID = 393256 }
+    tpBtn:GetScript("OnEnter")(tpBtn)
+    assertEqual(env.GameTooltip:GetOwner(), tpBtn, "DynamicGroupTeleportToastBtn retains GameTooltip ownership on hover")
+    assertEqual(env.GameTooltip._lines[1], "Ruby Life Pools", "DynamicGroupTeleportToastBtn displays its dungeon tooltip instead of generic Alert Toast tooltip")
 end)
 
 print(string.format("\nSummary: %d passed, %d failed", passed, failed))

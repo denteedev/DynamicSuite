@@ -2027,7 +2027,7 @@ function DynamicSuite.AttachDirectHudShiftDrag(opts)
     function controller.BindHandle(handle)
         if not handle or handle._dsDirectShiftHandleBound then return end
         handle._dsDirectShiftHandleBound = true
-        if handle.RegisterForDrag then
+        if not (_G.InCombatLockdown and _G.InCombatLockdown()) and handle.RegisterForDrag then
             pcall(handle.RegisterForDrag, handle, "LeftButton")
         end
         if handle.HookScript then
@@ -2396,14 +2396,44 @@ function DynamicSuite.EnsureSharedToastFrame(frameName, opts)
     })
     f._dsDirectDragCtrl = dragCtrl
 
+    local function IsSecureActionToastButton(btn)
+        if not btn then return false end
+        if btn._dsIsSecureAction == true then return true end
+        if type(btn.IsProtected) == "function" then
+            local okP, isProt = pcall(btn.IsProtected, btn)
+            if not okP then return true end
+            if type(_G.issecretvalue) == "function" then
+                local okS, isSec = pcall(_G.issecretvalue, isProt)
+                if not okS or isSec == true then return true end
+            end
+            if type(_G.canaccessvalue) == "function" then
+                local okA, canAcc = pcall(_G.canaccessvalue, isProt)
+                if not okA or canAcc == false then return true end
+            end
+            if isProt == true then
+                return true
+            end
+        end
+        if type(btn.GetScript) == "function" and _G.SecureActionButton_OnClick ~= nil then
+            local okS, curOnClick = pcall(btn.GetScript, btn, "OnClick")
+            if okS and curOnClick ~= nil and curOnClick == _G.SecureActionButton_OnClick then
+                return true
+            end
+        end
+        return false
+    end
+
     function f.BindHoverPauseButton(btn)
         if not btn or btn._dsHoverPauseBound then return end
         btn._dsHoverPauseBound = true
         f._dsHoverButtons[#f._dsHoverButtons + 1] = btn
+        local isSecureBtn = IsSecureActionToastButton(btn)
         if dragCtrl then
             dragCtrl.BindHandle(btn)
         end
-        if btn.RegisterForClicks then
+        -- Never overwrite RegisterForClicks on a SecureActionButtonTemplate button
+        -- (stripping "AnyDown" breaks ActionButtonUseKeyDown spell casting).
+        if not isSecureBtn and btn.RegisterForClicks and not (_G.InCombatLockdown and _G.InCombatLockdown()) then
             pcall(btn.RegisterForClicks, btn, "LeftButtonUp", "RightButtonUp")
         end
         if btn.HookScript then
@@ -2414,7 +2444,7 @@ function DynamicSuite.EnsureSharedToastFrame(frameName, opts)
                 end
                 if not f._dsDragging and not f._dsEditModeActive then
                     ApplySharedToastHoverBorder(f)
-                    if not btn._dsHasOwnTooltip then
+                    if not btn._dsHasOwnTooltip and not addonTable.SafeIsCoreTooltipOwned(btn) then
                         ShowSharedToastTooltip(f)
                     end
                 end
@@ -2435,14 +2465,13 @@ function DynamicSuite.EnsureSharedToastFrame(frameName, opts)
                     end
                 end
             end)
-            local origOnClick = btn.GetScript and btn:GetScript("OnClick")
-            if origOnClick then
-                btn:SetScript("OnClick", function(selfBtn, button, down)
+            if isSecureBtn then
+                -- Never call SetScript("OnClick", ...) on a SecureActionButtonTemplate button:
+                -- wrapping SecureActionButton_OnClick in an insecure closure taints and blocks spell casting.
+                btn:HookScript("PostClick", function(_, button)
+                    if _G.InCombatLockdown and _G.InCombatLockdown() then return end
                     if dragCtrl and dragCtrl.IsDragging() then
                         dragCtrl.EndDrag(false)
-                        return
-                    end
-                    if dragCtrl and dragCtrl.WasRecentlyDragged() then
                         return
                     end
                     if button == "RightButton" and _G.IsShiftKeyDown and _G.IsShiftKeyDown() then
@@ -2451,10 +2480,30 @@ function DynamicSuite.EnsureSharedToastFrame(frameName, opts)
                         else
                             DynamicSuite.OpenHudEditForTarget("TOAST")
                         end
-                        return
                     end
-                    return origOnClick(selfBtn, button, down)
                 end)
+            else
+                local origOnClick = btn.GetScript and btn:GetScript("OnClick")
+                if origOnClick then
+                    btn:SetScript("OnClick", function(selfBtn, button, down)
+                        if dragCtrl and dragCtrl.IsDragging() then
+                            dragCtrl.EndDrag(false)
+                            return
+                        end
+                        if dragCtrl and dragCtrl.WasRecentlyDragged() then
+                            return
+                        end
+                        if button == "RightButton" and _G.IsShiftKeyDown and _G.IsShiftKeyDown() then
+                            if dragCtrl then
+                                dragCtrl.OpenEditMode()
+                            else
+                                DynamicSuite.OpenHudEditForTarget("TOAST")
+                            end
+                            return
+                        end
+                        return origOnClick(selfBtn, button, down)
+                    end)
+                end
             end
         end
     end

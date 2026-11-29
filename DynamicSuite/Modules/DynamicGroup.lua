@@ -5702,6 +5702,7 @@ function DynamicGroup:EnsureTeleportToast()
             local useKeyDown = SafeGetActionButtonUseKeyDown()
             if (down == true) ~= useKeyDown then return end
             if button == "RightButton" then
+                if _G.IsShiftKeyDown and _G.IsShiftKeyDown() then return end
                 DynamicGroup:HideTeleportToast(true)
                 return
             end
@@ -5711,9 +5712,15 @@ function DynamicGroup:EnsureTeleportToast()
                 DynamicGroup:HideTeleportToast(true)
             end
         end)
+        tpBtn._dsIsSecureAction = true
+        tpBtn._dsHasOwnTooltip = true
         toast.teleportBtn = tpBtn
     end
 
+    if toast.teleportBtn then
+        toast.teleportBtn._dsIsSecureAction = true
+        toast.teleportBtn._dsHasOwnTooltip = true
+    end
     if toast.SetRightTextAnchor then
         toast.SetRightTextAnchor(toast.teleportBtn, 8)
     elseif toast.titleText and toast.rosterText and toast.statusText then
