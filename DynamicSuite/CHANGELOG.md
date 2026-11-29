@@ -1,9 +1,13 @@
 # DynamicSuite Changelog
-*Author: Dentee-Frostmourne  |  Release: v2.11.3 (29/11/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
+*Author: Dentee-Frostmourne  |  Release: v2.11.4 (29/11/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
 
 ---
 
 ## [Unreleased]
+
+---
+
+## [2.11.4] - 29/11/2026
 
 ### Opt-In General Chat History Replay, Dungeon Teleport & Docked Chat Fixes (29/11/2026)
 - **Added - Show Saved History in General Tab (`DynamicChat`, `DynamicSuite`):** Added an opt-in **Show Saved History in General Tab** toggle (Off by default) inside Tab 4 (`Links & History`) -> `Save Chat History Across Reloads & Logins` (also indexed in `/ds search` and `!DS1!` profile import/export). When enabled out of combat, your saved chat history is replayed once into your General chat tab after logging in or reloading in dimmed colours above a muted `--- Previous Session ---` divider, without calling scroll or buffer-size mutators or touching temporary Battle.net/protected whisper tabs. Previous-session dividers are automatically stripped when saving so repeated reloads never stack dividers, and **Copy Chat** avoids duplicating lines already replayed into General.

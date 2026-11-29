@@ -8,7 +8,7 @@ local addonName = ...
 local ADDON_FOLDER = (type(addonName) == "string" and addonName ~= "") and addonName or "DynamicSuite"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.11.3"
+    local fb = fallback or "2.11.4"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -57,7 +57,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     end
     if addonFolder ~= "DynamicSuite" then
         if type(globalTbl) == "table" and globalTbl._loadedBySuite then
-            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.11.3"
+            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.11.4"
             if CompareSemVer(thisVersion, suiteVer) <= 0 then
                 return true
             end
@@ -89,7 +89,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     return false
 end
 
-local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.11.3")
+local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.11.4")
 if ShouldYieldToOtherInstall(ADDON_FOLDER, "DynamicChat", VERSION, _G.DynamicChat) then
     return
 end
@@ -7284,7 +7284,7 @@ do
         if InCombatLockdown and InCombatLockdown() then return end
         if IsEditBoxSecretOrBNWhisper(eb) then return end
         if DC_NS.IsEditBoxFocused(eb) then
-            if eb == _G.ChatFrame1EditBox then
+            if eb == _G.ChatFrame1EditBox or DC_NS.IsDockedSiblingEditBox(eb) then
                 DC_NS._pendingEditBoxSkinFlush = true
             end
             return
@@ -15838,13 +15838,13 @@ function DynamicChat._RegisterWithDynamicSuite()
 
     DynamicChat.CHANGELOG = {
         version = DynamicChat.version or VERSION,
-        date = "28/11/2026",
+        date = "29/11/2026",
         entries = {
+            { type = "NEW",      text = "Release v2.11.4 - Docked Chat Typing & Scrollbar Fixes + Opt-In General History Replay (29/11/2026): Fixed typing appearing blank in newly created docked chat tabs by keeping the Obsidian typing bar on BACKGROUND strata and anchoring docked sibling typing boxes cleanly out of combat; fixed scrollbars not responding in newly created docked and undocked chat windows (handling Blizzard's numeric isDocked = 1 flag, hiding inactive docked scrollbars, and hooking FCF_OpenNewWindow, FCF_DockFrame, and FCF_UnDockFrame); and added an opt-in 'Show Saved History in General Tab' toggle (Off by default) in Tab 4 with automatic divider stripping and Copy Chat de-duplication." },
             { type = "PERF",     text = "Chat Tab Hover Speed-Up (28/11/2026): Hovering or leaving a chat tab no longer re-runs the full settings check and migration each time, so moving the mouse across your chat tabs stays smooth." },
             { type = "FIX",      text = "Combat Chat Tab, Scrollbar & Temporary Whisper Protection (28/11/2026): Prevented combat chat messages, whisper flash alerts, tab switching, hover events, and background dock updates from modifying Blizzard chat tabs, backgrounds, scrollbars, or middle-click close triggers during Mythic+, raid, or instance combat (deferring layout refreshes cleanly until combat ends); replaced primary chat window show/hide script hooks with safe post-hooks, protected whisper tab tooltips against restricted frames, and added readable-value checks before temporary-tab checks and text conversions." },
             { type = "FIX",      text = "Secret-String Protection & Late Edit Mode Layout Stability Fix (28/11/2026): Added secret-value guards around chat frame names, tab titles, hover checks, and mention alert snippets so protected Blizzard chat values never trigger conversion errors; reset the coalesced layout timer on late post-reload Edit Mode updates so saved chat dimensions and typing box skinning are always applied cleanly." },
             { type = "FIX",      text = "Chat Window Shift-Drag Reload Persistence Fix (28/11/2026): Fixed the chat window reverting position or dimensions after reloading when moved directly with Shift + Left-Drag; dragging now preserves your custom chat width and height and mirrors the saved position across both global and active character-scoped suite layouts." },
-            { type = "NEW",      text = "Clickable Saved Whisper History Hint (28/11/2026): Added a zero-taint clickable 'Previous messages saved in Copy Chat' overlay inside empty reopened character whisper tabs so you can open Copy Chat for that whisper with a single click; the hint automatically stays clear of top or bottom typing boxes, hides immediately when a new whisper arrives or when switching tabs, and never touches Battle.net or secret whisper tabs." },
         },
     }
     _G.DynamicSuite.Changelogs = _G.DynamicSuite.Changelogs or {}
