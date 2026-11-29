@@ -1246,7 +1246,8 @@ local suppressNextLeadingSpace = {}
 function DC_NS.SafeIsDocked(cf)
     if not cf or IsSecretValue(cf) then return false end
     local ok, docked = pcall(function() return cf.isDocked end)
-    return ok and not IsSecretValue(docked) and docked == true
+    -- Blizzard sets cf.isDocked = 1 (dock index number) or true when docked, and nil/false when undocked.
+    return ok and not IsSecretValue(docked) and docked ~= nil and docked ~= false and docked ~= 0
 end
 
 function DC_NS.SafeIsTooltipUsable(tt)
@@ -1996,12 +1997,16 @@ local function CreateDynamicChatScrollbar(parent, opts)
                 self:NotifyScrollActivity()
                 local trackH = self:GetHeight() or 0
                 local thumbH = self.thumb:GetHeight() or 20
+                if IsSecretValue(trackH) or type(trackH) ~= "number" then trackH = 0 end
+                if IsSecretValue(thumbH) or type(thumbH) ~= "number" then thumbH = 20 end
                 local travel = math.max(1, trackH - thumbH)
                 local _, cursorY = GetCursorPosition()
                 local scale = self:GetEffectiveScale() or 1
+                if not cursorY or IsSecretValue(cursorY) or type(cursorY) ~= "number" then return end
+                if IsSecretValue(scale) or type(scale) ~= "number" or scale <= 0 then scale = 1 end
                 local curY = cursorY / scale
-                local deltaY = self._dragStartY - curY
-                local newVal = math.max(0, math.min(self._maxValue, self._dragStartVal + (deltaY / travel) * self._maxValue))
+                local deltaY = (self._dragStartY or curY) - curY
+                local newVal = math.max(0, math.min(self._maxValue, (self._dragStartVal or 0) + (deltaY / travel) * self._maxValue))
                 if type(self._onValueChanged) == "function" then
                     self._onValueChanged(newVal)
                 end
@@ -2128,10 +2133,12 @@ local function CreateDynamicChatScrollbar(parent, opts)
 
     thumb:SetScript("OnMouseDown", function(_, button)
         if button ~= "LeftButton" or bar._maxValue <= 0 then return end
-        bar._isDragging = true
-        bar:NotifyScrollActivity()
         local _, cursorY = GetCursorPosition()
         local scale = bar:GetEffectiveScale() or 1
+        if not cursorY or IsSecretValue(cursorY) or type(cursorY) ~= "number" then return end
+        if IsSecretValue(scale) or type(scale) ~= "number" or scale <= 0 then scale = 1 end
+        bar._isDragging = true
+        bar:NotifyScrollActivity()
         bar._dragStartY = cursorY / scale
         bar._dragStartVal = bar._value
         bar:UpdateVisuals()
@@ -2188,9 +2195,11 @@ local function CreateDynamicChatScrollbar(parent, opts)
         self:NotifyScrollActivity()
         local top = self:GetTop()
         local bot = self:GetBottom()
-        if not top or not bot or top <= bot then return end
+        if not top or not bot or IsSecretValue(top) or IsSecretValue(bot) or type(top) ~= "number" or type(bot) ~= "number" or top <= bot then return end
         local _, cursorY = GetCursorPosition()
         local scale = self:GetEffectiveScale() or 1
+        if not cursorY or IsSecretValue(cursorY) or type(cursorY) ~= "number" then return end
+        if IsSecretValue(scale) or type(scale) ~= "number" or scale <= 0 then scale = 1 end
         local relY = (top - (cursorY / scale)) / (top - bot)
         relY = math.max(0, math.min(1, relY))
         local targetVal = relY * self._maxValue
@@ -5363,7 +5372,7 @@ local function IsChatAreaHovered(cf, entry)
         local ownEB = cf.editBox or _G[cfName .. "EditBox"]
         if SafeIsRegionMouseOver(ownEB) then return true end
     end
-    if cf.isDocked then
+    if DC_NS.SafeIsDocked(cf) then
         local cf1 = _G.ChatFrame1
         if cf1 then
             if SafeIsRegionMouseOver(cf1) then return true end
@@ -5454,7 +5463,7 @@ local function RefreshChatScrollBarVisibility(cf, isScrollActivity)
     local csb = entry.customScrollBar
     if not csb then return end
 
-    local isDockedCF = (not IsSecretValue(cf.isDocked) and cf.isDocked == true)
+    local isDockedCF = DC_NS.SafeIsDocked(cf)
     if not DynamicChat.SafeFrameIsShown(cf, false) or (isDockedCF and _G.SELECTED_DOCK_FRAME and _G.SELECTED_DOCK_FRAME ~= cf) then
         csb:Hide()
         return
@@ -5547,18 +5556,36 @@ local function ReskinChatScrollBarAndBottomButton(cf, entry, skinEnabled)
         return
     end
 
-    local hostPanel = entry.panel or (cf.isDocked and _G.ChatFrame1 and chatSkinStore[_G.ChatFrame1] and chatSkinStore[_G.ChatFrame1].panel) or cf
-    local targetStrata = (type(cf.GetFrameStrata) == "function" and cf:GetFrameStrata()) or "LOW"
-    local targetLevel = ((type(cf.GetFrameLevel) == "function" and cf:GetFrameLevel()) or 2) + 12
+    if type(cf.EnableMouseWheel) == "function" then
+        pcall(cf.EnableMouseWheel, cf, true)
+    end
+
+    local isDockedCF = DC_NS.SafeIsDocked(cf)
+    local hostPanel
+    if isDockedCF and cf ~= _G.ChatFrame1 then
+        hostPanel = (_G.ChatFrame1 and chatSkinStore[_G.ChatFrame1] and chatSkinStore[_G.ChatFrame1].panel) or UIParent
+    else
+        hostPanel = (entry.panel and DynamicChat.SafeFrameIsShown(entry.panel, false) and entry.panel) or UIParent
+    end
+
+    local rawStrata = (type(cf.GetFrameStrata) == "function") and select(2, pcall(cf.GetFrameStrata, cf)) or nil
+    local targetStrata = (not IsSecretValue(rawStrata) and type(rawStrata) == "string" and rawStrata ~= "" and rawStrata ~= "BACKGROUND") and rawStrata or "LOW"
+    local rawLevel = (type(cf.GetFrameLevel) == "function") and select(2, pcall(cf.GetFrameLevel, cf)) or nil
+    local baseLevel = (not IsSecretValue(rawLevel) and type(rawLevel) == "number") and rawLevel or 2
+    local targetLevel = math.max(15, baseLevel + 12)
+
+    local function IsScrollBarActiveForFrame()
+        local dockedNow = DC_NS.SafeIsDocked(cf)
+        return DynamicChat.SafeFrameIsShown(cf, false) and (not dockedNow or not _G.SELECTED_DOCK_FRAME or _G.SELECTED_DOCK_FRAME == cf)
+    end
+
     if not entry.customScrollBar then
         entry.customScrollBar = CreateDynamicChatScrollbar(hostPanel, {
             width = 5,
             strata = targetStrata,
             frameLevel = targetLevel,
             autoHide = true,
-            isActiveFn = function()
-                return DynamicChat.SafeFrameIsShown(cf, false) and (not cf.isDocked or not _G.SELECTED_DOCK_FRAME or _G.SELECTED_DOCK_FRAME == cf)
-            end,
+            isActiveFn = IsScrollBarActiveForFrame,
             isHoveredFn = function()
                 return IsChatAreaHovered(cf, entry)
             end,
@@ -5571,7 +5598,8 @@ local function ReskinChatScrollBarAndBottomButton(cf, entry, skinEnabled)
                 end
                 local targetOffset = math.max(0, math.min(maxScroll, math.floor(maxScroll - newVal + 0.5)))
                 pcall(cf.SetScrollOffset, cf, targetOffset)
-                if cf.ScrollBar and type(cf.ScrollBar.SetScrollPercentage) == "function" and maxScroll > 0 then
+                if not (InCombatLockdown and InCombatLockdown()) and not DC_NS.IsTemporaryBNWhisperOrSecretFrame(cf)
+                    and cf.ScrollBar and type(cf.ScrollBar.SetScrollPercentage) == "function" and maxScroll > 0 then
                     local pct = math.max(0, math.min(1, newVal / maxScroll))
                     pcall(cf.ScrollBar.SetScrollPercentage, cf.ScrollBar, pct)
                 end
@@ -5591,14 +5619,20 @@ local function ReskinChatScrollBarAndBottomButton(cf, entry, skinEnabled)
     elseif entry.customScrollBar:GetParent() ~= hostPanel then
         entry.customScrollBar:SetParent(hostPanel)
     end
-    entry.customScrollBar._isActiveFn = function()
-        return DynamicChat.SafeFrameIsShown(cf, false) and (not cf.isDocked or not _G.SELECTED_DOCK_FRAME or _G.SELECTED_DOCK_FRAME == cf)
-    end
+    entry.customScrollBar._isActiveFn = IsScrollBarActiveForFrame
     entry.customScrollBar._hoverCheckFn = function()
         return IsChatAreaHovered(cf, entry)
     end
 
     local csb = entry.customScrollBar
+    local rawCfScale = (type(cf.GetScale) == "function") and select(2, pcall(cf.GetScale, cf)) or nil
+    local cfScale = (not IsSecretValue(rawCfScale) and type(rawCfScale) == "number" and rawCfScale > 0) and rawCfScale or 1.0
+    local rawHostScale = (hostPanel ~= UIParent and type(hostPanel.GetScale) == "function") and select(2, pcall(hostPanel.GetScale, hostPanel)) or nil
+    local hostScale = (not IsSecretValue(rawHostScale) and type(rawHostScale) == "number" and rawHostScale > 0) and rawHostScale or 1.0
+    if type(csb.SetScale) == "function" then
+        local desiredScale = (math.abs(cfScale - hostScale) <= 0.001) and 1.0 or (cfScale / hostScale)
+        pcall(csb.SetScale, csb, desiredScale)
+    end
     csb:SetFrameStrata(targetStrata)
     csb:SetFrameLevel(targetLevel)
     if csb.thumb then
@@ -5608,6 +5642,18 @@ local function ReskinChatScrollBarAndBottomButton(cf, entry, skinEnabled)
     csb:ClearAllPoints()
     csb:SetPoint("TOPRIGHT", cf, "TOPRIGHT", 6, -2)
     csb:SetPoint("BOTTOMRIGHT", cf, "BOTTOMRIGHT", 6, 2)
+    local okCH, cfH = false, nil
+    if type(cf.GetHeight) == "function" then
+        okCH, cfH = pcall(cf.GetHeight, cf)
+    end
+    local okBH, barH = false, nil
+    if type(csb.GetHeight) == "function" then
+        okBH, barH = pcall(csb.GetHeight, csb)
+    end
+    if okCH and not IsSecretValue(cfH) and type(cfH) == "number" and cfH > 8
+        and (not okBH or IsSecretValue(barH) or type(barH) ~= "number" or barH <= 4) then
+        pcall(csb.SetHeight, csb, cfH - 4)
+    end
 
     if not hookedScrollBars[cf] then
         hookedScrollBars[cf] = true
@@ -5755,7 +5801,7 @@ local function StyleSingleChatTab(cf, tab, cfName, skinEnabled, syncFont, fontPa
             local isTempCF = (not IsSecretValue(cf.isTemporary) and cf.isTemporary == true)
             local isBNWhisperTab = (chatType == "BN_WHISPER" or chatType == "BN_CONVERSATION")
             local isWhisperTab   = isBNWhisperTab or (chatType == "WHISPER") or isTempCF
-            local isSelectedTab  = (_G.SELECTED_DOCK_FRAME == cf) or (not cf.isDocked and DynamicChat.SafeFrameIsShown(cf, false))
+            local isSelectedTab  = (_G.SELECTED_DOCK_FRAME == cf) or (not DC_NS.SafeIsDocked(cf) and DynamicChat.SafeFrameIsShown(cf, false))
             local isAlertingTab  = IsChatTabAlerting(cf, tab, cfName .. "Tab", entry)
             local tc = entry.tabCell
             if isSelectedTab then
@@ -5942,10 +5988,10 @@ local function StyleSingleChatTab(cf, tab, cfName, skinEnabled, syncFont, fontPa
     end
 
     local fs = tab.Text or _G[tabName .. "Text"] or (tab.GetFontString and tab:GetFontString())
-    local isSelectedTab = (_G.SELECTED_DOCK_FRAME == cf) or (not cf.isDocked and DynamicChat.SafeFrameIsShown(cf, false))
+    local isSelectedTab = (_G.SELECTED_DOCK_FRAME == cf) or (not DC_NS.SafeIsDocked(cf) and DynamicChat.SafeFrameIsShown(cf, false))
     local isHoveredTab  = SafeIsRegionMouseOver(tab)
 
-    if skinEnabled and (cf == _G.ChatFrame1 or cf.isDocked) then
+    if skinEnabled and (cf == _G.ChatFrame1 or DC_NS.SafeIsDocked(cf)) then
         fs = ResolveChatTabLabel(cf, tab, tabName, entry) or fs
         if isWhisperTab and convIcon then
             if fs then
@@ -6025,7 +6071,7 @@ local function StyleSingleChatTab(cf, tab, cfName, skinEnabled, syncFont, fontPa
         local tc = entry.tabCell
         tc:SetFrameStrata("BACKGROUND")
         tc:SetFrameLevel(3)
-        local hostCF = (cf.isDocked and _G.ChatFrame1) or cf
+        local hostCF = (DC_NS.SafeIsDocked(cf) and _G.ChatFrame1) or cf
         local hostScale = (hostCF and hostCF.GetScale and hostCF:GetScale()) or 1.0
         if tc.SetScale then pcall(tc.SetScale, tc, hostScale) end
         tc:ClearAllPoints()
@@ -6516,7 +6562,7 @@ LayoutDockedChatTabs = function(skinEnabled, syncFont, fontPath, ar, ag, ab)
                         end
                     end
                     local tab = cfName and _G[cfName .. "Tab"]
-                    if tab and (DynamicChat.SafeFrameIsShown(tab, false) or cf == cf1 or cf.isDocked) then
+                    if tab and (DynamicChat.SafeFrameIsShown(tab, false) or cf == cf1 or DC_NS.SafeIsDocked(cf)) then
                         seenCF[cf] = true
                         dockedTabs[#dockedTabs + 1] = { cf = cf, tab = tab, name = cfName }
                     end
@@ -6533,7 +6579,7 @@ LayoutDockedChatTabs = function(skinEnabled, syncFont, fontPath, ar, ag, ab)
             local tab = cfName and _G[cfName .. "Tab"]
             local tabParent = (tab and tab.GetParent) and tab:GetParent() or nil
             local onHiddenScrollParent = (tabParent ~= nil and ((scrollChild and tabParent == scrollChild) or (scrollFrame and tabParent == scrollFrame)))
-            if cf and tab and not seenCF[cf] and (cf == cf1 or cf.isDocked or onHiddenScrollParent) and (DynamicChat.SafeFrameIsShown(tab, false) or (chatSkinStore[cf] and chatSkinStore[cf].hiddenByScroll) or onHiddenScrollParent) then
+            if cf and tab and not seenCF[cf] and (cf == cf1 or DC_NS.SafeIsDocked(cf) or onHiddenScrollParent) and (DynamicChat.SafeFrameIsShown(tab, false) or (chatSkinStore[cf] and chatSkinStore[cf].hiddenByScroll) or onHiddenScrollParent) then
                 seenCF[cf] = true
                 dockedTabs[#dockedTabs + 1] = { cf = cf, tab = tab, name = cfName }
             end
@@ -7499,7 +7545,7 @@ function DynamicChat:ApplySleekChatSkin()
                 chatSkinStore[cf] = entry
             end
 
-            local isDockedChild = (i > 1 and cf.isDocked)
+            local isDockedChild = (i > 1 and DC_NS.SafeIsDocked(cf))
             local isPrimaryDockVisible = (i == 1) and IsPrimaryChatDockVisible()
             local shouldShowPanel = skinEnabled and (isPrimaryDockVisible or (not isDockedChild and DynamicChat.SafeFrameIsShown(cf, false)))
             if shouldShowPanel then
@@ -7815,7 +7861,7 @@ function DynamicChat:ApplySleekChatSkin()
             end
 
             -- 5a. Ensure docked sibling chat tabs (Guild, Whisper, Loot, etc.) also clear the embedded EditBox
-            if skinEnabled and i ~= 1 and cf ~= _G.ChatFrame2 and cf.isDocked and not isTempBNetCF
+            if skinEnabled and i ~= 1 and cf ~= _G.ChatFrame2 and DC_NS.SafeIsDocked(cf) and not isTempBNetCF
                 and cf.FontStringContainer and cf.FontStringContainer.ClearAllPoints and cf.FontStringContainer.SetPoint
                 and not (InCombatLockdown and InCombatLockdown()) then
                 local ebH = DC_NS.GetEmbeddedEditBoxHeight(db)
@@ -7848,8 +7894,9 @@ function DynamicChat:ApplySleekChatSkin()
             if entry.tabCell then entry.tabCell:Hide() end
             if entry.tabLine then entry.tabLine:Hide() end
         end
+        local isDockedCF = DC_NS.SafeIsDocked(cf)
         local isPrimaryCF = (cf == _G.ChatFrame1) and IsPrimaryChatDockVisible()
-        if not activeFrameSet[cf] or (not isPrimaryCF and (not DynamicChat.SafeFrameIsShown(cf, false) or (cf ~= _G.ChatFrame1 and cf.isDocked))) or not skinEnabled then
+        if not activeFrameSet[cf] or (not isPrimaryCF and (not DynamicChat.SafeFrameIsShown(cf, false) or (cf ~= _G.ChatFrame1 and isDockedCF))) or not skinEnabled then
             if entry.panel then entry.panel:Hide() end
             if entry.leftRail then entry.leftRail:Hide() end
             if entry.headerDragStrip then entry.headerDragStrip:Hide() end
@@ -7861,7 +7908,13 @@ function DynamicChat:ApplySleekChatSkin()
                 end)
             end
         end
-        if not activeFrameSet[cf] or not DynamicChat.SafeFrameIsShown(cf, false) or not skinEnabled then
+        local hideScrollbar = not activeFrameSet[cf]
+            or not skinEnabled
+            or DC_NS.IsTemporaryBNWhisperOrSecretFrame(cf)
+            or not DynamicChat.SafeFrameIsShown(cf, false)
+            or (isDockedCF and _G.SELECTED_DOCK_FRAME and _G.SELECTED_DOCK_FRAME ~= cf)
+        if hideScrollbar then
+            if entry.customScrollBar then entry.customScrollBar:Hide() end
             if entry.scrollThumbFrame then entry.scrollThumbFrame:Hide() end
         end
     end
@@ -8112,7 +8165,16 @@ function DynamicChat:ApplySleekChatSkin()
                         end
                         for cf, entry in pairs(chatSkinStore) do
                             if entry and entry.customScrollBar then
-                                if cf == selectedFrame and not DC_NS.IsTemporaryBNWhisperOrSecretFrame(cf) then
+                                local isDockedCF = DC_NS.SafeIsDocked(cf)
+                                if DC_NS.IsTemporaryBNWhisperOrSecretFrame(cf) then
+                                    entry.customScrollBar:Hide()
+                                elseif isDockedCF then
+                                    if cf == selectedFrame then
+                                        RefreshChatScrollBarVisibility(cf, false)
+                                    else
+                                        entry.customScrollBar:Hide()
+                                    end
+                                elseif DynamicChat.SafeFrameIsShown(cf, false) then
                                     RefreshChatScrollBarVisibility(cf, false)
                                 else
                                     entry.customScrollBar:Hide()
@@ -8124,6 +8186,8 @@ function DynamicChat:ApplySleekChatSkin()
                         local syncFont = (db.applySuiteChatFont ~= false)
                         local fontPath = GetFontPath()
                         LayoutDockedChatTabs(true, syncFont, fontPath, ar, ag, ab)
+                        local activeDockCF = selectedFrame or _G.SELECTED_DOCK_FRAME
+                        local seenFrames = {}
                         local frames = CollectAllChatFrames()
                         for _, item in ipairs(frames) do
                             local cf = item.cf
@@ -8133,18 +8197,42 @@ function DynamicChat:ApplySleekChatSkin()
                                 StyleSingleChatTab(cf, tab, cfName, true, syncFont, fontPath, ar, ag, ab)
                             end
                             if cf then
-                                local entry = chatSkinStore[cf]
-                                if entry then
-                                    if not DC_NS.IsTemporaryBNWhisperOrSecretFrame(cf) and (cf == selectedFrame or DynamicChat.SafeFrameIsShown(cf, false)) then
-                                        ReskinChatScrollBarAndBottomButton(cf, entry, true)
+                                seenFrames[cf] = true
+                                local isTempBNet = DC_NS.IsTemporaryBNWhisperOrSecretFrame(cf)
+                                local isDockedCF = DC_NS.SafeIsDocked(cf)
+                                local shouldActivate = false
+                                if not isTempBNet then
+                                    if isDockedCF then
+                                        shouldActivate = (cf == activeDockCF)
                                     else
-                                        if entry.customScrollBar then
-                                            entry.customScrollBar:Hide()
-                                        end
-                                        if entry.scrollThumbFrame then
-                                            entry.scrollThumbFrame:Hide()
-                                        end
+                                        shouldActivate = DynamicChat.SafeFrameIsShown(cf, false)
                                     end
+                                end
+                                local entry = chatSkinStore[cf]
+                                if shouldActivate then
+                                    if not entry then
+                                        entry = {}
+                                        chatSkinStore[cf] = entry
+                                    end
+                                    ReskinChatScrollBarAndBottomButton(cf, entry, true)
+                                elseif entry then
+                                    if entry.customScrollBar then
+                                        entry.customScrollBar:Hide()
+                                    end
+                                    if entry.scrollThumbFrame then
+                                        entry.scrollThumbFrame:Hide()
+                                    end
+                                end
+                            end
+                        end
+                        for cf, entry in pairs(chatSkinStore) do
+                            if not seenFrames[cf] and entry then
+                                local isDockedCF = DC_NS.SafeIsDocked(cf)
+                                if DC_NS.IsTemporaryBNWhisperOrSecretFrame(cf)
+                                    or (isDockedCF and cf ~= activeDockCF)
+                                    or not DynamicChat.SafeFrameIsShown(cf, false) then
+                                    if entry.customScrollBar then entry.customScrollBar:Hide() end
+                                    if entry.scrollThumbFrame then entry.scrollThumbFrame:Hide() end
                                 end
                             end
                         end
@@ -8259,6 +8347,28 @@ function DynamicChat:ApplySleekChatSkin()
         end
         if type(_G.FCF_OpenNewWindow) == "function" then
             hooksecurefunc("FCF_OpenNewWindow", function()
+                if InCombatLockdown and InCombatLockdown() then
+                    DynamicChat._pendingChatPosAfterCombat = true
+                    DynamicChat._pendingTabLayoutAfterCombat = true
+                    DC_NS._pendingEditBoxSkinFlush = true
+                    return
+                end
+                OnBlizzardImmediateTabLayout()
+            end)
+        end
+        if type(_G.FCF_DockFrame) == "function" then
+            hooksecurefunc("FCF_DockFrame", function()
+                if InCombatLockdown and InCombatLockdown() then
+                    DynamicChat._pendingChatPosAfterCombat = true
+                    DynamicChat._pendingTabLayoutAfterCombat = true
+                    DC_NS._pendingEditBoxSkinFlush = true
+                    return
+                end
+                OnBlizzardImmediateTabLayout()
+            end)
+        end
+        if type(_G.FCF_UnDockFrame) == "function" then
+            hooksecurefunc("FCF_UnDockFrame", function()
                 if InCombatLockdown and InCombatLockdown() then
                     DynamicChat._pendingChatPosAfterCombat = true
                     DynamicChat._pendingTabLayoutAfterCombat = true
@@ -9401,6 +9511,11 @@ function DynamicChat:HookAllChatFramesAndEditBoxes()
     local allFrames = CollectAllChatFrames()
     for _, item in ipairs(allFrames) do
         local cf = item.cf
+        if cf and not DC_NS.IsTemporaryBNWhisperOrSecretFrame(cf) then
+            if type(cf.EnableMouseWheel) == "function" then
+                pcall(cf.EnableMouseWheel, cf, true)
+            end
+        end
         if cf and cf.HookScript and not hookedChatFrames[cf] and not DC_NS.IsTemporaryBNWhisperOrSecretFrame(cf) then
             hookedChatFrames[cf] = true
             cf:HookScript("OnMouseWheel", function(selfFrame, delta)
@@ -10587,7 +10702,7 @@ function DynamicChat:TeardownDisabledState(fromLiveToggle)
                 end
                 if tab then
                     StripBlizzardTabTextures(tab, cfName .. "Tab", false)
-                    if not (InCombatLockdown and InCombatLockdown()) and (cf == _G.ChatFrame1 or cf.isDocked) and type(tab.Show) == "function" then
+                    if not (InCombatLockdown and InCombatLockdown()) and (cf == _G.ChatFrame1 or DC_NS.SafeIsDocked(cf)) and type(tab.Show) == "function" then
                         pcall(tab.Show, tab)
                     end
                 end

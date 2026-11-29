@@ -1174,6 +1174,256 @@ RunTest("T6: DynamicChat BACKGROUND EditBox skin strata, docked sibling anchorin
     assertEqual(rel5After, cf1, "PLAYER_REGEN_ENABLED flushes embedded slot anchor on combat-created ChatFrame5EditBox")
 end)
 
+-- ============================================================================
+-- T7: DynamicChat Numeric isDocked = 1, Active Scrollbar Visibility & Drag/Wheel
+-- ============================================================================
+RunTest("T7: DynamicChat SafeIsDocked (isDocked=1/true), scrollbar handoff on ChatFrame3 & drag/wheel/undock/redock", function()
+    local env, state, MakeWidget = CreateBaseEnv()
+    local shared = {}
+
+    local mockCursorX, mockCursorY = 480, 300
+    local mockLeftDown = false
+    env.GetCursorPosition = function() return mockCursorX, mockCursorY end
+    env.IsMouseButtonDown = function(btn) return btn == "LeftButton" and mockLeftDown end
+
+    local function FlushTimers()
+        local guard = 0
+        while #state.timers > 0 and guard < 20 do
+            guard = guard + 1
+            local batch = state.timers
+            state.timers = {}
+            for _, t in ipairs(batch) do
+                if not t.cancelled and type(t.fn) == "function" then
+                    t.fn()
+                end
+            end
+        end
+    end
+
+    local function AttachScrollableChatMethods(cf, numMsgs, visLines)
+        cf._numMsgs = numMsgs or 80
+        cf._visLines = visLines or 12
+        cf._scrollOffset = 0
+        cf._mouseWheelEnabled = false
+        cf.EnableMouseWheel = function(self, v) self._mouseWheelEnabled = (v == true) end
+        cf.GetNumMessages = function(self) return self._numMsgs end
+        cf.GetNumVisibleLines = function(self) return self._visLines end
+        cf.GetMaxScrollRange = function(self) return math.max(0, self._numMsgs - self._visLines) end
+        cf.GetScrollOffset = function(self) return self._scrollOffset end
+        cf.SetScrollOffset = function(self, off)
+            local maxR = self:GetMaxScrollRange()
+            self._scrollOffset = math.max(0, math.min(maxR, math.floor(tonumber(off) or 0)))
+        end
+        cf.ScrollUp = function(self) self:SetScrollOffset(self._scrollOffset + 3) end
+        cf.ScrollDown = function(self) self:SetScrollOffset(self._scrollOffset - 3) end
+        cf.ScrollToTop = function(self) self:SetScrollOffset(self:GetMaxScrollRange()) end
+        cf.ScrollToBottom = function(self) self:SetScrollOffset(0) end
+        cf.AddMessage = function(self) self._numMsgs = self._numMsgs + 1 end
+        cf.GetMessageInfo = function() return nil end
+    end
+
+    local function FindCustomScrollbarFor(cf)
+        for _, fr in ipairs(state.allFrames) do
+            if fr.thumb ~= nil and fr.trackBg ~= nil and fr.UpdateState ~= nil then
+                local _, rel = fr:GetPoint(1)
+                if rel == cf then
+                    return fr
+                end
+            end
+        end
+        return nil
+    end
+
+    local gdm = MakeWidget("Frame", "GeneralDockManager", env.UIParent)
+    gdm.DOCKED_CHAT_FRAMES = {}
+    env.GeneralDockManager = gdm
+
+    -- Blizzard uses numeric isDocked = 1 (dock index), not boolean true!
+    local cf1 = MakeWidget("ScrollingMessageFrame", "ChatFrame1", env.UIParent)
+    cf1:Show()
+    cf1.isDocked = 1
+    cf1.isLocked = true
+    cf1.FontStringContainer = MakeWidget("Frame", nil, cf1)
+    cf1.GetID = function() return 1 end
+    AttachScrollableChatMethods(cf1, 80, 12)
+    table.insert(gdm.DOCKED_CHAT_FRAMES, cf1)
+    env.SELECTED_DOCK_FRAME = cf1
+    env.SELECTED_CHAT_FRAME = cf1
+
+    local tab1 = MakeWidget("Button", "ChatFrame1Tab", gdm)
+    tab1:Show()
+    tab1.Text = tab1:CreateFontString()
+    tab1.Text:SetText("General")
+
+    local eb1 = MakeWidget("EditBox", "ChatFrame1EditBox", env.UIParent)
+    eb1:Show()
+    eb1.chatFrame = cf1
+
+    -- Temporary BN_WHISPER frame must never get EnableMouseWheel mutated or a visible custom scrollbar
+    local cfBN = MakeWidget("ScrollingMessageFrame", "ChatFrame11", env.UIParent)
+    cfBN:Show()
+    cfBN.isTemporary = true
+    cfBN.chatType = "BN_WHISPER"
+    cfBN.chatTarget = MakeSecret("bnet-friend")
+    cfBN.isDocked = 1
+    cfBN.GetID = function() return 11 end
+    AttachScrollableChatMethods(cfBN, 40, 12)
+    table.insert(gdm.DOCKED_CHAT_FRAMES, cfBN)
+
+    env.FCF_SelectDockFrame = function(f)
+        env.SELECTED_DOCK_FRAME = f
+        env.SELECTED_CHAT_FRAME = f
+        if f and f.Show then f:Show() end
+    end
+    env.FCF_OpenNewWindow = function(winName)
+        local cf = MakeWidget("ScrollingMessageFrame", "ChatFrame3", env.UIParent)
+        cf:Show()
+        cf.isDocked = 1
+        cf.isTemporary = false
+        cf:SetFrameStrata("LOW")
+        cf:SetFrameLevel(4)
+        cf:SetSize(520, 260)
+        cf.FontStringContainer = MakeWidget("Frame", nil, cf)
+        cf.GetID = function() return 3 end
+        AttachScrollableChatMethods(cf, 80, 12)
+        table.insert(gdm.DOCKED_CHAT_FRAMES, cf)
+
+        local tab = MakeWidget("Button", "ChatFrame3Tab", gdm)
+        tab:Show()
+        tab.Text = tab:CreateFontString()
+        tab.Text:SetText(winName or "Party")
+
+        local eb = MakeWidget("EditBox", "ChatFrame3EditBox", env.UIParent)
+        eb:Show()
+        eb.chatFrame = cf
+
+        env.FCF_SelectDockFrame(cf)
+        return cf
+    end
+    env.FCF_UnDockFrame = function(cf)
+        cf.isDocked = nil
+        for idx = #gdm.DOCKED_CHAT_FRAMES, 1, -1 do
+            if gdm.DOCKED_CHAT_FRAMES[idx] == cf then
+                table.remove(gdm.DOCKED_CHAT_FRAMES, idx)
+            end
+        end
+        cf:Show()
+        env.FCF_SelectDockFrame(cf1)
+    end
+    env.FCF_DockFrame = function(cf)
+        cf.isDocked = 1
+        local found = false
+        for _, d in ipairs(gdm.DOCKED_CHAT_FRAMES) do
+            if d == cf then found = true break end
+        end
+        if not found then table.insert(gdm.DOCKED_CHAT_FRAMES, cf) end
+        env.FCF_SelectDockFrame(cf)
+    end
+    env.FCF_Close = function() state.calls.fcfClose = state.calls.fcfClose + 1 end
+    env.FCF_SetLocked = function(f, v) f.isLocked = v end
+    env.SetItemRef = function() end
+    env.ChatEdit_UpdateHeader = function() end
+
+    env.DynamicChatDB = {
+        enableSleekChatSkin = true,
+        editBoxPosition = "BOTTOM",
+        editBoxBackgroundMode = "ALWAYS",
+        chatFramePos = { point = "BOTTOMLEFT", relPoint = "BOTTOMLEFT", x = 24, y = 18, width = 520, height = 260 },
+    }
+
+    LoadChunk(CORE_PATH, env, "DynamicSuite", shared)
+    LoadChunk(CHAT_PATH, env, "DynamicSuite", shared)
+    state.FireEvent("ADDON_LOADED", "DynamicSuite")
+    state.FireEvent("PLAYER_LOGIN")
+    FlushTimers()
+
+    -- (a) SafeIsDocked handles numeric isDocked = 1, boolean true, nil, false, 0, and secret values
+    local csb1 = FindCustomScrollbarFor(cf1)
+    assertTrue(csb1 ~= nil, "ChatFrame1 has a customScrollBar")
+    assertEqual(csb1:IsShown(), true, "ChatFrame1 customScrollBar is shown while ChatFrame1 is active")
+    assertEqual(cf1._mouseWheelEnabled, true, "ChatFrame1 received EnableMouseWheel(true)")
+    assertEqual(cfBN._mouseWheelEnabled, false, "Temporary BN_WHISPER frame must never receive EnableMouseWheel(true)")
+    assertTrue(FindCustomScrollbarFor(cfBN) == nil, "Temporary BN_WHISPER frame must never receive a customScrollBar")
+
+    -- Verify boolean isDocked = true also behaves as docked (e.g. ChatFrame6 with isDocked = true)
+    local cfBool = MakeWidget("ScrollingMessageFrame", "ChatFrame6", env.UIParent)
+    cfBool:Show()
+    cfBool.isDocked = true
+    cfBool.GetID = function() return 6 end
+    AttachScrollableChatMethods(cfBool, 80, 12)
+    env.DynamicChat:ApplySleekChatSkin()
+    local csbBool = FindCustomScrollbarFor(cfBool)
+    assertTrue(csbBool ~= nil and not csbBool:IsShown(), "Inactive docked frame with boolean isDocked = true hides its customScrollBar")
+
+    -- (b) Newly created docked ChatFrame3 (isDocked = 1) hides ChatFrame1's scrollbar and activates ChatFrame3's scrollbar
+    local cf3 = env.FCF_OpenNewWindow("Party")
+    FlushTimers()
+    local csb3 = FindCustomScrollbarFor(cf3)
+    assertTrue(csb3 ~= nil, "Newly created docked ChatFrame3 immediately receives a customScrollBar without /reload")
+    assertEqual(csb1:IsShown(), false, "Switching to docked ChatFrame3 (isDocked = 1) MUST hide ChatFrame1's customScrollBar")
+    assertEqual(csb3:IsShown(), true, "Active docked ChatFrame3's customScrollBar MUST be shown")
+    assertEqual(cf3._mouseWheelEnabled, true, "Newly created ChatFrame3 receives EnableMouseWheel(true)")
+    assertEqual(csb3:GetFrameStrata(), "LOW", "ChatFrame3 customScrollBar sits on LOW strata")
+    assertTrue((csb3:GetFrameLevel() or 0) >= 15, "ChatFrame3 customScrollBar frame level sits cleanly above ChatFrame3")
+    assertTrue(csb3:GetParent() ~= nil and csb3:GetParent():IsShown(), "Docked ChatFrame3 customScrollBar parent is a shown frame")
+    local ptTop, relTop, rptTop, oxTop, oyTop = csb3:GetPoint(1)
+    assertEqual(ptTop, "TOPRIGHT", "ChatFrame3 customScrollBar anchored to TOPRIGHT")
+    assertEqual(relTop, cf3, "ChatFrame3 customScrollBar anchored to ChatFrame3")
+    assertEqual(rptTop, "TOPRIGHT", "ChatFrame3 customScrollBar relativePoint is TOPRIGHT")
+    assertEqual(oxTop, 6, "ChatFrame3 customScrollBar right-edge X offset is 6")
+    assertEqual(oyTop, -2, "ChatFrame3 customScrollBar top Y offset is -2")
+    for _, v in ipairs(cf3._clampedCalls) do
+        assertEqual(v, false, "ChatFrame3 never receives SetClampedToScreen(true)")
+    end
+
+    -- (c) Track click, thumb drag, and mousewheel on ChatFrame3's customScrollBar update ChatFrame3's scroll offset
+    -- Track top = GetBottom() (50) + GetHeight() (256) = 306; click near top -> scrolls to top (offset = 68)
+    mockCursorY = csb3:GetTop()
+    csb3:GetScript("OnMouseDown")(csb3, "LeftButton")
+    assertEqual(cf3:GetScrollOffset(), 68, "Clicking top of ChatFrame3 customScrollBar track scrolls ChatFrame3 to top (offset 68)")
+
+    -- Thumb drag downward halfway down the track -> reduces scroll offset smoothly toward middle
+    mockLeftDown = true
+    mockCursorY = csb3:GetTop()
+    csb3.thumb:GetScript("OnMouseDown")(csb3.thumb, "LeftButton")
+    mockCursorY = (csb3:GetTop() + csb3:GetBottom()) * 0.5
+    local onUpdate = csb3:GetScript("OnUpdate")
+    assertTrue(type(onUpdate) == "function", "Dragging thumb activates OnUpdate drag handler")
+    onUpdate(csb3, 0.016)
+    assertTrue(cf3:GetScrollOffset() > 0 and cf3:GetScrollOffset() < 68, "Dragging ChatFrame3 thumb updates ChatFrame3 scroll offset smoothly")
+    mockLeftDown = false
+    csb3.thumb:GetScript("OnMouseUp")(csb3.thumb, "LeftButton")
+
+    -- Mousewheel on customScrollBar track and thumb updates ChatFrame3 scroll offset
+    local beforeWheel = cf3:GetScrollOffset()
+    csb3:GetScript("OnMouseWheel")(csb3, 1)
+    assertEqual(cf3:GetScrollOffset(), math.min(68, beforeWheel + 3), "Mousewheel up on ChatFrame3 scrollbar scrolls ChatFrame3 up")
+    csb3.thumb:GetScript("OnMouseWheel")(csb3.thumb, -1)
+    assertEqual(cf3:GetScrollOffset(), beforeWheel, "Mousewheel down on ChatFrame3 thumb scrolls ChatFrame3 down")
+
+    -- (d) Undocking ChatFrame3 via FCF_UnDockFrame keeps BOTH ChatFrame1 and undocked ChatFrame3 scrollbars working
+    env.FCF_UnDockFrame(cf3)
+    FlushTimers()
+    assertEqual(csb1:IsShown(), true, "Undocking ChatFrame3 restores ChatFrame1's customScrollBar")
+    assertEqual(csb3:IsShown(), true, "Undocked floating ChatFrame3's customScrollBar stays shown")
+    assertTrue(csb3:GetParent() ~= nil and csb3:GetParent():IsShown(), "Undocked ChatFrame3 customScrollBar parent is shown")
+    assertTrue(csb3:GetParent() ~= csb1:GetParent(), "Undocked ChatFrame3 customScrollBar reparents to ChatFrame3's own floating panel")
+    mockCursorY = csb3:GetBottom()
+    csb3:GetScript("OnMouseDown")(csb3, "LeftButton")
+    assertEqual(cf3:GetScrollOffset(), 0, "Clicking bottom of undocked ChatFrame3 scrollbar track scrolls to bottom (offset 0)")
+
+    -- (e) Re-docking ChatFrame3 via FCF_DockFrame reparents scrollbar back to ChatFrame1's shown panel & hides ChatFrame1's scrollbar
+    local floatingPanel = csb3:GetParent()
+    env.FCF_DockFrame(cf3)
+    FlushTimers()
+    assertEqual(floatingPanel:IsShown(), false, "Re-docked ChatFrame3 hides its old floating panel")
+    assertEqual(csb3:GetParent(), csb1:GetParent(), "Re-docked ChatFrame3 customScrollBar reparents to ChatFrame1's shown panel (never trapped in hidden panel)")
+    assertEqual(csb1:IsShown(), false, "Re-docking and selecting ChatFrame3 hides ChatFrame1's customScrollBar")
+    assertEqual(csb3:IsShown(), true, "Re-docked active ChatFrame3 customScrollBar stays shown and usable")
+    csb3:GetScript("OnMouseWheel")(csb3, 1)
+    assertEqual(cf3:GetScrollOffset(), 3, "Scrolling re-docked ChatFrame3 scrollbar updates ChatFrame3 offset cleanly")
+end)
+
 print(string.format("\nSummary: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)
