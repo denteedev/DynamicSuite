@@ -538,7 +538,7 @@ local function ApplyPrepThemeToUI()
     if DynamicPrep.ApplyDurabilityToastVisuals then
         DynamicPrep:ApplyDurabilityToastVisuals()
     end
-    if DynamicPrep.workspaceFrame and DynamicPrep.workspaceFrame:IsShown() then
+    if DynamicPrep.workspaceFrame and (DynamicPrep.workspaceFrame.IsVisible and DynamicPrep.workspaceFrame:IsVisible() or (not DynamicPrep.workspaceFrame.IsVisible and DynamicPrep.workspaceFrame:IsShown())) then
         DynamicPrep:RefreshWorkspaceView()
     end
 end
@@ -4257,7 +4257,7 @@ function DynamicPrep:UpdateFpsLatencyOnly()
         end
     end
     local ws = self.workspaceFrame
-    if ws and ws:IsShown() then
+    if ws and (ws.IsVisible and ws:IsVisible() or (not ws.IsVisible and ws:IsShown())) then
         self:UpdateSuiteHeaderStatus()
         if ws.previewBar and ws.previewBar.capsules then
             local capFps = ws.previewBar.capsules["fps"]
@@ -4698,7 +4698,7 @@ function DynamicPrep:ApplyBarFadeState(forceHover)
     local baseAlpha = math.max(0.20, math.min(1.00, tonumber(self.db.barOpacity) or 0.95))
     local fadeMode = self.db.barFadeMode or "NONE"
     local inEdit = (self.inEditMode or self.inBarEditMode or self.prepBarFrame._dsEditModeActive) and true or false
-    local wsOpen = (self.workspaceFrame and self.workspaceFrame:IsShown()) and true or false
+    local wsOpen = (self.workspaceFrame and (self.workspaceFrame.IsVisible and self.workspaceFrame:IsVisible() or (not self.workspaceFrame.IsVisible and self.workspaceFrame:IsShown()))) and true or false
     local popOpen = (self.AreAnyBarPopoversShown and self:AreAnyBarPopoversShown()) and true or false
     if fadeMode == "NONE" or inEdit or wsOpen or popOpen then
         self.prepBarFrame:SetAlpha(baseAlpha)
@@ -4757,7 +4757,7 @@ function DynamicPrep:ShouldShowPrepBar()
     if mode == "HIDDEN" then
         return false
     end
-    if self.workspaceFrame and self.workspaceFrame:IsShown() then
+    if self.workspaceFrame and (self.workspaceFrame.IsVisible and self.workspaceFrame:IsVisible() or (not self.workspaceFrame.IsVisible and self.workspaceFrame:IsShown())) then
         return true
     elseif mode == "OOC" then
         return not InCombatLockdown()
@@ -4844,7 +4844,7 @@ function DynamicPrep:RefreshBar()
         self:RefreshStatsCapsulesFast()
         return
     end
-    if _IsInActiveKeyOrCombat() and self.prepBarFrame and self.prepBarFrame:IsShown() and not self.inEditMode and not (self.workspaceFrame and self.workspaceFrame:IsShown()) then
+    if _IsInActiveKeyOrCombat() and self.prepBarFrame and self.prepBarFrame:IsShown() and not self.inEditMode and not (self.workspaceFrame and (self.workspaceFrame.IsVisible and self.workspaceFrame:IsVisible() or (not self.workspaceFrame.IsVisible and self.workspaceFrame:IsShown()))) then
         self:RefreshStatsCapsulesFast()
         return
     end
@@ -4882,7 +4882,7 @@ function DynamicPrep:RefreshBar()
                 isEnabled = false
             end
         elseif (segKey == "rc" or segKey == "pull") and isEnabled then
-            local inPreview = (self.workspaceFrame and self.workspaceFrame:IsShown()) or self.inEditMode
+            local inPreview = (self.workspaceFrame and (self.workspaceFrame.IsVisible and self.workspaceFrame:IsVisible() or (not self.workspaceFrame.IsVisible and self.workspaceFrame:IsShown()))) or self.inEditMode
             if not inPreview and not self:HasLeaderOrAssistPermission() then
                 isEnabled = false
             end
@@ -10251,6 +10251,7 @@ end
 function DynamicPrep:RefreshLiveStagePreview()
     local ws = self.workspaceFrame
     if not ws or not self.db then return end
+    if ws.IsVisible and not ws:IsVisible() then return end
     if ws.posScreenBtn and ws.posScreenBtn.txt then
         local ar, ag, ab, hex = GetActiveAccentRGB()
         if ws.posScreenBtn.icon then ws.posScreenBtn.icon:SetVertexColor(ar, ag, ab, 1.0) end
@@ -10358,9 +10359,9 @@ DynamicPrep.CreateSectionHeader = CreateSectionHeader
 
 function DynamicPrep:RefreshReadinessTrackerStrip()
     local ws = self.workspaceFrame
-    if not ws or not ws:IsShown() then return end
+    if not ws or not (ws.IsVisible and ws:IsVisible() or (not ws.IsVisible and ws:IsShown())) then return end
     local strip = ws.readinessStrip
-    if not strip or not strip.slots or not strip:IsShown() then return end
+    if not strip or not strip.slots or not (strip.IsVisible and strip:IsVisible() or (not strip.IsVisible and strip:IsShown())) then return end
 
     local expThresholdSec = ((self.db and self.db.raidBuffs and tonumber(self.db.raidBuffs.expireThresholdMin)) or 5) * 60
     local _, classFile = UnitClass("player")
@@ -13112,7 +13113,7 @@ end
 
 function DynamicPrep:RefreshWorkspaceView()
     local ws = self.workspaceFrame
-    if not ws or not ws:IsShown() then return end
+    if not ws or not (ws.IsVisible and ws:IsVisible() or (not ws.IsVisible and ws:IsShown())) then return end
 
     local ar, ag, ab = GetActiveAccentRGB()
     for _, item in ipairs(trackedAccentTexts) do
@@ -14575,7 +14576,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
             or arg1 == "ElvUI" then
             if isInitialized and not IsModuleDisabledInSuite("DynamicPrep") then
                 DynamicPrep:InitBlizzardWindowQoL(arg1)
-                if DynamicPrep.workspaceFrame and DynamicPrep.workspaceFrame.IsShown and DynamicPrep.workspaceFrame:IsShown() then
+                if DynamicPrep.workspaceFrame and (DynamicPrep.workspaceFrame.IsVisible and DynamicPrep.workspaceFrame:IsVisible() or (not DynamicPrep.workspaceFrame.IsVisible and DynamicPrep.workspaceFrame.IsShown and DynamicPrep.workspaceFrame:IsShown())) then
                     DynamicPrep:RefreshWorkspaceView()
                 end
             end
@@ -14820,7 +14821,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
             DynamicPrep:UpdateHealMacro(false)
             DynamicPrep:UpdateDrinkMacro(false)
             DynamicPrep:RequestMageFoodCheck("BAG_UPDATE_DELAYED", 0.35)
-            if DynamicPrep.workspaceFrame and DynamicPrep.workspaceFrame:IsShown() then
+            if DynamicPrep.workspaceFrame and (DynamicPrep.workspaceFrame.IsVisible and DynamicPrep.workspaceFrame:IsVisible() or (not DynamicPrep.workspaceFrame.IsVisible and DynamicPrep.workspaceFrame:IsShown())) then
                 DynamicPrep:RefreshWorkspaceView()
             end
         elseif event == "GROUP_ROSTER_UPDATE" then
@@ -14903,7 +14904,7 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
     elseif event == "MODIFIER_STATE_CHANGED" then
         DynamicPrep:HandleModifierStateChanged(arg1, arg2)
     elseif event == "ACTIONBAR_SLOT_CHANGED" or event == "UPDATE_MACROS" then
-        if DynamicPrep.workspaceFrame and DynamicPrep.workspaceFrame:IsShown() then
+        if DynamicPrep.workspaceFrame and (DynamicPrep.workspaceFrame.IsVisible and DynamicPrep.workspaceFrame:IsVisible() or (not DynamicPrep.workspaceFrame.IsVisible and DynamicPrep.workspaceFrame:IsShown())) then
             DynamicPrep:RefreshWorkspaceView()
         end
     end

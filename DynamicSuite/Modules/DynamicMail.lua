@@ -3534,7 +3534,7 @@ function DynamicMail:ResetModuleDefaults()
     local db = EnsureDB()
     db.knownChars = preservedChars
     db.favourites = preservedFavs
-    if activeEmbeddedRoot and activeEmbeddedRoot:GetParent() and activeEmbeddedRoot:IsShown() then
+    if activeEmbeddedRoot and activeEmbeddedRoot:GetParent() and (activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsVisible() or (not activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsShown())) then
         RenderMailEmbedded(activeEmbeddedRoot:GetParent())
     end
     RefreshHostTelemetry()
@@ -3569,7 +3569,7 @@ DynamicMail.RenderEmbedded      = function(self, parent) return RenderMailEmbedd
 DynamicMail.ApplyTheme          = function()
     if RefreshInboxToolbarUI then RefreshInboxToolbarUI() end
     if RefreshSendPickerUI then RefreshSendPickerUI() end
-    if activeEmbeddedRoot and activeEmbeddedRoot:GetParent() and activeEmbeddedRoot:IsShown() then
+    if activeEmbeddedRoot and activeEmbeddedRoot:GetParent() and (activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsVisible() or (not activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsShown())) then
         RenderMailEmbedded(activeEmbeddedRoot:GetParent())
     end
     RefreshHostTelemetry()

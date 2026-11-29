@@ -1018,14 +1018,30 @@ local EXTERNAL_CHAT_ENGINES = {
     "Glass",
 }
 
+function DC_NS.InvalidateExternalChatCache()
+    DC_NS._directChatReplCacheValid = false
+    DC_NS._directChatReplLoaded = false
+    DC_NS._directChatReplKey = nil
+end
+DynamicChat.InvalidateExternalChatCache = DC_NS.InvalidateExternalChatCache
+
 -- Returns true only when a direct full-chat replacement addon (Chattynator, Prat-3.0, LS: Glass) is loaded.
 -- Does not treat ElvUI or EllesmereUI shared-hook auto-yield as a direct replacement so both addons stay enabled together.
 function DynamicChat:IsDirectChatReplacementLoaded()
+    if DC_NS._directChatReplCacheValid == true then
+        return DC_NS._directChatReplLoaded == true, DC_NS._directChatReplKey
+    end
     for _, key in ipairs(EXTERNAL_CHAT_ENGINES) do
         if IsAddonLoadedNow(key) then
+            DC_NS._directChatReplCacheValid = true
+            DC_NS._directChatReplLoaded = true
+            DC_NS._directChatReplKey = key
             return true, key
         end
     end
+    DC_NS._directChatReplCacheValid = true
+    DC_NS._directChatReplLoaded = false
+    DC_NS._directChatReplKey = nil
     return false, nil
 end
 
@@ -1035,12 +1051,7 @@ function DynamicChat:IsExternalChatEngineLoaded()
     if IsModuleDisabledInSuite("DynamicChat") then
         return true, "DynamicChatDisabled"
     end
-    for _, key in ipairs(EXTERNAL_CHAT_ENGINES) do
-        if IsAddonLoadedNow(key) then
-            return true, key
-        end
-    end
-    return false, nil
+    return self:IsDirectChatReplacementLoaded()
 end
 
 function DynamicChat:IsChatFrameLayoutOwned()
@@ -10898,6 +10909,7 @@ function DynamicChat:TeardownDisabledState(fromLiveToggle)
 end
 
 function DynamicChat:ApplyAllEngineSettings()
+    if DC_NS.InvalidateExternalChatCache then DC_NS.InvalidateExternalChatCache() end
     if IsModuleDisabledInSuite("DynamicChat") then
         self:TeardownDisabledState(false)
         return
@@ -15282,6 +15294,7 @@ local function RenderChatEmbedded(arg1, arg2)
 end
 
 function DynamicChat:RefreshConfigUI()
+    if DC_NS.InvalidateExternalChatCache then DC_NS.InvalidateExternalChatCache() end
     local root = self.embeddedRoot
     if not root then return end
     local db = EnsureDB()
@@ -16111,6 +16124,7 @@ DynamicChat:RegisterEvent("PLAYER_LOGIN")
 
 DynamicChat:SetScript("OnEvent", function(self, event, arg1, arg2, _, _, _, _, _, _, _, _, _, arg12)
     if event == "ADDON_LOADED" then
+        if DC_NS.InvalidateExternalChatCache then DC_NS.InvalidateExternalChatCache() end
         if (arg1 == ADDON_FOLDER or arg1 == "DynamicChat") and not isInitialized then
             isInitialized = true
             EnsureDB()

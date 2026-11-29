@@ -818,16 +818,29 @@ local EXTERNAL_COMBAT_LOGGERS = {
     "RaiderIO_AutoCombatLog",
 }
 
+local cachedExtCombatLoggerValid = false
+local cachedExtCombatLoggerFound = false
+local cachedExtCombatLoggerKey = nil
+
 local function HasExternalCombatLogger()
+    if cachedExtCombatLoggerValid then
+        return cachedExtCombatLoggerFound, cachedExtCombatLoggerKey
+    end
     if not (_G.C_AddOns and type(_G.C_AddOns.IsAddOnLoaded) == "function") then
         return false, nil
     end
     for _, addonKey in ipairs(EXTERNAL_COMBAT_LOGGERS) do
         local ok, loaded = pcall(_G.C_AddOns.IsAddOnLoaded, addonKey)
         if ok and loaded == true then
+            cachedExtCombatLoggerValid = true
+            cachedExtCombatLoggerFound = true
+            cachedExtCombatLoggerKey = addonKey
             return true, addonKey
         end
     end
+    cachedExtCombatLoggerValid = true
+    cachedExtCombatLoggerFound = false
+    cachedExtCombatLoggerKey = nil
     return false, nil
 end
 DynamicFPS.HasExternalCombatLogger = HasExternalCombatLogger
@@ -4923,6 +4936,7 @@ evtFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
         return
     end
     if event == "ADDON_LOADED" then
+        cachedExtCombatLoggerValid = false
         if (arg1 == ADDON_FOLDER or arg1 == "DynamicFPS") and not isInitialized then
             isInitialized = true
             EnsureDBInitialized()

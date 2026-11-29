@@ -2114,7 +2114,7 @@ local function RenderVaultEmbedded(parent)
 end
 
 RefreshEmbeddedUI = function()
-    if activeEmbeddedRoot and activeEmbeddedRoot:IsShown() and activeEmbeddedRoot:GetParent() then
+    if activeEmbeddedRoot and (activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsVisible() or (not activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsShown())) and activeEmbeddedRoot:GetParent() then
         RenderVaultEmbedded(activeEmbeddedRoot:GetParent())
     end
     if DynamicVault.RefreshOverlays then
@@ -2609,7 +2609,7 @@ function DynamicVault:ApplyTheme()
     if type(RefreshGreatVaultDock) == "function" then
         pcall(RefreshGreatVaultDock)
     end
-    if activeEmbeddedRoot and activeEmbeddedRoot:IsShown() and activeEmbeddedRoot:GetParent() then
+    if activeEmbeddedRoot and (activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsVisible() or (not activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsShown())) and activeEmbeddedRoot:GetParent() then
         pcall(RenderVaultEmbedded, activeEmbeddedRoot:GetParent())
     end
 end
@@ -2773,7 +2773,7 @@ evt:SetScript("OnEvent", function(_, event, arg1, arg2)
     elseif event == "WEEKLY_REWARDS_UPDATE" or event == "CURRENCY_DISPLAY_UPDATE" or event == "CHALLENGE_MODE_MAPS_UPDATE" then
         QueueSnapshot()
     elseif event == "BAG_UPDATE_DELAYED" then
-        if activeEmbeddedRoot and activeEmbeddedRoot:IsShown() then
+        if activeEmbeddedRoot and (activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsVisible() or (not activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsShown())) then
             QueueSnapshot()
         end
     end

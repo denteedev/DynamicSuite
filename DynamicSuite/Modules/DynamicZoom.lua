@@ -3232,7 +3232,7 @@ end
 local function ApplyZoomThemeToUI()
     local surf, acc = GetTheme()
     if activeEmbeddedRoot and activeEmbeddedRoot:GetParent() then
-        if activeEmbeddedRoot:IsShown() then
+        if activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsVisible() or (not activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsShown()) then
             RenderZoomEmbedded(activeEmbeddedRoot:GetParent())
         else
             activeEmbeddedRoot._needsThemeRebuild = true

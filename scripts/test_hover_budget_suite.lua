@@ -275,7 +275,8 @@ local function CreateBaseEnv()
         function f:GetEffectiveScale() return self._scale end
         function f:SetAlpha(a) self._alpha = a or 1.0 end
         function f:GetAlpha() return self._alpha end
-        function f:SetFrameStrata() end
+        function f:SetFrameStrata(s) self._strata = s end
+        function f:GetFrameStrata() return self._strata or "MEDIUM" end
         function f:SetFrameLevel(l) self._level = l end
         function f:GetFrameLevel() return self._level end
         function f:SetToplevel() end
@@ -1169,6 +1170,198 @@ RunTest("(C2) DynamicBags item tooltip post-call skips instantly in combat and s
     assertEqual(h.lines.double, 0, "tooltipCounts=false: no count rows")
     assertEqual(h.Builds() - b0, 0, "tooltipCounts=false: 0 count-index builds")
     assertEqual(SumCounters(h.counters), 0, "tooltipCounts=false: 0 container API calls")
+end)
+
+-- ============================================================================
+-- (F) Post-/ds hidden workspace guards & hot-path C_AddOns cache regressions
+-- ============================================================================
+RunTest("(F1) DynamicChat chat-tab hover & DynamicLoad canonical-name cache: 0 C_AddOns calls across 100 repeat hovers", function()
+    local env, state = CreateBaseEnv()
+    local counters = NewCounters()
+    local sharedTbl = {}
+    env.CHAT_FRAMES = { "ChatFrame1", "ChatFrame2" }
+    env.NUM_CHAT_WINDOWS = 10
+    env.ChatFrame1 = env.CreateFrame("ScrollingMessageFrame", "ChatFrame1", env.UIParent)
+    env.ChatFrame1:Show()
+    env.ChatFrame1.isDocked = 1
+    env.ChatFrame1EditBox = env.CreateFrame("EditBox", "ChatFrame1EditBox", env.ChatFrame1)
+    env.ChatFrame1Tab = env.CreateFrame("Button", "ChatFrame1Tab", env.ChatFrame1)
+    env.ChatFrame1Tab:Show()
+    env.ChatFrame2 = env.CreateFrame("ScrollingMessageFrame", "ChatFrame2", env.UIParent)
+    env.ChatFrame2.isDocked = 1
+    env.SELECTED_DOCK_FRAME = env.ChatFrame1
+    env.GameTooltip.ClearLines = function() end
+    env.GameTooltip.AddLine = function() end
+    env.GameTooltip.IsOwned = function() return false end
+    env.EventRegistry = { RegisterCallback = function() end }
+    env.C_ChatInfo = { RegisterAddonMessagePrefix = function() end }
+    env.string = setmetatable({ trim = env.strtrim }, { __index = string })
+    env.C_AddOnProfiler = { IsEnabled = function() return false end }
+    env.string = setmetatable({ trim = env.strtrim }, { __index = string })
+    if not string.trim then string.trim = env.strtrim end
+    env.C_AddOns.IsAddonVersionCheckEnabled = function() return true end
+    env.C_AddOns.SetAddonVersionCheck = function() end
+    local loadedMap = { DynamicSuite = true }
+    env.C_AddOns.IsAddOnLoaded = function(name)
+        counters["C_AddOns.IsAddOnLoaded"] = counters["C_AddOns.IsAddOnLoaded"] + 1
+        return loadedMap[name] == true
+    end
+    env.C_AddOns.GetAddOnInfo = function(name)
+        counters["C_AddOns.GetAddOnInfo"] = counters["C_AddOns.GetAddOnInfo"] + 1
+        return tostring(name or ""), tostring(name or ""), "", true, "INSECURE", false
+    end
+
+    LoadChunk(CORE_PATH, env, "DynamicSuite", sharedTbl)
+    LoadChunk("DynamicSuite/Modules/DynamicLoad.lua", env, "DynamicSuite", sharedTbl)
+    LoadChunk("DynamicSuite/Modules/DynamicChat.lua", env, "DynamicSuite", sharedTbl)
+    state.FireEvent("ADDON_LOADED", "DynamicSuite")
+    state.FireEvent("PLAYER_LOGIN")
+    env.DynamicChat:ApplySleekChatSkin()
+
+    -- Warm once, then verify 100 repeat chat-tab hovers invoke 0 C_AddOns calls.
+    env.DynamicChat:IsExternalChatEngineLoaded()
+    env.DynamicSuite.ResolveCanonicalAddonName("Prat-3.0")
+    ResetCounters(counters)
+    for _ = 1, HOVERS do
+        if env.ChatFrame1Tab._scripts.OnEnter then env.ChatFrame1Tab._scripts.OnEnter(env.ChatFrame1Tab) end
+        if env.ChatFrame1Tab._scripts.OnLeave then env.ChatFrame1Tab._scripts.OnLeave(env.ChatFrame1Tab) end
+    end
+    assertEqual(counters["C_AddOns.GetAddOnInfo"], 0, "100 chat tab hovers make 0 C_AddOns.GetAddOnInfo calls")
+    assertEqual(counters["C_AddOns.IsAddOnLoaded"], 0, "100 chat tab hovers make 0 C_AddOns.IsAddOnLoaded calls")
+
+    -- ADDON_LOADED invalidates both caches cleanly.
+    loadedMap["Prat-3.0"] = true
+    state.FireEvent("ADDON_LOADED", "Prat-3.0")
+    local ext, key = env.DynamicChat:IsExternalChatEngineLoaded()
+    assertEqual(ext, true, "ADDON_LOADED invalidates DynamicChat external engine cache")
+    assertEqual(key, "Prat-3.0", "DynamicChat detects newly loaded Prat-3.0")
+end)
+
+RunTest("(F2) Hidden embedded workspaces (parent hidden, child IsShown=true) skip background rebuilds & UpdateAddOnMemoryUsage", function()
+    local env, state = CreateBaseEnv()
+    local counters = NewCounters()
+    local sharedTbl = {}
+    env.C_AddOnProfiler = { IsEnabled = function() return false end }
+    env.string = setmetatable({ trim = env.strtrim }, { __index = string })
+    if not string.trim then string.trim = env.strtrim end
+    env.C_AddOns.IsAddonVersionCheckEnabled = function() return true end
+    env.C_AddOns.SetAddonVersionCheck = function() end
+    env.C_AddOns.EnableAddOn = function() end
+    env.C_AddOns.DisableAddOn = function() end
+    env.GetFonts = function() return { "GameFontNormal" } end
+    env.GetAverageItemLevel = function() return 639, 639, 639 end
+    env.GetMoney = function() return 0 end
+    env.GetNormalizedRealmName = function() return "Frostmourne" end
+    env.UnitFullName = function() return "Dentee", "Frostmourne" end
+    env.UnitFactionGroup = function() return "Alliance", "Alliance" end
+    env.UnitRace = function() return "Human", "Human", 1 end
+    env.UnitIsPlayer = function() return true end
+    env.UnitIsUnit = function(a, b) return a == b end
+    env.UnitGroupRolesAssigned = function() return "DAMAGER" end
+    env.GetRealZoneText = function() return "Dornogal" end
+    env.GetZoneText = function() return "Dornogal" end
+    env.GetSubZoneText = function() return "" end
+    env.GetNumSpecializations = function() return 3 end
+    env.GetNumMacros = function() return 0, 0 end
+    env.GetMacroInfo = function() return nil end
+    env.GetMacroIndexByName = function() return 0 end
+    env.GetBindingKey = function() return nil end
+    env.GetBindingAction = function() return "" end
+    env.SetOverrideBindingClick = function() end
+    env.ClearOverrideBindings = function() end
+    env.GetNumSavedInstances = function() return 0 end
+    env.RequestRaidInfo = function() end
+    env.GetPhysicalScreenSize = function() return 1920, 1080 end
+    env.GetBuildInfo = function() return "12.1.5", "60000", "Nov 29 2026", 120105 end
+    env.C_CVar.GetCVarDefault = function() return "1" end
+    env.C_MythicPlus = {
+        GetOwnedKeystoneLevel = function() return 0 end,
+        GetOwnedKeystoneChallengeMapID = function() return nil end,
+        GetRunHistory = function() return {} end,
+        GetOverallDungeonScore = function() return 0 end,
+        RequestMapInfo = function() end,
+        RequestCurrentAffixes = function() end,
+    }
+    env.C_ChallengeMode = { GetMapUIInfo = function() return "" end, IsChallengeModeActive = function() return false end, GetActiveKeystoneInfo = function() return 0 end }
+    env.C_WeeklyRewards = { GetActivities = function() return {} end, HasAvailableRewards = function() return false end }
+    env.C_CurrencyInfo = { GetCurrencyInfo = function() return nil end }
+    env.C_AreaPoiInfo = { GetAreaPOIForMap = function() return {} end, GetAreaPOIInfo = function() return nil end }
+    env.C_Map = { GetBestMapForUnit = function() return 2339 end, GetMapInfo = function() return { name = "Dornogal" } end, GetMapChildrenInfo = function() return {} end }
+    env.WorldFrame = env.CreateFrame("Frame", "WorldFrame", nil)
+    env.WorldFrame:Show()
+    env.GameMenuFrame = env.CreateFrame("Frame", "GameMenuFrame", env.UIParent)
+    env.GameMenuFrame.InitButtons = function() end
+    env.GetMouseFoci = function() return { env.WorldFrame } end
+
+    -- Real WoW IsVisible walks ancestor chain (child IsShown=true while parent IsShown=false => IsVisible=false).
+    local origCreate = env.CreateFrame
+    env.CreateFrame = function(ftype, name, parent)
+        local fr = origCreate(ftype, name, parent)
+        function fr:IsVisible()
+            if not self._shown then return false end
+            local p = self._parent
+            while p do
+                if p._shown == false then return false end
+                p = p._parent
+            end
+            return true
+        end
+        return fr
+    end
+    env.UIParent._shown = true
+
+    Spy(env, counters, "UpdateAddOnMemoryUsage")
+    Spy(env, counters, "C_AddOns.GetAddOnInfo")
+    Spy(env, counters, "C_AddOns.GetAddOnEnableState")
+    Spy(env, counters, "C_AddOns.IsAddOnLoaded")
+
+    LoadChunk(CORE_PATH, env, "DynamicSuite", sharedTbl)
+    LoadChunk(UI_PATH, env, "DynamicSuite", sharedTbl)
+    LoadChunk("DynamicSuite/Modules/DynamicLoad.lua", env, "DynamicSuite", sharedTbl)
+    LoadChunk(PREP_PATH, env, "DynamicSuite", sharedTbl)
+    LoadChunk("DynamicSuite/Modules/DynamicFPS.lua", env, "DynamicSuite", sharedTbl)
+    state.FireEvent("ADDON_LOADED", "DynamicSuite")
+    state.FireEvent("PLAYER_LOGIN")
+
+    -- Open /ds, visit DynamicLoad and DynamicPrep, then close /ds (leaving child roots IsShown=true, IsVisible=false).
+    sharedTbl.ShowConfigUI()
+    sharedTbl.OpenWorkspaceView("DYNAMICLOAD")
+    sharedTbl.OpenPeerModule("DynamicPrep")
+    assertTrue(env.DynamicPrep.workspaceFrame ~= nil and env.DynamicPrep.workspaceFrame:IsShown() == true, "DynamicPrep workspace mounted")
+    env.DynamicSuiteMainFrame:Hide()
+    assertEqual(env.DynamicSuiteMainFrame:IsShown(), false, "DynamicSuiteMainFrame closed")
+    assertEqual(env.DynamicPrep.workspaceFrame:IsVisible(), false, "DynamicPrep workspace IsVisible=false when /ds closed")
+
+    -- 1. DynamicPrep RefreshWorkspaceView & BAG_UPDATE_DELAYED skip hidden workspace conflict scans.
+    ResetCounters(counters)
+    env.DynamicPrep:RefreshWorkspaceView()
+    env.DynamicPrep:RefreshReadinessTrackerStrip()
+    state.FireEvent("BAG_UPDATE_DELAYED")
+    assertEqual(counters["C_AddOns.GetAddOnInfo"], 0, "hidden DynamicPrep workspace makes 0 GetAddOnInfo conflict scans")
+    assertEqual(counters["C_AddOns.GetAddOnEnableState"], 0, "hidden DynamicPrep workspace makes 0 GetAddOnEnableState scans")
+    assertEqual(counters["C_AddOns.IsAddOnLoaded"], 0, "hidden DynamicPrep workspace makes 0 IsAddOnLoaded scans")
+
+    -- 2. DynamicLoad RefreshTelemetryStrip skips UpdateAddOnMemoryUsage when hidden.
+    ResetCounters(counters)
+    if env.DynamicSuiteMainFrame.RefreshTelemetryStrip then
+        env.DynamicSuiteMainFrame.RefreshTelemetryStrip()
+    end
+    assertEqual(counters["UpdateAddOnMemoryUsage"], 0, "hidden DynamicLoad telemetry strip makes 0 UpdateAddOnMemoryUsage calls")
+
+    -- 3. GLOBAL_MOUSE_DOWN over WorldFrame skips DesktopWindows yield C_AddOns scans.
+    ResetCounters(counters)
+    for _ = 1, 20 do state.FireEvent("GLOBAL_MOUSE_DOWN", "LeftButton") end
+    assertEqual(counters["C_AddOns.GetAddOnInfo"], 0, "20 WorldFrame clicks make 0 GetAddOnInfo calls")
+    assertEqual(counters["C_AddOns.IsAddOnLoaded"], 0, "20 WorldFrame clicks make 0 IsAddOnLoaded calls")
+
+    -- 4. DynamicFPS HasExternalCombatLogger caches across repeat calls and resets on ADDON_LOADED.
+    env.DynamicFPS.HasExternalCombatLogger()
+    ResetCounters(counters)
+    for _ = 1, 20 do env.DynamicFPS.HasExternalCombatLogger() end
+    assertEqual(counters["C_AddOns.IsAddOnLoaded"], 0, "cached HasExternalCombatLogger makes 0 IsAddOnLoaded calls")
+    state.FireEvent("ADDON_LOADED", "SomeOtherAddon")
+    env.DynamicFPS.HasExternalCombatLogger()
+    assertTrue(counters["C_AddOns.IsAddOnLoaded"] > 0, "ADDON_LOADED invalidates HasExternalCombatLogger cache")
 end)
 
 print(string.format("\nSummary: %d passed, %d failed", passed, failed))

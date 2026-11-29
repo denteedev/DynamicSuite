@@ -5131,7 +5131,7 @@ function addonTable.CreateMainConfigUI()
     end
     f.UpdateStatusBar = UpdateStatusBar
     local function DispatchHeaderTelemetryRefresh()
-        if f and f.UpdateStatusBar then
+        if f and f.UpdateStatusBar and (f.IsVisible and f:IsVisible() or (not f.IsVisible and f:IsShown())) then
             f.UpdateStatusBar(true)
         end
     end
@@ -17914,7 +17914,7 @@ function addonTable.CreateMainConfigUI()
 
     function UI.JumpAndHighlightCard(rootFrame, targetTitle)
         local searchRoot = rootFrame or workspace
-        if not searchRoot or not searchRoot:IsShown() then return end
+        if not searchRoot or not (searchRoot.IsVisible and searchRoot:IsVisible() or (not searchRoot.IsVisible and searchRoot:IsShown())) then return end
         if UI.NormalizeEmbeddedSubDrawers then
             pcall(UI.NormalizeEmbeddedSubDrawers, searchRoot)
         end

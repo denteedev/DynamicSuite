@@ -5,6 +5,9 @@
 
 ## [Unreleased]
 
+### Fixed
+* **Hidden Settings Workspace Background Refreshes (`29/11/2026`):** Updated the settings workspace reflow and action-bar/macro refresh guards to check actual on-screen visibility (`IsVisible()`) rather than `IsShown()`, preventing hidden settings panels from running full refreshes in the background after the window is closed.
+
 ---
 
 ## DynamicMarker v2.11.4 (29/11/2026)

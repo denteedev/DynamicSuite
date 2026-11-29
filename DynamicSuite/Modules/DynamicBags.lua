@@ -13247,7 +13247,7 @@ DynamicBags:SetScript("OnEvent", function(self, event, arg1, arg2)
         U.ScheduleAutoOpenContainers()
     elseif event == "ITEM_DATA_LOAD_RESULT" then
         if arg1 and type(DB().autoRestockList) == "table" and DB().autoRestockList[arg1]
-            and S.workspace and S.workspace.root and S.workspace.root:IsShown() and DB().activeSubTab == 3 then
+            and S.workspace and S.workspace.root and (S.workspace.root.IsVisible and S.workspace.root:IsVisible() or (not S.workspace.root.IsVisible and S.workspace.root:IsShown())) and DB().activeSubTab == 3 then
             U.RefreshWorkspace()
         end
         if not S.itemDataTimer and C_Timer and C_Timer.NewTimer then

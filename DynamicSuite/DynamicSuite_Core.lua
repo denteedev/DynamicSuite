@@ -5486,6 +5486,9 @@ local emptyConflictList = {}
 
 local function InvalidateConflictCache()
     conflictCacheDirty = true
+    if _G.DynamicChat and type(_G.DynamicChat.InvalidateExternalChatCache) == "function" then
+        pcall(_G.DynamicChat.InvalidateExternalChatCache)
+    end
 end
 addonTable.InvalidateConflictCache = InvalidateConflictCache
 DynamicSuite.InvalidateConflictCache = InvalidateConflictCache
@@ -11934,9 +11937,9 @@ do
                 if event ~= "GLOBAL_MOUSE_DOWN" then return end
                 local button = arg1
                 if W.SafeIsSecretVal(button) or (button ~= "LeftButton" and button ~= "RightButton") then return end
-                if InCombat() or DesktopWindows:IsYielding() then return end
+                if InCombat() then return end
                 local db = GetDesktopWindowsDB()
-                if not db then return end
+                if not db or db.masterEnabled == false then return end
                 local focusRegion = GetTopMouseFocus()
                 local cur = focusRegion
                 local rootFrame, rootName = nil, nil
@@ -11956,6 +11959,7 @@ do
                     cur = p
                 end
                 if not rootFrame or not rootName then return end
+                if DesktopWindows:IsYielding() then return end
                 AttachFrameHooks(rootName)
                 if db.sideBySide ~= false then
                     W.FocusAndRaiseDesktopWindow(rootFrame, rootName)
@@ -12586,7 +12590,7 @@ do
         W.ellesmereHooksInstalled = true
         local function onShifterChange()
             DesktopWindows:ApplyAllWindowStates()
-            if addonTable.mainFrame and addonTable.mainFrame.themeView and addonTable.mainFrame.themeView:IsShown() and addonTable.mainFrame.themeView.Refresh then
+            if addonTable.mainFrame and addonTable.mainFrame.themeView and (addonTable.mainFrame.themeView.IsVisible and addonTable.mainFrame.themeView:IsVisible() or (not addonTable.mainFrame.themeView.IsVisible and addonTable.mainFrame.themeView:IsShown())) and addonTable.mainFrame.themeView.Refresh then
                 pcall(addonTable.mainFrame.themeView.Refresh)
             end
         end
@@ -15077,7 +15081,7 @@ suiteEventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
             end
         elseif isSuiteCoreInitialized and DesktopWindows.SUPPORTED_ADDON_TRIGGER and DesktopWindows.SUPPORTED_ADDON_TRIGGER[arg1] then
             DesktopWindows:Init(arg1)
-            if addonTable.mainFrame and addonTable.mainFrame.themeView and addonTable.mainFrame.themeView:IsShown() and addonTable.mainFrame.themeView.Refresh then
+            if addonTable.mainFrame and addonTable.mainFrame.themeView and (addonTable.mainFrame.themeView.IsVisible and addonTable.mainFrame.themeView:IsVisible() or (not addonTable.mainFrame.themeView.IsVisible and addonTable.mainFrame.themeView:IsShown())) and addonTable.mainFrame.themeView.Refresh then
                 pcall(addonTable.mainFrame.themeView.Refresh)
             end
         end

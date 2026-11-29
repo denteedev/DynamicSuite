@@ -645,15 +645,27 @@ end
 
 local ALL_ZONE_CONTEXTS = { CONTEXT_OUTDOOR, CONTEXT_DELVE, CONTEXT_DUNGEON, CONTEXT_RAID, CONTEXT_PVP }
 
+local canonicalAddonNameCache = {}
+
 local function ResolveCanonicalAddonName(nameOrIndex)
     if not nameOrIndex then return nil end
+    if type(nameOrIndex) == "string" then
+        local cached = canonicalAddonNameCache[nameOrIndex]
+        if cached ~= nil then
+            return cached ~= false and cached or nil
+        end
+    end
     if C_AddOns and type(C_AddOns.GetAddOnInfo) == "function" then
         local ok, folderName = pcall(C_AddOns.GetAddOnInfo, nameOrIndex)
         if ok and type(folderName) == "string" and folderName ~= "" then
+            if type(nameOrIndex) == "string" then
+                canonicalAddonNameCache[nameOrIndex] = folderName
+            end
             return folderName
         end
     end
     if type(nameOrIndex) == "string" and nameOrIndex ~= "" then
+        canonicalAddonNameCache[nameOrIndex] = nameOrIndex
         return nameOrIndex
     end
     return nil
@@ -3779,6 +3791,9 @@ end
 addonTable.PurgeRetiredAddons = PurgeRetiredAddons
 
 eventFrame:SetScript("OnEvent", function(self, event, arg1, arg2)
+    if event == "ADDON_LOADED" then
+        wipe(canonicalAddonNameCache)
+    end
     if event == "ADDON_LOADED" and (arg1 == ADDON_FOLDER or arg1 == "DynamicLoad") and not isInitialized then
         isInitialized = true
         if not DynamicLoadDB then
@@ -9171,6 +9186,9 @@ function addonTable.MountDynamicLoadWorkspace(f, workspace)
     telemetryText:SetWordWrap(false)
 
     local function RefreshTelemetryStrip()
+        if not telemetryStrip or (telemetryStrip.IsVisible and not telemetryStrip:IsVisible()) then
+            return
+        end
         local curPct, avgPct, peakPct, memMB = GetOverallTelemetryStats()
         local hex = UI.GetActiveAccentHex()
         local checkEnabled = SafeIsAddonVersionCheckEnabled()

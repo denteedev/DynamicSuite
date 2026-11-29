@@ -2157,7 +2157,7 @@ function DynamicTalent:SyncTalentBindsUI(clearStickyBoss)
     if talentMgrModal and talentMgrModal:IsShown() and talentMgrModal.RefreshBossList then
         talentMgrModal:RefreshBossList()
     end
-    if activeEmbeddedRoot and activeEmbeddedRoot:IsShown() and activeEmbeddedRoot.RefreshActionStrip then
+    if activeEmbeddedRoot and (activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsVisible() or (not activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsShown())) and activeEmbeddedRoot.RefreshActionStrip then
         activeEmbeddedRoot:RefreshActionStrip()
     end
 end
@@ -11636,7 +11636,7 @@ end
 function DynamicTalent:SelectSubTab(idx, _, entryOrOpts)
     local db = EnsureDB()
     db.activeSubTab = 1
-    if activeEmbeddedRoot and activeEmbeddedRoot:IsShown() and activeEmbeddedRoot:GetParent() then
+    if activeEmbeddedRoot and (activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsVisible() or (not activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsShown())) and activeEmbeddedRoot:GetParent() then
         RenderTalentEmbedded(activeEmbeddedRoot:GetParent())
     end
     if type(entryOrOpts) == "table" and (entryOrOpts.openManager == true or entryOrOpts.subMode) then
@@ -11673,7 +11673,7 @@ function DynamicTalent:ApplyTheme()
             talentMgrModal:RefreshTab2View()
         end
     end
-    if activeEmbeddedRoot and activeEmbeddedRoot:IsShown() and activeEmbeddedRoot:GetParent() then
+    if activeEmbeddedRoot and (activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsVisible() or (not activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsShown())) and activeEmbeddedRoot:GetParent() then
         pcall(RenderTalentEmbedded, activeEmbeddedRoot:GetParent())
     end
     self:ApplyTalentReminderToastVisuals()
@@ -12283,7 +12283,7 @@ evt:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
                 if talentMgrModal.RefreshQuickStartStrip then talentMgrModal:RefreshQuickStartStrip() end
                 if talentMgrModal.RefreshBossList then talentMgrModal:RefreshBossList() end
             end
-            if activeEmbeddedRoot and activeEmbeddedRoot:IsShown() and activeEmbeddedRoot.RefreshActionStrip then
+            if activeEmbeddedRoot and (activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsVisible() or (not activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsShown())) and activeEmbeddedRoot.RefreshActionStrip then
                 activeEmbeddedRoot:RefreshActionStrip()
             end
             if _G.DynamicPrep and type(_G.DynamicPrep.RefreshBar) == "function" then

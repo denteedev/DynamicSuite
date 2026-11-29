@@ -8646,7 +8646,7 @@ function DM:BuildWorkspace(parentContainer)
         ws._reflowPending = true
         C_Timer.After(0, function()
             ws._reflowPending = nil
-            if not ws:IsShown() then return end
+            if not (ws.IsVisible and ws:IsVisible() or (not ws.IsVisible and ws:IsShown())) then return end
             if ws.ReflowSubTabBar then ws.ReflowSubTabBar() end
             local activeIdx = (self.db and self.db.activeSubTab) or 1
             if activeIdx ~= 1 and activeIdx ~= 2 and activeIdx ~= 3 then activeIdx = 1 end
@@ -13735,7 +13735,7 @@ evtFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
         DM:ApplyFlareKeybinds()
 
     elseif event == "ACTIONBAR_SLOT_CHANGED" or event == "UPDATE_MACROS" then
-        if DM.workspaceFrame and DM.workspaceFrame:IsShown() then
+        if DM.workspaceFrame and (DM.workspaceFrame.IsVisible and DM.workspaceFrame:IsVisible() or (not DM.workspaceFrame.IsVisible and DM.workspaceFrame:IsShown())) then
             DM:RefreshAll()
         end
 
