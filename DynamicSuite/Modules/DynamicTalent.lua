@@ -4031,6 +4031,22 @@ function DynamicTalent:ApplyTalentLibraryEntry(entry)
         return
     end
 
+    if type(C_ClassTalents.CanChangeTalents) == "function" then
+        local okCan, canChange, secondRet, thirdRet = pcall(C_ClassTalents.CanChangeTalents)
+        if okCan and not _IsSecret(canChange) and canChange == false then
+            local reasonText = nil
+            if not _IsSecret(thirdRet) and type(thirdRet) == "string" and SafeTrim(thirdRet) ~= "" then
+                reasonText = SafeTrim(thirdRet)
+            elseif not _IsSecret(secondRet) and type(secondRet) == "string" and SafeTrim(secondRet) ~= "" then
+                reasonText = SafeTrim(secondRet)
+            else
+                reasonText = "You cannot change talents right now."
+            end
+            Print(string.format("Could not switch to |cFFFBBF24%s|r: %s", tostring(targetEntry.name or "Loadout"), reasonText))
+            return
+        end
+    end
+
     if type(C_Traits.RollbackConfig) == "function" then
         pcall(C_Traits.RollbackConfig, configID)
     end
@@ -4039,13 +4055,75 @@ function DynamicTalent:ApplyTalentLibraryEntry(entry)
     local subTreeEnum = (_G.Enum and _G.Enum.TraitNodeType and _G.Enum.TraitNodeType.SubTreeSelection) or 3
     local selEnum     = (_G.Enum and _G.Enum.TraitNodeType and _G.Enum.TraitNodeType.Selection) or 2
 
+    local function GetEffectiveNodeRanks(info)
+        if type(info) ~= "table" then return 0 end
+        local best = 0
+        if not _IsSecret(info.ranksPurchased) and type(info.ranksPurchased) == "number" and info.ranksPurchased > best then
+            best = info.ranksPurchased
+        end
+        if not _IsSecret(info.currentRank) and type(info.currentRank) == "number" and info.currentRank > best then
+            best = info.currentRank
+        end
+        if not _IsSecret(info.activeRank) and type(info.activeRank) == "number" and info.activeRank > best then
+            best = info.activeRank
+        end
+        return best
+    end
+
+    local function GetActiveEntryID(info)
+        if type(info) ~= "table" or _IsSecret(info.activeEntry) or type(info.activeEntry) ~= "table" then
+            return nil
+        end
+        local aeID = info.activeEntry.entryID
+        if not _IsSecret(aeID) and type(aeID) == "number" then
+            return aeID
+        end
+        return nil
+    end
+
+    local function IsNodePurchasableNow(info, nodeID, entryIDOpt)
+        if type(info) ~= "table" then return false end
+        if not _IsSecret(info.meetsEdgeRequirements) and info.meetsEdgeRequirements == false then
+            return false
+        end
+        if not _IsSecret(info.canPurchaseRank) and info.canPurchaseRank == false then
+            return false
+        end
+        if type(C_Traits.CanPurchaseRank) == "function" then
+            local checkEntry = entryIDOpt
+            if not checkEntry and type(info.entryIDs) == "table" and not _IsSecret(info.entryIDs) then
+                local e1 = info.entryIDs[1]
+                if not _IsSecret(e1) and type(e1) == "number" then
+                    checkEntry = e1
+                end
+            end
+            local okCP, canP
+            if checkEntry ~= nil then
+                okCP, canP = pcall(C_Traits.CanPurchaseRank, configID, nodeID, checkEntry)
+            else
+                okCP, canP = pcall(C_Traits.CanPurchaseRank, configID, nodeID)
+            end
+            if okCP and not _IsSecret(canP) and canP == false then
+                return false
+            end
+        end
+        return true
+    end
+
     local remaining = {}
     for _, ne in ipairs(decoded.entries) do
         local okN, info = pcall(C_Traits.GetNodeInfo, configID, ne.nodeID)
         if okN and type(info) == "table" and not _IsSecret(info.type) and info.type == subTreeEnum then
-            local eID = info.entryIDs and info.entryIDs[ne.choiceIdx] or (info.entryIDs and info.entryIDs[1])
+            local eID = info.entryIDs and (info.entryIDs[ne.choiceIdx] or info.entryIDs[1])
             if eID and not _IsSecret(eID) and C_Traits.SetSelection then
-                pcall(C_Traits.SetSelection, configID, ne.nodeID, eID)
+                local curActive = GetActiveEntryID(info)
+                if curActive ~= eID then
+                    if _IsSecret(info.meetsEdgeRequirements) or info.meetsEdgeRequirements ~= false then
+                        pcall(C_Traits.SetSelection, configID, ne.nodeID, eID)
+                    else
+                        table.insert(remaining, ne)
+                    end
+                end
             end
         else
             table.insert(remaining, ne)
@@ -4061,38 +4139,76 @@ function DynamicTalent:ApplyTalentLibraryEntry(entry)
             if okN and type(info) == "table" then
                 local rawMax = (not _IsSecret(info.maxRanks) and type(info.maxRanks) == "number") and info.maxRanks or 1
                 local targetRanks = ne.isPartial and math.max(1, ne.partialRanks) or math.max(1, rawMax)
-                local curRanks = (not _IsSecret(info.ranksPurchased) and type(info.ranksPurchased) == "number") and info.ranksPurchased or 0
-                if curRanks < targetRanks then
-                    if (ne.isChoice or (not _IsSecret(info.type) and info.type == selEnum)) and info.entryIDs then
-                        local eID = info.entryIDs[ne.choiceIdx] or info.entryIDs[1]
-                        if eID and not _IsSecret(eID) and C_Traits.SetSelection then
+                local curRanks = GetEffectiveNodeRanks(info)
+                local isSelectionNode = (ne.isChoice == true) or (not _IsSecret(info.type) and (info.type == selEnum or info.type == subTreeEnum))
+
+                if isSelectionNode then
+                    local eID = info.entryIDs and (info.entryIDs[ne.choiceIdx] or info.entryIDs[1])
+                    local curActive = GetActiveEntryID(info)
+                    local alreadySatisfied = (curRanks >= targetRanks) and (curActive == nil or eID == nil or curActive == eID)
+                    if not alreadySatisfied then
+                        if eID and not _IsSecret(eID) and C_Traits.SetSelection and IsNodePurchasableNow(info, ne.nodeID, eID) then
                             local okS, resS = pcall(C_Traits.SetSelection, configID, ne.nodeID, eID)
-                            if okS and not _IsSecret(resS) and resS then progress = true end
-                        end
-                    end
-                    local okA, afterInfo = pcall(C_Traits.GetNodeInfo, configID, ne.nodeID)
-                    local afterRanks = (okA and type(afterInfo) == "table" and not _IsSecret(afterInfo.ranksPurchased) and type(afterInfo.ranksPurchased) == "number")
-                        and afterInfo.ranksPurchased or curRanks
-                    while afterRanks < targetRanks do
-                        local okP, resP = pcall(C_Traits.PurchaseRank, configID, ne.nodeID)
-                        if okP and not _IsSecret(resP) and resP then
-                            afterRanks = afterRanks + 1
-                            progress = true
+                            if okS and not _IsSecret(resS) and resS then
+                                progress = true
+                            end
+                            local okChk, checkInfo = pcall(C_Traits.GetNodeInfo, configID, ne.nodeID)
+                            local chkRanks = (okChk and type(checkInfo) == "table") and GetEffectiveNodeRanks(checkInfo) or 0
+                            local chkActive = (okChk and type(checkInfo) == "table") and GetActiveEntryID(checkInfo) or nil
+                            if chkRanks < targetRanks and chkActive ~= eID then
+                                table.insert(nextRem, ne)
+                            end
                         else
-                            break
+                            table.insert(nextRem, ne)
                         end
                     end
-                    local okChk, checkInfo = pcall(C_Traits.GetNodeInfo, configID, ne.nodeID)
-                    local chkRanks = (okChk and type(checkInfo) == "table" and not _IsSecret(checkInfo.ranksPurchased) and type(checkInfo.ranksPurchased) == "number")
-                        and checkInfo.ranksPurchased or nil
-                    if not chkRanks or chkRanks < targetRanks then
-                        table.insert(nextRem, ne)
+                else
+                    if curRanks < targetRanks then
+                        local loopInfo = info
+                        while curRanks < targetRanks do
+                            if not IsNodePurchasableNow(loopInfo, ne.nodeID, nil) then
+                                break
+                            end
+                            local okP, resP = pcall(C_Traits.PurchaseRank, configID, ne.nodeID)
+                            if okP and not _IsSecret(resP) and resP then
+                                progress = true
+                                local okAfter, afterInfo = pcall(C_Traits.GetNodeInfo, configID, ne.nodeID)
+                                if okAfter and type(afterInfo) == "table" then
+                                    loopInfo = afterInfo
+                                    local refreshed = GetEffectiveNodeRanks(afterInfo)
+                                    curRanks = (refreshed > curRanks) and refreshed or (curRanks + 1)
+                                else
+                                    curRanks = curRanks + 1
+                                end
+                            else
+                                break
+                            end
+                        end
+                        local okChk, checkInfo = pcall(C_Traits.GetNodeInfo, configID, ne.nodeID)
+                        local chkRanks = (okChk and type(checkInfo) == "table") and GetEffectiveNodeRanks(checkInfo) or curRanks
+                        if chkRanks < targetRanks then
+                            table.insert(nextRem, ne)
+                        end
                     end
                 end
+            else
+                table.insert(nextRem, ne)
             end
         end
         remaining = nextRem
         if not progress then break end
+    end
+
+    if #remaining > 0 then
+        if type(C_Traits.RollbackConfig) == "function" then
+            pcall(C_Traits.RollbackConfig, configID)
+        end
+        Print(string.format(
+            "Could not apply |cFFFBBF24%s|r: %d talent node(s) could not be learned (this saved string may be out of date for the current patch).",
+            tostring(targetEntry.name or "Loadout"),
+            #remaining
+        ))
+        return
     end
 
     local okCommit, committed = pcall(C_ClassTalents.CommitConfig, configID)
