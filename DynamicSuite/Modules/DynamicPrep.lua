@@ -6254,6 +6254,10 @@ function DynamicPrep:HandleGossipConfirm(gossipID, text, cost)
 end
 
 function DynamicPrep:HandlePlayerChoiceUpdate()
+    if self._dimmedPlayerChoiceInCombat and _G.PlayerChoiceFrame and type(_G.PlayerChoiceFrame.SetAlpha) == "function" then
+        pcall(_G.PlayerChoiceFrame.SetAlpha, _G.PlayerChoiceFrame, 1)
+        self._dimmedPlayerChoiceInCombat = nil
+    end
     if not self.db then self:InitDB() end
     if not self.db or self.db.autoSinglePlayerChoice == false or IsModuleDisabledInSuite("DynamicPrep") then
         return
@@ -6312,11 +6316,33 @@ function DynamicPrep:HandlePlayerChoiceUpdate()
     end
 
     local function CloseChoiceUI()
+        local pcf = _G.PlayerChoiceFrame
         if InCombatLockdown and InCombatLockdown() then
             DynamicPrep._pendingPlayerChoiceAfterCombat = true
+            -- Safe C-API teardown: closes Blizzard's PlayerChoiceFrame natively in combat without tainting HideUIPanel.
+            local pim = _G.C_PlayerInteractionManager
+            local iEnum = _G.Enum and _G.Enum.PlayerInteractionType
+            if pim and type(pim.ClearInteraction) == "function" and iEnum and iEnum.PlayerChoice then
+                pcall(pim.ClearInteraction, iEnum.PlayerChoice)
+            end
+            if C_PlayerChoice and type(C_PlayerChoice.OnUIClosed) == "function" then
+                pcall(C_PlayerChoice.OnUIClosed)
+            end
+            if pcf and pcf.IsShown and pcf:IsShown() then
+                local isProt = (type(pcf.IsProtected) == "function") and pcf:IsProtected()
+                if not isProt and type(pcf.Hide) == "function" then
+                    pcall(pcf.Hide, pcf)
+                elseif type(pcf.SetAlpha) == "function" then
+                    pcall(pcf.SetAlpha, pcf, 0)
+                    DynamicPrep._dimmedPlayerChoiceInCombat = true
+                end
+            end
             return
         end
-        local pcf = _G.PlayerChoiceFrame
+        if pcf and DynamicPrep._dimmedPlayerChoiceInCombat and type(pcf.SetAlpha) == "function" then
+            pcall(pcf.SetAlpha, pcf, 1)
+            DynamicPrep._dimmedPlayerChoiceInCombat = nil
+        end
         if pcf and pcf.IsShown and pcf:IsShown() then
             if HideUIPanel then
                 pcall(HideUIPanel, pcf)
@@ -14737,6 +14763,10 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
         end
         DynamicPrep:HandleBlizzardWindowCombatChange(false)
         -- Re-evaluate any single-option PlayerChoice / Gossip window that opened during combat
+        if DynamicPrep._dimmedPlayerChoiceInCombat and _G.PlayerChoiceFrame and type(_G.PlayerChoiceFrame.SetAlpha) == "function" then
+            pcall(_G.PlayerChoiceFrame.SetAlpha, _G.PlayerChoiceFrame, 1)
+            DynamicPrep._dimmedPlayerChoiceInCombat = nil
+        end
         local pcfOpen = _G.PlayerChoiceFrame and _G.PlayerChoiceFrame.IsShown and _G.PlayerChoiceFrame:IsShown()
         if DynamicPrep._pendingPlayerChoiceAfterCombat or pcfOpen then
             DynamicPrep._pendingPlayerChoiceAfterCombat = nil

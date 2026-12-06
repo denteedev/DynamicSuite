@@ -3950,6 +3950,20 @@ function DynamicTalent:ApplyTalentLibraryEntry(entry)
         Print("Cannot switch Talent Loadouts during an active Mythic+ run.")
         return
     end
+    if type(_G.UnitCastingInfo) == "function" then
+        local okCast, castName = pcall(_G.UnitCastingInfo, "player")
+        if okCast and not _IsSecret(castName) and type(castName) == "string" and castName ~= "" then
+            Print("Please wait for your current cast to finish before switching loadouts.")
+            return
+        end
+    end
+    if type(_G.UnitChannelInfo) == "function" then
+        local okChan, chanName = pcall(_G.UnitChannelInfo, "player")
+        if okChan and not _IsSecret(chanName) and type(chanName) == "string" and chanName ~= "" then
+            Print("Please wait for your current channel to finish before switching loadouts.")
+            return
+        end
+    end
     local specID = self:GetActiveSpecID()
     if not specID then
         Print("No active specialisation found.")
@@ -4017,6 +4031,9 @@ function DynamicTalent:ApplyTalentLibraryEntry(entry)
         return
     end
 
+    if type(C_Traits.RollbackConfig) == "function" then
+        pcall(C_Traits.RollbackConfig, configID)
+    end
     pcall(C_Traits.ResetTree, configID, treeID)
 
     local subTreeEnum = (_G.Enum and _G.Enum.TraitNodeType and _G.Enum.TraitNodeType.SubTreeSelection) or 3
@@ -4035,7 +4052,7 @@ function DynamicTalent:ApplyTalentLibraryEntry(entry)
         end
     end
 
-    for _ = 1, 6 do
+    for _ = 1, 20 do
         if #remaining == 0 then break end
         local nextRem = {}
         local progress = false
@@ -4094,8 +4111,17 @@ function DynamicTalent:ApplyTalentLibraryEntry(entry)
         self._sessionAppliedLoadoutID = appliedID
         self._sessionAppliedSpecID = specID
         self._sessionAppliedConfigID = GetLastSavedConfigIDSafe(specID)
+        self._switchingBuildName = tostring(targetEntry.name or "Loadout")
         Print(string.format("Switching to %s |cFFFFFFFF%s|r...", self:FormatTalentBadge(targetEntry), tostring(targetEntry.name or "Loadout")))
         self:SyncTalentBindsUI()
+        if self.UpdateTalentDockCastBar then
+            self:UpdateTalentDockCastBar()
+        end
+    else
+        if type(C_Traits.RollbackConfig) == "function" then
+            pcall(C_Traits.RollbackConfig, configID)
+        end
+        Print(string.format("Could not switch to |cFFFBBF24%s|r right now (stop moving or wait for abilities on cooldown).", tostring(targetEntry.name or "Loadout")))
     end
 end
 
@@ -4964,6 +4990,31 @@ function DynamicTalent:RefreshTalentDock()
         f.tlmBtn.txt:SetText("Import All from Talent Loadout Manager")
         f.tlmBtn:SetScript("OnClick", function() DynamicTalent:ImportFromTalentLoadoutManager() end)
 
+        -- Inline Obsidian Switching Cast Bar (visible while changing talents/spec even when Talent Tree covers player cast bar)
+        local cb = CreateFrame("Frame", nil, f, "BackdropTemplate")
+        cb:SetHeight(22)
+        cb:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 8, 8)
+        cb:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -8, 8)
+        SetPixelBackdrop(cb, { 0.024, 0.027, 0.039, 0.98 }, { ar, ag, ab, 0.92 }, 1)
+        cb.fill = cb:CreateTexture(nil, "ARTWORK")
+        cb.fill:SetPoint("TOPLEFT", cb, "TOPLEFT", 1, -1)
+        cb.fill:SetPoint("BOTTOMLEFT", cb, "BOTTOMLEFT", 1, 1)
+        cb.fill:SetWidth(1)
+        cb.fill:SetColorTexture(ar, ag, ab, 0.55)
+        cb.lbl = CreateText(cb, "OVERLAY", "GameFontHighlightSmall", 10)
+        cb.lbl:SetPoint("LEFT", cb, "LEFT", 6, 0)
+        cb.lbl:SetPoint("RIGHT", cb, "RIGHT", -38, 0)
+        cb.lbl:SetJustifyH("LEFT")
+        cb.lbl:SetWordWrap(false)
+        cb.timeTxt = CreateText(cb, "OVERLAY", "GameFontHighlightSmall", 10)
+        cb.timeTxt:SetPoint("RIGHT", cb, "RIGHT", -6, 0)
+        cb.timeTxt:SetJustifyH("RIGHT")
+        cb:Hide()
+        cb:SetScript("OnHide", function(selfBar)
+            selfBar:SetScript("OnUpdate", nil)
+        end)
+        f.castBar = cb
+
         talentDockFrame = f
     end
 
@@ -5306,6 +5357,76 @@ function DynamicTalent:RefreshTalentDock()
     f.content:SetHeight(math.max(25, #sortedLib * 25))
     f:Show()
     if C_Timer and C_Timer.After then C_Timer.After(0, f.UpdateScroll) end
+    if self.UpdateTalentDockCastBar then
+        self:UpdateTalentDockCastBar()
+    end
+end
+
+function DynamicTalent:UpdateTalentDockCastBar(forceHide)
+    local f = talentDockFrame
+    if not f or not f.castBar then return end
+    local cb = f.castBar
+
+    local function SetDockScrollBottom(px)
+        if f.scroll then
+            f.scroll:ClearAllPoints()
+            f.scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -92)
+            f.scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, px)
+        end
+        if f.track then
+            f.track:ClearAllPoints()
+            f.track:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -92)
+            f.track:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -4, px + 2)
+        end
+        if f.UpdateScroll then f.UpdateScroll() end
+    end
+
+    if forceHide or not f:IsShown() then
+        cb:SetScript("OnUpdate", nil)
+        cb:Hide()
+        SetDockScrollBottom(8)
+        return
+    end
+
+    local castName, startMS, endMS = nil, nil, nil
+    if type(_G.UnitCastingInfo) == "function" then
+        local okC, rawName, _, _, rawStart, rawEnd = pcall(_G.UnitCastingInfo, "player")
+        if okC and not _IsSecret(rawName) and type(rawName) == "string" and rawName ~= ""
+            and not _IsSecret(rawStart) and type(rawStart) == "number"
+            and not _IsSecret(rawEnd) and type(rawEnd) == "number" and rawEnd > rawStart then
+            castName, startMS, endMS = rawName, rawStart, rawEnd
+        end
+    end
+
+    if not castName then
+        cb:SetScript("OnUpdate", nil)
+        cb:Hide()
+        SetDockScrollBottom(8)
+        return
+    end
+
+    local ar, ag, ab = GetActiveAccentRGB()
+    SetPixelBackdrop(cb, { 0.024, 0.027, 0.039, 0.98 }, { ar, ag, ab, 0.92 }, 1)
+    cb.fill:SetColorTexture(ar, ag, ab, 0.55)
+    local labelText = self._switchingBuildName and ("Switching: " .. self._switchingBuildName) or castName
+    cb.lbl:SetText(labelText)
+    SetDockScrollBottom(36)
+    cb:Show()
+
+    local startSec = startMS / 1000
+    local endSec = endMS / 1000
+    local durSec = math.max(0.1, endSec - startSec)
+    cb:SetScript("OnUpdate", function(selfBar)
+        local now = (type(_G.GetTime) == "function") and _G.GetTime() or endSec
+        local rem = math.max(0, endSec - now)
+        local pct = math.max(0, math.min(1, (now - startSec) / durSec))
+        local maxW = math.max(2, (selfBar:GetWidth() or 204) - 2)
+        selfBar.fill:SetWidth(math.max(1, math.floor(maxW * pct)))
+        selfBar.timeTxt:SetText(string.format("%.1fs", rem))
+        if rem <= 0 then
+            DynamicTalent:UpdateTalentDockCastBar(true)
+        end
+    end)
 end
 
 function DynamicTalent:EnsureTalentDockHooks()
@@ -12292,6 +12413,12 @@ SafeRegisterEvent(evt, "NAME_PLATE_UNIT_ADDED")
 SafeRegisterEvent(evt, "UPDATE_MOUSEOVER_UNIT")
 SafeRegisterEvent(evt, "PLAYER_UPDATE_RESTING")
 SafeRegisterEvent(evt, "TRAIT_CONFIG_UPDATED")
+if type(evt.RegisterUnitEvent) == "function" then
+    pcall(evt.RegisterUnitEvent, evt, "UNIT_SPELLCAST_START", "player")
+    pcall(evt.RegisterUnitEvent, evt, "UNIT_SPELLCAST_STOP", "player")
+    pcall(evt.RegisterUnitEvent, evt, "UNIT_SPELLCAST_INTERRUPTED", "player")
+    pcall(evt.RegisterUnitEvent, evt, "UNIT_SPELLCAST_SUCCEEDED", "player")
+end
 
 local function IsSafeUnitPlayer(unit)
     if type(UnitIsPlayer) ~= "function" then return false end
@@ -12623,6 +12750,19 @@ evt:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
         DynamicTalent:HideTalentReminderToast()
         DynamicTalent:SyncTalentBindsUI()
         DynamicTalent:UpdateTalentTreeBackdrop()
+        DynamicTalent._switchingBuildName = nil
+        if DynamicTalent.UpdateTalentDockCastBar then
+            DynamicTalent:UpdateTalentDockCastBar(true)
+        end
+    elseif event == "UNIT_SPELLCAST_START" then
+        if DynamicTalent.UpdateTalentDockCastBar then
+            DynamicTalent:UpdateTalentDockCastBar(false)
+        end
+    elseif event == "UNIT_SPELLCAST_STOP" or event == "UNIT_SPELLCAST_INTERRUPTED" or event == "UNIT_SPELLCAST_SUCCEEDED" then
+        DynamicTalent._switchingBuildName = nil
+        if DynamicTalent.UpdateTalentDockCastBar then
+            DynamicTalent:UpdateTalentDockCastBar(true)
+        end
         if C_Timer and C_Timer.After then
             C_Timer.After(0.05, function() DynamicTalent:UpdateTalentTreeBackdrop() end)
         end

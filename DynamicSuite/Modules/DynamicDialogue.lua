@@ -168,7 +168,7 @@ local DEFAULTS = {
     enableNumberHotkeys = true,
     enableSpaceConfirm  = true,
     shiftBypassNative   = true,
-    hideInCombat        = true,
+    hideInCombat        = false,
     autoYield           = true,
     frameScale          = 1.0,
     backdropAlpha       = 0.96,
@@ -197,6 +197,10 @@ local function EnsureDB()
         _G.DynamicDialogueDB = {}
     end
     CopyDefaults(DEFAULTS, _G.DynamicDialogueDB)
+    if not _G.DynamicDialogueDB._combatDialogueV2Migrated then
+        _G.DynamicDialogueDB._combatDialogueV2Migrated = true
+        _G.DynamicDialogueDB.hideInCombat = false
+    end
     return _G.DynamicDialogueDB
 end
 
@@ -603,22 +607,25 @@ local function SnapshotFramePoints(bf)
 end
 
 local function ApplySuppressionLock(bf)
-    if not bf or InCombatLockdown() or applyingSuppression[bf] then return end
+    if not bf or applyingSuppression[bf] then return end
     if bf.IsForbidden and bf:IsForbidden() then return end
+    local inCombat = InCombatLockdown()
     applyingSuppression[bf] = true
     pcall(function()
         if type(bf.SetAlpha) == "function" then
             bf:SetAlpha(0)
         end
-        if type(bf.EnableMouse) == "function" then
-            bf:EnableMouse(false)
-        end
-        if type(bf.SetClampedToScreen) == "function" then
-            bf:SetClampedToScreen(false)
-        end
-        if type(bf.ClearAllPoints) == "function" and type(bf.SetPoint) == "function" and _G.UIParent then
-            bf:ClearAllPoints()
-            bf:SetPoint("TOPLEFT", _G.UIParent, "TOPLEFT", -10000, 10000)
+        if not inCombat then
+            if type(bf.EnableMouse) == "function" then
+                bf:EnableMouse(false)
+            end
+            if type(bf.SetClampedToScreen) == "function" then
+                bf:SetClampedToScreen(false)
+            end
+            if type(bf.ClearAllPoints) == "function" and type(bf.SetPoint) == "function" and _G.UIParent then
+                bf:ClearAllPoints()
+                bf:SetPoint("TOPLEFT", _G.UIParent, "TOPLEFT", -10000, 10000)
+            end
         end
     end)
     applyingSuppression[bf] = nil
@@ -631,7 +638,7 @@ local function EnsureSuppressionHooks(bf)
 
     if type(bf.HookScript) == "function" then
         pcall(bf.HookScript, bf, "OnShow", function(self)
-            if suppressedFrames[self] and not applyingSuppression[self] and not InCombatLockdown() then
+            if suppressedFrames[self] and not applyingSuppression[self] then
                 ApplySuppressionLock(self)
             end
         end)
@@ -639,7 +646,7 @@ local function EnsureSuppressionHooks(bf)
     if type(_G.hooksecurefunc) == "function" then
         if type(bf.SetAlpha) == "function" then
             pcall(_G.hooksecurefunc, bf, "SetAlpha", function(self)
-                if suppressedFrames[self] and not applyingSuppression[self] and not InCombatLockdown() then
+                if suppressedFrames[self] and not applyingSuppression[self] then
                     ApplySuppressionLock(self)
                 end
             end)
@@ -655,7 +662,7 @@ local function EnsureSuppressionHooks(bf)
 end
 
 local function SuppressBlizzardFrame(bf)
-    if not bf or InCombatLockdown() then return end
+    if not bf then return end
     if bf.IsForbidden and bf:IsForbidden() then return end
     if not suppressedFrames[bf] then
         local pending = pendingCombatRestore[bf]
