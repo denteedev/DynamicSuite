@@ -3347,27 +3347,43 @@ end
 function U.CreateSlotButton(bagID, slotID)
     local parent = S.bagFrames[bagID]
     local btn
-    local ok, res = pcall(CreateFrame, "ItemButton", nil, parent, "ContainerFrameItemButtonTemplate")
+    local ok, res = pcall(CreateFrame, "ItemButton", nil, parent, "ContainerFrameItemButtonTemplate,SecureActionButtonTemplate")
     if ok and res then
         btn = res
     else
         ok, res = pcall(CreateFrame, "Button", nil, parent, "ItemButtonTemplate,SecureActionButtonTemplate")
         if ok and res then
             btn = res
-            btn:RegisterForClicks("AnyUp")
-            btn:RegisterForDrag("LeftButton")
-            btn:SetAttribute("type2", "item")
-            btn:SetAttribute("item2", bagID .. " " .. slotID)
+        else
+            ok, res = pcall(CreateFrame, "ItemButton", nil, parent, "ContainerFrameItemButtonTemplate")
+            if ok and res then
+                btn = res
+            end
         end
     end
     if not btn then return nil end
     btn:SetID(slotID)
     btn.dbBag, btn.dbSlot = bagID, slotID
-    btn._origType2 = btn.GetAttribute and btn:GetAttribute("type2") or nil
+    if btn.RegisterForClicks then btn:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
+    if btn.RegisterForDrag then btn:RegisterForDrag("LeftButton") end
+    if btn.SetAttribute then
+        -- Route Right-Click through Blizzard's secure C++ SecureActionButton_OnClick
+        -- so UseContainerItem runs untainted for consumables, toys, quest items, Decor, and combat.
+        btn:SetAttribute("useOnKeyDown", false)
+        btn:SetAttribute("type2", "item")
+        btn:SetAttribute("bag", bagID)
+        btn:SetAttribute("slot", slotID)
+        btn:SetAttribute("item2", bagID .. " " .. slotID)
+        -- Neutralise modifier + Right-Click chords so Alt+Right-Click pin menu and modified clicks never use the item.
+        btn:SetAttribute("alt-type2", "macro")
+        btn:SetAttribute("alt-macrotext2", "")
+        btn:SetAttribute("shift-type2", "macro")
+        btn:SetAttribute("shift-macrotext2", "")
+        btn:SetAttribute("ctrl-type2", "macro")
+        btn:SetAttribute("ctrl-macrotext2", "")
+    end
+    btn._origType2 = "item"
     U.BuildOverlay(btn)
-    -- Alt+Right-Click is reserved for category pinning: neutralise the secure use-action for that chord.
-    btn:SetAttribute("alt-type2", "macro")
-    btn:SetAttribute("alt-macrotext2", "")
     btn:HookScript("PreClick", function(self, button, down)
         if U.ClearDecorUseConfirmWindow then
             U.ClearDecorUseConfirmWindow()
@@ -3387,29 +3403,44 @@ function U.CreateSlotButton(bagID, slotID)
             self._bankIntercepted = true
             self:SetAttribute("type2", "macro")
             self:SetAttribute("macrotext2", "")
-            local useKeyDown = C_CVar and C_CVar.GetCVarBool and C_CVar.GetCVarBool("ActionButtonUseKeyDown")
-            if useKeyDown == nil or down == useKeyDown or down == nil then
-                U.DepositBagItemToActiveBank(self.dbBag, self.dbSlot)
-            end
+            U.DepositBagItemToActiveBank(self.dbBag, self.dbSlot)
         end
     end)
     btn:HookScript("PostClick", function(self, button, down)
         if self._bankIntercepted and not InCombatLockdown() then
             self._bankIntercepted = nil
-            self:SetAttribute("type2", self._origType2)
+            self:SetAttribute("type2", self._origType2 or "item")
             self:SetAttribute("macrotext2", nil)
         end
-        if not InCombatLockdown() and button == "LeftButton"
-            and IsAltKeyDown and IsAltKeyDown()
-            and not (IsControlKeyDown and IsControlKeyDown())
-            and not (IsShiftKeyDown and IsShiftKeyDown())
-            and _G.MailFrame and _G.MailFrame:IsShown()
-            and _G.SendMailFrame and _G.SendMailFrame:IsShown()
-            and _G.DynamicMail and type(_G.DynamicMail.HandleBagSlotAltClick) == "function" then
-            local now = (type(GetTime) == "function" and GetTime()) or 0
-            if (now - (self._dmLastAltClick or 0)) > 0.08 then
-                self._dmLastAltClick = now
-                pcall(_G.DynamicMail.HandleBagSlotAltClick, _G.DynamicMail, self.dbBag, self.dbSlot)
+        if button == "LeftButton" then
+            if not InCombatLockdown()
+                and IsAltKeyDown and IsAltKeyDown()
+                and not (IsControlKeyDown and IsControlKeyDown())
+                and not (IsShiftKeyDown and IsShiftKeyDown())
+                and _G.MailFrame and _G.MailFrame:IsShown()
+                and _G.SendMailFrame and _G.SendMailFrame:IsShown()
+                and _G.DynamicMail and type(_G.DynamicMail.HandleBagSlotAltClick) == "function" then
+                local now = (type(GetTime) == "function" and GetTime()) or 0
+                if (now - (self._dmLastAltClick or 0)) > 0.08 then
+                    self._dmLastAltClick = now
+                    pcall(_G.DynamicMail.HandleBagSlotAltClick, _G.DynamicMail, self.dbBag, self.dbSlot)
+                end
+                return
+            end
+            if type(_G.IsModifiedClick) == "function" and _G.IsModifiedClick() then
+                if type(_G.ContainerFrameItemButton_OnModifiedClick) == "function" then
+                    pcall(_G.ContainerFrameItemButton_OnModifiedClick, self, button)
+                elseif type(_G.HandleModifiedItemClick) == "function" and C_Container and C_Container.GetContainerItemLink then
+                    local okL, link = pcall(C_Container.GetContainerItemLink, self.dbBag, self.dbSlot)
+                    if okL and link then pcall(_G.HandleModifiedItemClick, link) end
+                end
+            elseif C_Container and type(C_Container.PickupContainerItem) == "function" then
+                pcall(C_Container.PickupContainerItem, self.dbBag, self.dbSlot)
+            end
+        elseif button == "RightButton" and type(_G.IsModifiedClick) == "function" and _G.IsModifiedClick()
+            and not (IsAltKeyDown and IsAltKeyDown()) then
+            if type(_G.ContainerFrameItemButton_OnModifiedClick) == "function" then
+                pcall(_G.ContainerFrameItemButton_OnModifiedClick, self, button)
             end
         end
     end)
