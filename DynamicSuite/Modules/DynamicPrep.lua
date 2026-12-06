@@ -6254,6 +6254,8 @@ function DynamicPrep:HandleGossipConfirm(gossipID, text, cost)
 end
 
 function DynamicPrep:HandlePlayerChoiceUpdate()
+    self._playerChoiceSeq = (self._playerChoiceSeq or 0) + 1
+    local mySeq = self._playerChoiceSeq
     if self._dimmedPlayerChoiceInCombat and _G.PlayerChoiceFrame and type(_G.PlayerChoiceFrame.SetAlpha) == "function" then
         pcall(_G.PlayerChoiceFrame.SetAlpha, _G.PlayerChoiceFrame, 1)
         self._dimmedPlayerChoiceInCombat = nil
@@ -6262,7 +6264,11 @@ function DynamicPrep:HandlePlayerChoiceUpdate()
     if not self.db or self.db.autoSinglePlayerChoice == false or IsModuleDisabledInSuite("DynamicPrep") then
         return
     end
-    if IsShiftKeyDown and IsShiftKeyDown() then return end
+    if IsShiftKeyDown and IsShiftKeyDown() then
+        self._pendingPlayerChoiceAfterCombat = nil
+        self._autoConfirmedChoiceInCombat = nil
+        return
+    end
     if not (C_PlayerChoice and type(C_PlayerChoice.GetCurrentPlayerChoiceInfo) == "function"
         and type(C_PlayerChoice.SendPlayerChoiceResponse) == "function") then
         return
@@ -6272,23 +6278,33 @@ function DynamicPrep:HandlePlayerChoiceUpdate()
     local ok, info = pcall(C_PlayerChoice.GetCurrentPlayerChoiceInfo)
     if not ok or type(info) ~= "table" or _IsSecret(info) then return end
     if type(info.options) ~= "table" or _IsSecret(info.options) or #info.options ~= 1 then
+        self._pendingPlayerChoiceAfterCombat = nil
+        self._autoConfirmedChoiceInCombat = nil
         return
     end
 
     local opt = info.options[1]
     if type(opt) ~= "table" or _IsSecret(opt) then return end
     if not _IsSecret(opt.disabledOption) and opt.disabledOption then
-        if inCombat then self._pendingPlayerChoiceAfterCombat = true end
+        if inCombat then
+            self._pendingPlayerChoiceAfterCombat = true
+            self._autoConfirmedChoiceInCombat = nil
+        end
         return
     end
     if type(opt.buttons) ~= "table" or _IsSecret(opt.buttons) or #opt.buttons ~= 1 then
+        self._pendingPlayerChoiceAfterCombat = nil
+        self._autoConfirmedChoiceInCombat = nil
         return
     end
 
     local btn = opt.buttons[1]
     if type(btn) ~= "table" or _IsSecret(btn) then return end
     if not _IsSecret(btn.disabled) and btn.disabled then
-        if inCombat then self._pendingPlayerChoiceAfterCombat = true end
+        if inCombat then
+            self._pendingPlayerChoiceAfterCombat = true
+            self._autoConfirmedChoiceInCombat = nil
+        end
         return
     end
     if not _IsSecret(btn.hideButtonShowText) and btn.hideButtonShowText then return end
@@ -6311,14 +6327,18 @@ function DynamicPrep:HandlePlayerChoiceUpdate()
     pcall(C_PlayerChoice.SendPlayerChoiceResponse, respID)
     if inCombat then
         self._pendingPlayerChoiceAfterCombat = true
+        self._autoConfirmedChoiceInCombat = true
     else
         self._pendingPlayerChoiceAfterCombat = nil
+        self._autoConfirmedChoiceInCombat = nil
     end
 
     local function CloseChoiceUI()
+        if DynamicPrep._playerChoiceSeq ~= mySeq then return end
         local pcf = _G.PlayerChoiceFrame
         if InCombatLockdown and InCombatLockdown() then
             DynamicPrep._pendingPlayerChoiceAfterCombat = true
+            DynamicPrep._autoConfirmedChoiceInCombat = true
             -- Safe C-API teardown: closes Blizzard's PlayerChoiceFrame natively in combat without tainting HideUIPanel.
             local pim = _G.C_PlayerInteractionManager
             local iEnum = _G.Enum and _G.Enum.PlayerInteractionType
@@ -6329,7 +6349,13 @@ function DynamicPrep:HandlePlayerChoiceUpdate()
                 pcall(C_PlayerChoice.OnUIClosed)
             end
             if pcf and pcf.IsShown and pcf:IsShown() then
-                local isProt = (type(pcf.IsProtected) == "function") and pcf:IsProtected()
+                local isProt = false
+                if type(pcf.IsProtected) == "function" then
+                    local okProt, protRes = pcall(pcf.IsProtected, pcf)
+                    if okProt and not _IsSecret(protRes) and protRes then
+                        isProt = true
+                    end
+                end
                 if not isProt and type(pcf.Hide) == "function" then
                     pcall(pcf.Hide, pcf)
                 elseif type(pcf.SetAlpha) == "function" then
@@ -14762,21 +14788,40 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
             DynamicPrep:ApplyBarFadeState()
         end
         DynamicPrep:HandleBlizzardWindowCombatChange(false)
-        -- Re-evaluate any single-option PlayerChoice / Gossip window that opened during combat
-        if DynamicPrep._dimmedPlayerChoiceInCombat and _G.PlayerChoiceFrame and type(_G.PlayerChoiceFrame.SetAlpha) == "function" then
+        -- Re-evaluate or close PlayerChoiceFrame only if DynamicPrep flagged a single-option combat choice
+        local hadPendingChoice = (DynamicPrep._pendingPlayerChoiceAfterCombat == true)
+        local wasDimmedChoice = (DynamicPrep._dimmedPlayerChoiceInCombat == true)
+        local wasAutoConfirmed = (DynamicPrep._autoConfirmedChoiceInCombat == true)
+        if wasDimmedChoice and _G.PlayerChoiceFrame and type(_G.PlayerChoiceFrame.SetAlpha) == "function" then
             pcall(_G.PlayerChoiceFrame.SetAlpha, _G.PlayerChoiceFrame, 1)
             DynamicPrep._dimmedPlayerChoiceInCombat = nil
         end
-        local pcfOpen = _G.PlayerChoiceFrame and _G.PlayerChoiceFrame.IsShown and _G.PlayerChoiceFrame:IsShown()
-        if DynamicPrep._pendingPlayerChoiceAfterCombat or pcfOpen then
+        if hadPendingChoice or wasDimmedChoice then
             DynamicPrep._pendingPlayerChoiceAfterCombat = nil
+            DynamicPrep._autoConfirmedChoiceInCombat = nil
             DynamicPrep._lastPlayerChoiceKey = nil
-            DynamicPrep:HandlePlayerChoiceUpdate()
-            if _G.PlayerChoiceFrame and _G.PlayerChoiceFrame.IsShown and _G.PlayerChoiceFrame:IsShown() then
-                if HideUIPanel then
-                    pcall(HideUIPanel, _G.PlayerChoiceFrame)
-                elseif _G.PlayerChoiceFrame.Hide then
-                    pcall(_G.PlayerChoiceFrame.Hide, _G.PlayerChoiceFrame)
+            local shiftHeld = (IsShiftKeyDown and IsShiftKeyDown()) and true or false
+            local multiOptionActive = false
+            if C_PlayerChoice and type(C_PlayerChoice.GetCurrentPlayerChoiceInfo) == "function" then
+                local okPC, pcInfo = pcall(C_PlayerChoice.GetCurrentPlayerChoiceInfo)
+                if okPC and type(pcInfo) == "table" and not _IsSecret(pcInfo)
+                    and type(pcInfo.options) == "table" and not _IsSecret(pcInfo.options)
+                    and #pcInfo.options > 1 then
+                    multiOptionActive = true
+                end
+            end
+            if not shiftHeld and not multiOptionActive then
+                if wasAutoConfirmed then
+                    local pcf = _G.PlayerChoiceFrame
+                    if pcf and pcf.IsShown and pcf:IsShown() then
+                        if HideUIPanel then
+                            pcall(HideUIPanel, pcf)
+                        elseif pcf.Hide then
+                            pcall(pcf.Hide, pcf)
+                        end
+                    end
+                else
+                    DynamicPrep:HandlePlayerChoiceUpdate()
                 end
             end
         end
@@ -14925,6 +14970,14 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
                 DynamicPrep:RestoreDialogueUIAfterGossipSkip(false)
             elseif arg1 == PIT.QuestGiver then
                 DynamicPrep:NoteDialogueInteractionEnded("QUEST")
+            elseif arg1 == PIT.PlayerChoice then
+                DynamicPrep._playerChoiceSeq = (DynamicPrep._playerChoiceSeq or 0) + 1
+                if DynamicPrep._dimmedPlayerChoiceInCombat and _G.PlayerChoiceFrame and type(_G.PlayerChoiceFrame.SetAlpha) == "function" then
+                    pcall(_G.PlayerChoiceFrame.SetAlpha, _G.PlayerChoiceFrame, 1)
+                end
+                DynamicPrep._dimmedPlayerChoiceInCombat = nil
+                DynamicPrep._pendingPlayerChoiceAfterCombat = nil
+                DynamicPrep._autoConfirmedChoiceInCombat = nil
             end
         end
     elseif event == "GOSSIP_CLOSED" or event == "PLAYER_INTERACTION_MANAGER_FRAME_SHOW" or event == "BANKFRAME_OPENED" then
