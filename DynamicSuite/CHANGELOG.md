@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+### Secret-Value Hardening & Chaos Regression Coverage (06/12/2026)
+- **Hardened - Keystone & Bag Slot Lock Secret-Value Guards (`DynamicPrep`, `DynamicBags`):** Guarded Mythic+ keystone level, map ID, and dungeon name lookups in `DynamicPrep:GetKeystoneData()` and bag/slot lock updates (`ITEM_LOCK_CHANGED` / `ITEM_UNLOCKED`) in `DynamicBags` with `issecretvalue()` / `canaccessvalue()` and strict numeric/string checks so restricted Patch 12.1.7 values fall back cleanly without affecting normal keystone display or bag item lock visuals.
+- **Added - Automated Secret-Value & Combat-Lockdown Chaos Suite:** Added a permanent headless Lua 5.1 chaos regression test covering all 15 `DynamicSuite` files and standalone `DynamicMarker` against hostile secret-value proxies, Patch 12.1.7 obfuscated GUIDs, forbidden tooltips, and combat-lockdown traps.
+
 ---
 
 ## [2.11.6] - 29/11/2026

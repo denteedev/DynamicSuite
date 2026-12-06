@@ -2301,7 +2301,7 @@ local ACRONYM_STOP_WORDS = {
 }
 
 local function GetDungeonAbbreviation(name)
-    if not name or name == "" then return "KEY" end
+    if _IsSecret(name) or type(name) ~= "string" or name == "" then return "KEY" end
     if DUNGEON_ABBREVIATIONS[name] then
         return DUNGEON_ABBREVIATIONS[name]
     end
@@ -2331,10 +2331,23 @@ local function GetDungeonAbbreviation(name)
 end
 
 function DynamicPrep:GetKeystoneData()
-    local level = C_MythicPlus and C_MythicPlus.GetOwnedKeystoneLevel and C_MythicPlus.GetOwnedKeystoneLevel() or 0
-    local mapID = C_MythicPlus and C_MythicPlus.GetOwnedKeystoneChallengeMapID and C_MythicPlus.GetOwnedKeystoneChallengeMapID() or nil
-    if level and level > 0 and mapID and C_ChallengeMode and C_ChallengeMode.GetMapUIInfo then
-        local name = C_ChallengeMode.GetMapUIInfo(mapID)
+    local level = 0
+    if C_MythicPlus and type(C_MythicPlus.GetOwnedKeystoneLevel) == "function" then
+        local okL, rawLevel = pcall(C_MythicPlus.GetOwnedKeystoneLevel)
+        if okL and not _IsSecret(rawLevel) and type(rawLevel) == "number" then
+            level = rawLevel
+        end
+    end
+    local mapID = nil
+    if C_MythicPlus and type(C_MythicPlus.GetOwnedKeystoneChallengeMapID) == "function" then
+        local okM, rawMapID = pcall(C_MythicPlus.GetOwnedKeystoneChallengeMapID)
+        if okM and not _IsSecret(rawMapID) and type(rawMapID) == "number" then
+            mapID = rawMapID
+        end
+    end
+    if level > 0 and mapID and C_ChallengeMode and type(C_ChallengeMode.GetMapUIInfo) == "function" then
+        local okN, rawName = pcall(C_ChallengeMode.GetMapUIInfo, mapID)
+        local name = (okN and not _IsSecret(rawName) and type(rawName) == "string" and rawName ~= "") and rawName or nil
         local abbrev = GetDungeonAbbreviation(name)
         return string.format("|cFF94A3B8Key|r |cFF%s+%d|r |cFFFFFFFF%s|r", GetAccentHex(), level, abbrev), level, name or abbrev, abbrev
     end

@@ -779,9 +779,12 @@ function U.GetLiveBagIDs()
 end
 
 function U.GetSlotInfo(bagID, slot)
+    if IsSecret(bagID) or IsSecret(slot) or type(bagID) ~= "number" or type(slot) ~= "number" then
+        return nil
+    end
     local ok, info = pcall(C_Container.GetContainerItemInfo, bagID, slot)
-    if ok and type(info) == "table" and info.itemID then
-        if IsSecret(info.hyperlink) or IsSecret(info.stackCount) then return nil end
+    if ok and not IsSecret(info) and type(info) == "table" and not IsSecret(info.itemID) and info.itemID then
+        if IsSecret(info.hyperlink) or IsSecret(info.stackCount) or IsSecret(info.isLocked) then return nil end
         return info
     end
     return nil
@@ -7890,11 +7893,11 @@ end
 
 function U.RefreshAllSlotLocks()
     for bagID, bc in pairs(S.slotCache) do
-        if type(bc) == "table" then
+        if not IsSecret(bagID) and type(bagID) == "number" and type(bc) == "table" then
             for slotID, e in pairs(bc) do
-                if type(e) == "table" then
+                if not IsSecret(slotID) and type(slotID) == "number" and type(e) == "table" then
                     local info = U.GetSlotInfo(bagID, slotID)
-                    e.locked = info and info.isLocked and true or false
+                    e.locked = (info and not IsSecret(info.isLocked) and info.isLocked) and true or false
                     local btn = S.buttons[bagID .. ":" .. slotID]
                     if btn and btn.dbIcon then
                         btn.dbIcon:SetDesaturated(e.locked)
@@ -13128,16 +13131,18 @@ DynamicBags:SetScript("OnEvent", function(self, event, arg1, arg2)
     elseif event == "BAG_NEW_ITEMS_UPDATED" then
         S.recheckNew = true
     elseif event == "ITEM_LOCK_CHANGED" or event == "ITEM_UNLOCKED" then
-        if arg1 and arg2 then
-            local bc = S.slotCache[arg1]
-            local e = bc and bc[arg2]
-            local btn = S.buttons[arg1 .. ":" .. arg2]
-            if e or (btn and btn.dbIcon) then
-                local info = U.GetSlotInfo(arg1, arg2)
-                local isLocked = info and info.isLocked and true or false
-                if e then e.locked = isLocked end
-                if btn and btn.dbIcon then
-                    btn.dbIcon:SetDesaturated(isLocked)
+        if arg1 ~= nil and arg2 ~= nil then
+            if not IsSecret(arg1) and not IsSecret(arg2) and type(arg1) == "number" and type(arg2) == "number" then
+                local bc = S.slotCache[arg1]
+                local e = bc and bc[arg2]
+                local btn = S.buttons[arg1 .. ":" .. arg2]
+                if e or (btn and btn.dbIcon) then
+                    local info = U.GetSlotInfo(arg1, arg2)
+                    local isLocked = (info and not IsSecret(info.isLocked) and info.isLocked) and true or false
+                    if e then e.locked = isLocked end
+                    if btn and btn.dbIcon then
+                        btn.dbIcon:SetDesaturated(isLocked)
+                    end
                 end
             end
         elseif U.RefreshAllSlotLocks then
