@@ -17,7 +17,7 @@ DynamicSuite._isHubLoaded = true
 local ADDON_TITLE = "|cFFCBD5E1DynamicSuite|r"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.11.6"
+    local fb = fallback or "2.12.0"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -45,7 +45,7 @@ local function CompareSemVer(vA, vB)
     return 0
 end
 
-local ADDON_VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.11.6")
+local ADDON_VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.12.0")
 addonTable.ADDON_VERSION = ADDON_VERSION
 addonTable.ResolveAddonVersion = ResolveAddonVersion
 addonTable.CompareSemVer = CompareSemVer
@@ -57,13 +57,13 @@ DynamicSuite.Changelogs = DynamicSuite.Changelogs or {}
 
 DynamicSuite.Changelogs["DynamicSuite"] = {
     version = ADDON_VERSION,
-    date = "29/11/2026",
+    date = "06/12/2026",
     entries = {
+        { type = "NEW",     text = "Release v2.12.0 (06/12/2026): Rebalanced the Left Suite Rail into 4/3/3/3 collapsible categories with live rail search filtering, Reset Sort hover guidance and active accent highlight, and compact YIELD badges; upgraded !DS1! import rollback into rolling 5-slot Automatic Profile Backups with dedicated Backups card status messages and clean version-upgrade stamping; added smart EllesmereUI 10.0+ Blizzard Skins+ Quest/Gossip coexistence; and hardened Mythic+ keystone and bag slot lock checks against Patch 12.1.7 secret values." },
         { type = "FIX",     text = "Release v2.11.6 (29/11/2026): Eliminated remaining Midnight 12.1.5 / 12.1.7 raid secret-string and HistoryKeeper taint errors across DynamicChat (removed automatic whisper-tab reopening, inline General history replay, per-frame ChatFrame/EditBox instance hooks, and EditBox mixin hooks while keeping all saved history in Copy Chat; combat-deferred FCF tab layouts and avoided unnecessary ChatFrame1 fade/spacing writes), DynamicBags (replaced StaticPopupDialogs hooks with safe StaticPopup_OnShow post-hooks), DynamicFPS (muted Error Speech via CVar only without hijacking UIErrorsFrame, and combat-guarded BossBanner), and DynamicPrep (secret-guarded popup and unit name checks)." },
         { type = "FIX",     text = "Release v2.11.5 (29/11/2026): Fixed raid combat secret-string taint errors in UI_ERROR_MESSAGE filtering (DynamicFPS & DynamicPrep); fixed post-/ds mouseover and background lag by guarding hidden module workspaces with IsVisible() and caching hot-path C_AddOns lookups; and restored /ww target whispering and reopened character whisper tab typing in DynamicChat without EditBox instance or ParseText hooks." },
         { type = "FIX",     text = "Release v2.11.4 (29/11/2026): Fixed the unclickable Dungeon Teleport Toast button by keeping SecureActionButtonTemplate toast buttons completely untainted (preserving OnClick, RegisterForClicks, and button tooltips); fixed blank typing and unresponsive scrollbars in newly created docked and undocked chat windows; and added an opt-in 'Show Saved History in General Tab' toggle (Off by default) in DynamicChat with divider stripping and Copy Chat de-duplication." },
         { type = "FIX",     text = "Release v2.11.3 (29/11/2026): Completed the Pre-12.1.7 Tooltip & Chat Hardening Pass (restricted-tooltip, protected-value, and EditBox chrome/anchor/combat-flush fixes, zero-churn DynamicCursor updates, and Guild/Community link safety), eliminated mouseover and Premade Group Finder hover delays, fixed 1-Click Sign-Up and Dungeon Teleport Toasts, preserved Shift-Drag HUD positions and chat window size across reloads, and fixed Guild & Communities tab-switch jumping." },
-        { type = "FIX",     text = "Pre-Release Stability & Secret-String Protection Pass (28/11/2026): Switched Blizzard window-scaling and Talent panel minimise hooks to safe post-hooks so Guild & Communities, Group Finder, and other Blizzard windows never taint protected text; added secret-value guards across frame names, tooltips, chat tabs, and Premade Group Sign-Up; and ensured late post-reload Edit Mode updates keep your saved chat size and typing box skin." },
     },
 }
 DynamicSuite.Changelogs["suite"] = DynamicSuite.Changelogs["DynamicSuite"]
@@ -14067,6 +14067,8 @@ do
     local BACKUP_EXCLUDED_KEYS = {
         _profileBackups = true,
         _lastImportBackup = true,
+        _lastBackupMajorMinor = true,
+        _lastBackupVersion = true,
     }
     local backupSeqCounter = 0
 
@@ -14585,7 +14587,7 @@ do
         local payload = {
             v = SCHEMA_VERSION,
             app = "DynamicSuite",
-            ver = tostring(ADDON_VERSION or "2.11.6"),
+            ver = tostring(ADDON_VERSION or "2.12.0"),
             date = exportDate,
             opts = {
                 hud = includeHud,
@@ -14878,7 +14880,7 @@ do
                     id = "legacy_" .. tostring(legacy.timestamp or 0) .. "_" .. tostring(backupSeqCounter),
                     timestamp = tonumber(legacy.timestamp) or 0,
                     date = dStr,
-                    version = tostring(legacy.version or ADDON_VERSION or "2.11.6"),
+                    version = tostring(legacy.version or ADDON_VERSION or "2.12.0"),
                     reason = "Pre-Import",
                     mode = tostring(legacy.mode or "REPLACE"),
                     moduleKeys = keys,
@@ -14930,7 +14932,7 @@ do
             id = tostring(ts) .. "_" .. tostring(backupSeqCounter),
             timestamp = ts,
             date = FormatBackupTimestamp(),
-            version = tostring(opts.version or ADDON_VERSION or "2.11.6"),
+            version = tostring(opts.version or ADDON_VERSION or "2.12.0"),
             reason = tostring(reason or "Manual"),
             mode = opts.mode and tostring(opts.mode) or nil,
             moduleKeys = DeepCopyClean(capturedOrder),
@@ -14960,7 +14962,7 @@ do
                     id = tostring(bk.id or idx),
                     date = tostring(bk.date or "Unknown"),
                     timestamp = tonumber(bk.timestamp) or 0,
-                    version = tostring(bk.version or ADDON_VERSION or "2.11.6"),
+                    version = tostring(bk.version or ADDON_VERSION or "2.12.0"),
                     reason = tostring(bk.reason or "Manual"),
                     mode = tostring(bk.mode or "REPLACE"),
                     moduleCount = #keys,
@@ -15049,27 +15051,32 @@ do
     function ProfileCodec.CheckVersionUpgradeBackup(currentVersionOverride)
         local root = GetBackupStorageRoot()
         MigrateLegacyBackup(root)
-        local curVer = tostring(currentVersionOverride or ADDON_VERSION or "2.11.6")
+        local curVer = tostring(currentVersionOverride or ADDON_VERSION or "2.12.0")
         local curMM = GetMajorMinor(curVer)
         if not curMM then return false, "invalid_version" end
 
         local storedMM = root._lastBackupMajorMinor
+        local storedVer = (type(root._lastBackupVersion) == "string" and root._lastBackupVersion ~= "") and root._lastBackupVersion or nil
+
+        -- First-time bootstrap: seed current version cleanly without consulting
+        -- obsolete legacy fields (lastSeenVersion) or manual Changelog-view fields
+        -- (lastSeenChangelogVer) that may still hold an old stamp such as 2.3.0.
         if type(storedMM) ~= "string" or storedMM == "" then
-            local priorVer = root.lastSeenVersion or root.lastSeenChangelogVer
-            local priorMM = priorVer and GetMajorMinor(priorVer) or nil
-            if priorMM and priorMM ~= curMM then
-                ProfileCodec.CreateBackup("Version Upgrade", nil, { version = tostring(priorVer) })
-                root._lastBackupMajorMinor = curMM
-                return true, "upgraded_from_legacy_version"
-            end
             root._lastBackupMajorMinor = curMM
+            root._lastBackupVersion = curVer
             return false, "seeded"
         end
 
         if storedMM ~= curMM then
-            ProfileCodec.CreateBackup("Version Upgrade", nil, { version = storedMM .. ".x" })
+            local stampVer = (storedVer and GetMajorMinor(storedVer) == storedMM) and storedVer or (storedMM .. ".x")
+            ProfileCodec.CreateBackup("Version Upgrade", nil, { version = stampVer })
             root._lastBackupMajorMinor = curMM
+            root._lastBackupVersion = curVer
             return true, "upgraded"
+        end
+
+        if storedVer ~= curVer then
+            root._lastBackupVersion = curVer
         end
         return false, "already_current"
     end

@@ -1264,7 +1264,7 @@ local function BuildChaosEnv(modeLabel, isStandaloneMarker)
         GetCVarDefault = function() return "1" end,
     }
     env.C_AddOns = {
-        GetAddOnMetadata = function() return "2.11.6" end,
+        GetAddOnMetadata = function() return "2.12.0" end,
         IsAddOnLoaded = function(n)
             if isStandaloneMarker then return n == "DynamicMarker" end
             return n == "DynamicSuite"

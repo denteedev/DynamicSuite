@@ -24,7 +24,7 @@ local ADDON_NAME = ...
 local ADDON_FOLDER = (type(ADDON_NAME) == "string" and ADDON_NAME ~= "") and ADDON_NAME or "DynamicSuite"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.11.6"
+    local fb = fallback or "2.12.0"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -73,7 +73,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     end
     if addonFolder ~= "DynamicSuite" then
         if type(globalTbl) == "table" and globalTbl._loadedBySuite then
-            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.11.6"
+            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.12.0"
             if CompareSemVer(thisVersion, suiteVer) <= 0 then
                 return true
             end
@@ -105,7 +105,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     return false
 end
 
-local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.11.6")
+local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.12.0")
 if ShouldYieldToOtherInstall(ADDON_FOLDER, "DynamicBags", VERSION, _G.DynamicBags) then
     return
 end
@@ -13519,13 +13519,13 @@ end
 
 DynamicBags.CHANGELOG = {
     version = VERSION,
-    date = "28/11/2026",
+    date = "06/12/2026",
     entries = {
+        { type = "FIX",     text = "Release v2.12.0 - Bag Slot Lock Secret-Value Hardening & EUI 10.0 Merchant Coexistence (06/12/2026): Guarded ITEM_LOCK_CHANGED / ITEM_UNLOCKED slot lock updates and MERCHANT_SHOW / C_MerchantFrame automation calls against Patch 12.1.7 secret values, while preserving clean non-yielding coexistence with EllesmereUI 10.0+ Blizzard Skins+ Merchant redesign." },
         { type = "PERF",    text = "Bag Item Hover Speed-Up (28/11/2026): Hovering over bag items now reuses the saved Alt + Right-Click pin hint instead of rebuilding it on every hover, and a new automated check confirms item tooltips make no bag scans and rebuild the alt-character count list only once." },
         { type = "FIX",     text = "Secret-Value Tooltip & Pre-Warm Safety Hardening (28/11/2026): Guarded item tooltip hooks, delete confirmation dialogs, and character/realm lookups against protected Blizzard secret values, and added nil-safe vault checks for early alt and warband tooltip count lookups before deferred bag pre-warming completes." },
         { type = "PERF",    text = "O(1) Alt & Warband Item Tooltip Count Cache (27/11/2026): Stopped current-character bag snapshots from invalidating the cross-character count cache, pre-sorted and pre-formatted alt and warband tooltip lines inside BuildCountIndex, and seeded the index during pre-warm so item tooltip hovers execute in O(1) with zero per-hover table allocations or sorting." },
         { type = "FIX",     text = "BankFrame, GuildBankFrame & StaticPopup Hook Hardening (27/11/2026): Replaced direct HookScript('OnShow') calls and frame-field flags on Blizzard BankFrame, GuildBankFrame, and StaticPopup1..4 frames with weak-table tracking, combat-guarded hooksecurefunc post-hooks (Show, StaticPopup_OnShow, and StaticPopupMixin.OnShow), and UIFrameIsFading/fadeInfo-safe SetAlpha wrappers across both DynamicSuite and standalone DynamicBags." },
-        { type = "FIX",     text = "DynamicBags & DynamicBank Header Hover & Scale Toast Nil Crash Fix (26/11/2026): Replaced undefined U.GetSuiteAccent() calls in ShowBagScaleToast and U.AttachWindowScaleHandlers (header OnEnter tooltip) with GetAccent() so hovering the DynamicBags or DynamicBank header and stepping or resetting window scale via Ctrl+Scroll or Right-Click work cleanly with live Suite Accent colouring across both DynamicSuite and standalone DynamicBags." },
     },
 }
 _G.DynamicSuite = _G.DynamicSuite or {}

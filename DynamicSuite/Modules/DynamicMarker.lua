@@ -114,7 +114,7 @@ if ADDON_FOLDER ~= "DynamicSuite" then
 end
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.11.6"
+    local fb = fallback or "2.12.0"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -168,7 +168,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     if addonFolder ~= "DynamicSuite" then
         local suiteVer = (type(globalTbl) == "table" and (globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION))
             or (_G.DynamicSuite and _G.DynamicSuite.version)
-            or "2.11.6"
+            or "2.12.0"
         if suiteVer and CompareSemVer(suiteVer, "0.0.0") >= 0 then
             -- Never run standalone DynamicMarker alongside DynamicSuite
         end
@@ -195,7 +195,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     return false
 end
 
-local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.11.6")
+local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.12.0")
 if ShouldYieldToOtherInstall(ADDON_FOLDER, "DynamicMarker", VERSION, _G.DynamicMarker) then
     return
 end
@@ -10287,6 +10287,8 @@ do
     local DM_BACKUP_EXCLUDED_KEYS = {
         _profileBackups = true,
         _lastImportBackup = true,
+        _lastBackupMajorMinor = true,
+        _lastBackupVersion = true,
     }
     local dmBackupSeq = 0
 
@@ -10332,7 +10334,7 @@ do
                 id = "legacy_" .. tostring(dmBackupSeq),
                 timestamp = tonumber(legacy.timestamp) or 0,
                 date = dStr,
-                version = tostring(legacy.version or VERSION or "2.11.6"),
+                version = tostring(legacy.version or VERSION or "2.12.0"),
                 reason = "Pre-Import",
                 mode = tostring(legacy.mode or "REPLACE"),
                 marker = StripMarkerBackupMetaRecursive(CleanCopy(legacy.marker), 0),
@@ -10361,7 +10363,7 @@ do
             id = tostring(ts) .. "_" .. tostring(dmBackupSeq),
             timestamp = ts,
             date = FormatMarkerBackupTimestamp(),
-            version = tostring(opts.version or VERSION or "2.11.6"),
+            version = tostring(opts.version or VERSION or "2.12.0"),
             reason = tostring(reason or "Manual"),
             mode = opts.mode and tostring(opts.mode) or nil,
             marker = markerSnap,
@@ -10385,7 +10387,7 @@ do
                     id = tostring(bk.id or idx),
                     date = tostring(bk.date or "Unknown"),
                     timestamp = tonumber(bk.timestamp) or 0,
-                    version = tostring(bk.version or VERSION or "2.11.6"),
+                    version = tostring(bk.version or VERSION or "2.12.0"),
                     reason = tostring(bk.reason or "Manual"),
                     mode = tostring(bk.mode or "REPLACE"),
                 }
@@ -10464,26 +10466,30 @@ do
     function DM:CheckVersionUpgradeBackup(currentVersionOverride)
         if not self.db then self:InitDB() end
         MigrateLegacyMarkerBackup(self)
-        local curVer = tostring(currentVersionOverride or VERSION or "2.11.6")
+        local curVer = tostring(currentVersionOverride or VERSION or "2.12.0")
         local curMM = GetMarkerMajorMinor(curVer)
         if not curMM then return false, "invalid_version" end
 
         local storedMM = self.db._lastBackupMajorMinor
+        local storedVer = (type(self.db._lastBackupVersion) == "string" and self.db._lastBackupVersion ~= "") and self.db._lastBackupVersion or nil
+
+        -- First-time bootstrap: seed current version cleanly without consulting
+        -- obsolete legacy fields (lastSeenVersion) or manual Changelog-view fields
+        -- (lastSeenChangelogVer) that may still hold an old stamp such as 2.3.0.
         if type(storedMM) ~= "string" or storedMM == "" then
-            local priorVer = self.db.lastSeenVersion or self.db.lastSeenChangelogVer
-            local priorMM = priorVer and GetMarkerMajorMinor(priorVer) or nil
-            if priorMM and priorMM ~= curMM then
-                self:CreateProfileBackup("Version Upgrade", { version = tostring(priorVer) })
-                self.db._lastBackupMajorMinor = curMM
-                return true, "upgraded_from_legacy_version"
-            end
             self.db._lastBackupMajorMinor = curMM
+            self.db._lastBackupVersion = curVer
             return false, "seeded"
         end
         if storedMM ~= curMM then
-            self:CreateProfileBackup("Version Upgrade", { version = storedMM .. ".x" })
+            local stampVer = (storedVer and GetMarkerMajorMinor(storedVer) == storedMM) and storedVer or (storedMM .. ".x")
+            self:CreateProfileBackup("Version Upgrade", { version = stampVer })
             self.db._lastBackupMajorMinor = curMM
+            self.db._lastBackupVersion = curVer
             return true, "upgraded"
+        end
+        if storedVer ~= curVer then
+            self.db._lastBackupVersion = curVer
         end
         return false, "already_current"
     end
@@ -10949,6 +10955,16 @@ function DM:ShowStudioModal(mode)
         rbDesc:SetWordWrap(true)
         self:StyleFont(rbDesc, 10, "", COLORS.TextSilver)
 
+        local rbFeedback = pChild:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        rbFeedback:SetPoint("TOPLEFT", rbDesc, "BOTTOMLEFT", 0, -4)
+        rbFeedback:SetPoint("RIGHT", pChild, "RIGHT", 0, 0)
+        rbFeedback:SetJustifyH("LEFT")
+        rbFeedback:SetWordWrap(true)
+        if rbFeedback.SetMaxLines then rbFeedback:SetMaxLines(2) end
+        self:StyleFont(rbFeedback, 10, "", COLORS.TextPrimary)
+        rbFeedback:SetText("")
+        rbFeedback:Hide()
+
         local dmBackupRows = {}
         for bIdx = 1, 5 do
             local row = CreateFrame("Frame", nil, pChild)
@@ -10985,9 +11001,16 @@ function DM:ShowStudioModal(mode)
             else
                 rbDesc:SetText("No backups saved yet. Snapshots are created automatically before upgrades, imports, resets, and restores.")
             end
+            local hasRbFeedback = (rbFeedback:GetText() or "") ~= ""
+            rbFeedback:SetShown(hasRbFeedback)
+            local rowAnchor = hasRbFeedback and rbFeedback or rbDesc
+            local feedbackExtraH = hasRbFeedback and 22 or 0
             for bIdx = 1, 5 do
                 local row = dmBackupRows[bIdx]
                 local bk = backups[bIdx]
+                row:ClearAllPoints()
+                row:SetPoint("TOPLEFT", rowAnchor, "BOTTOMLEFT", 0, -6 - ((bIdx - 1) * 32))
+                row:SetPoint("TOPRIGHT", rowAnchor, "BOTTOMRIGHT", 0, -6 - ((bIdx - 1) * 32))
                 if bk then
                     row.metaTxt:SetText(string.format("|cFFF5B82E[%s]|r  %s  |cFF64748B(v%s)|r",
                         tostring(bk.reason or "Manual"), tostring(bk.date or "Unknown"), tostring(bk.version or VERSION)))
@@ -11015,9 +11038,9 @@ function DM:ShowStudioModal(mode)
                 if applyThemeChk.RefreshStyle then applyThemeChk.RefreshStyle(false) end
                 btnApply:SetEnabled(not inCombat)
                 btnApply:SetAlpha(inCombat and 0.45 or 1.0)
-                pChild:SetHeight(600 + extraRowsH)
+                pChild:SetHeight(600 + extraRowsH + feedbackExtraH)
             else
-                pChild:SetHeight(440 + extraRowsH)
+                pChild:SetHeight(440 + extraRowsH + feedbackExtraH)
             end
         end
 
@@ -11076,23 +11099,35 @@ function DM:ShowStudioModal(mode)
         end)
 
         btnSaveBackup:SetScript("OnClick", function()
-            local ok, res = self:CreateProfileBackup("Manual")
-            if not ok then
-                impMeta:SetText("|cFFEF4444" .. tostring(res or "Could not save backup.") .. "|r")
+            if InCombatLockdown and InCombatLockdown() then
+                rbFeedback:SetText("|cFFEF4444Saving a backup is disabled during combat.|r")
+                RefreshStandaloneProfilesUI()
                 return
             end
-            impMeta:SetText(string.format("|cFF34D399Saved manual DynamicMarker backup (%s).|r", tostring(res and res.date or "now")))
+            local ok, res = self:CreateProfileBackup("Manual")
+            if not ok then
+                rbFeedback:SetText("|cFFEF4444" .. tostring(res or "Could not save backup.") .. "|r")
+                RefreshStandaloneProfilesUI()
+                return
+            end
+            rbFeedback:SetText(string.format("|cFF34D399Saved manual DynamicMarker backup (%s).|r", tostring(res and res.date or "now")))
             RefreshStandaloneProfilesUI()
         end)
 
         for bIdx = 1, 5 do
             dmBackupRows[bIdx].restoreBtn:SetScript("OnClick", function()
-                local ok, res = self:RestoreProfileBackup(bIdx)
-                if not ok then
-                    impMeta:SetText("|cFFEF4444" .. tostring(res or "Could not restore backup.") .. "|r")
+                if InCombatLockdown and InCombatLockdown() then
+                    rbFeedback:SetText("|cFFEF4444Restoring a backup is disabled during combat.|r")
+                    RefreshStandaloneProfilesUI()
                     return
                 end
-                impMeta:SetText(string.format("|cFF34D399Restored DynamicMarker backup (%s, %s). Pre-Restore saved in slot 1.|r",
+                local ok, res = self:RestoreProfileBackup(bIdx)
+                if not ok then
+                    rbFeedback:SetText("|cFFEF4444" .. tostring(res or "Could not restore backup.") .. "|r")
+                    RefreshStandaloneProfilesUI()
+                    return
+                end
+                rbFeedback:SetText(string.format("|cFF34D399Restored DynamicMarker backup (%s, %s). Pre-Restore saved in slot 1.|r",
                     tostring(res and res.restoredReason or "Backup"), tostring(res and res.restoredDate or "")))
                 RefreshStandaloneProfilesUI()
             end)
@@ -11628,6 +11663,7 @@ function DM:ResetDefaults()
     local prevHint = self.db and self.db.focusMarkerHintShown
     local prevBackups = self.db and SafeDeepCopyValue(self.db._profileBackups)
     local prevBackupMM = self.db and self.db._lastBackupMajorMinor
+    local prevBackupVer = self.db and self.db._lastBackupVersion
     _G.DynamicMarkerDB = DeepCopyDefaults(DB_DEFAULTS, {})
     self.db = _G.DynamicMarkerDB
     if prevMigrated ~= nil then self.db.migratedFromFocusMarker = prevMigrated end
@@ -11636,6 +11672,7 @@ function DM:ResetDefaults()
     if prevHint ~= nil then self.db.focusMarkerHintShown = prevHint end
     if type(prevBackups) == "table" then self.db._profileBackups = prevBackups end
     if prevBackupMM ~= nil then self.db._lastBackupMajorMinor = prevBackupMM end
+    if prevBackupVer ~= nil then self.db._lastBackupVersion = prevBackupVer end
     self.db.iconOrder = { 1, 2, 3, 4, 5, 6, 7, 8 }
     self.db.flareOrder = { 1, 2, 3, 4, 5, 6, 7, 8 }
     self.db.flareEnabled = {
@@ -13112,13 +13149,13 @@ end
 
 DynamicMarker.CHANGELOG = {
     version = DM.version or VERSION,
-    date    = "29/11/2026",
+    date    = "06/12/2026",
     entries = {
+        { type = "NEW",      text = "Release v2.12.0 - Rolling 5-Slot Automatic Profile Backups & Lockstep Parity (06/12/2026): Upgraded single-slot !DS1! import rollback into a rolling 5-snapshot Automatic Profile Backups history with dedicated Backups section status messages, clean version-upgrade version stamping, manual Save Backup Now, safe Pre-Restore undo, and lockstep v2.12.0 metadata and coexistence parity for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
         { type = "IMPROVED", text = "Release v2.11.6 - Version & Coexistence Lockstep Parity (29/11/2026): Synchronised standalone DynamicMarker metadata and coexistence checks to v2.11.6 for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
         { type = "FIXED",    text = "Release v2.11.5 - Hidden Workspace Visibility Guard & Lockstep Parity (29/11/2026): Updated settings workspace reflow and action-bar/macro refresh guards to check actual on-screen visibility (IsVisible) and synchronised standalone DynamicMarker metadata to v2.11.5 for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
         { type = "IMPROVED", text = "Release v2.11.4 - Version & Coexistence Lockstep Parity (29/11/2026): Synchronised standalone DynamicMarker metadata and coexistence checks to v2.11.4 for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
         { type = "FIX",      text = "Release v2.11.3 - Shift + Left-Drag Reload Persistence & Lockstep Parity (29/11/2026): Fixed the Focus Icons and World Flare bars reverting or snapping back after reloading when moved directly with Shift + Left-Drag; releasing the mouse button now commits the exact dropped coordinates without a trailing drag-stop re-running snap calculations, mirrors coordinates cleanly across all bar position tables, skips premature clamping while loading, and synchronises lockstep v2.11.3 metadata." },
-        { type = "IMPROVED", text = "Release v2.11.2 - Version & Coexistence Lockstep Parity (26/11/2026): Synchronised standalone DynamicMarker metadata and coexistence checks to v2.11.2 for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
     },
 }
 Suite.Changelogs["DynamicMarker"] = DynamicMarker.CHANGELOG

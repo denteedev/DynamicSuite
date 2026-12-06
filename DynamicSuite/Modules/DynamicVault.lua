@@ -8,7 +8,7 @@ local addonName = ...
 local ADDON_FOLDER = (type(addonName) == "string" and addonName ~= "") and addonName or "DynamicSuite"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.11.6"
+    local fb = fallback or "2.12.0"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -57,7 +57,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     end
     if addonFolder ~= "DynamicSuite" then
         if type(globalTbl) == "table" and globalTbl._loadedBySuite then
-            local suiteVer = globalTbl._loadedVersion or globalTbl.VERSION or globalTbl.version or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.11.6"
+            local suiteVer = globalTbl._loadedVersion or globalTbl.VERSION or globalTbl.version or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.12.0"
             if CompareSemVer(thisVersion, suiteVer) <= 0 then
                 return true
             end
@@ -89,7 +89,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     return false
 end
 
-local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.11.6")
+local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.12.0")
 if ShouldYieldToOtherInstall(ADDON_FOLDER, "DynamicVault", VERSION, _G.DynamicVault) then
     return
 end
@@ -2624,8 +2624,9 @@ DynamicVault.Reset               = function() return DynamicVault:ResetModuleDef
 DynamicVault.CHANGELOG = {
     {
         version = VERSION,
-        date = "25/11/2026",
+        date = "06/12/2026",
         entries = {
+            { type = "IMPROVED", text = "Release v2.12.0 - Full Declarative /ds Search Coverage (06/12/2026): Added complete declarative /ds search entries for Great Vault matrix filters, Bountiful Delves tracking, Weekly Checklists, and Great Vault dock settings without breaking lazy workspace loading." },
             { type = "UI", text = "Release v2.10.2 - Pass 6 Standalone Parity, 3-Way Scrollbar & 800x520 Clamping (25/11/2026): Made DynamicVaultStandaloneFrame resizable (740x480 to 1280x860) with a 40px header, 36px Reset/Reload footer, 14x14 live-accent resize grip, and ApplyTheme border repaint; upgraded the workspace scrollbar to full 3-way interaction (mousewheel, track click-to-jump, and draggable thumb with live accent highlight); right-clamped Tab 1 banner titles, filter hint, character names, proportional Raid/Myth+/Delves tracks, and Tab 2 checklist rows for clean 800x520 layout; tightened Tab 3 switch titles; and fixed the empty-state prompt ('Click Refresh to snapshot your current character.')." },
             { type = "UI", text = "Release v2.7.0 (21/11/2026): Standardised settings toggle switches (68px Off / 84px Enabled inside 156x26px) and 256x26px Precision Track sliders (6x14px thumb, 52px readout, mousewheel & hover highlight), and anchored card titles/descriptions relative to right-hand controls with 2-line wrapping so nothing clips at 800x520." },
             { type = "FIX", text = "Release v2.6.9 (21/11/2026): Fixed a Great Vault top dock width calculation error when 2 or more alts are tracked, enabled Escape key closing on the standalone /dv window, cleaned up legacy /dv overlay hints to point to DynamicPrep's Top Info Bar, and registered DynamicVault's changelog with DynamicSuite." },

@@ -1,12 +1,19 @@
 # DynamicMarker Changelog
-*Author: Dentee-Frostmourne  |  Release: v2.11.6 (29/11/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
+*Author: Dentee-Frostmourne  |  Release: v2.12.0 (06/12/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
 
 ---
 
 ## [Unreleased]
 
+---
+
+## DynamicMarker v2.12.0 (06/12/2026)
+
 ### Added
-* **Rolling 5-Slot Automatic Profile Backups (`06/12/2026`):** Upgraded the single-slot `!DS1!` import rollback into a rolling 5-snapshot Automatic Profile Backups history (`DD/MM/YYYY HH:MM` timestamps, non-destructive migration of existing backups, safe `Pre-Restore` undo, and combat-lockdown protection) captured automatically before major/minor version upgrades, `!DS1!` imports, `Reset Defaults`, and restores, plus a manual **Save Backup Now** button inside the Profiles window.
+* **Rolling 5-Slot Automatic Profile Backups (`06/12/2026`):** Upgraded the single-slot `!DS1!` import rollback into a rolling 5-snapshot Automatic Profile Backups history (`DD/MM/YYYY HH:MM` timestamps, non-destructive migration of existing backups, dedicated status messages inside the Backups section, clean version-upgrade version stamping, safe `Pre-Restore` undo, and combat-lockdown protection) captured automatically before major/minor version upgrades, `!DS1!` imports, `Reset Defaults`, and restores, plus a manual **Save Backup Now** button inside the Profiles window.
+
+### Improved
+* **Version & Coexistence Lockstep Parity (`06/12/2026`):** Synchronised standalone DynamicMarker metadata and coexistence checks to `v2.12.0` for Retail 12.1.5 / 12.1.7 (`Interface 120105, 120107`).
 
 ---
 

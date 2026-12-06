@@ -282,7 +282,7 @@ local function BuildEnv(opts)
         },
         C_AddOns = {
             GetAddOnMetadata = function(_, field)
-                if field == "Version" then return "2.11.6" end
+                if field == "Version" then return "2.12.0" end
                 return nil
             end,
             IsAddOnLoaded = function(name)
@@ -459,6 +459,16 @@ function tests.T02_CollapsibleRailSearchFilterCustomSortAndYieldBadge()
     f.railSearchBox:GetScript("OnTextChanged")(f.railSearchBox, true)
     assertEqual(f.railCards[1].modInfo.key, "zoom", "Clearing search preserves custom flat-sort order")
     assertEqual(f.railCategoryHeaders.COMBAT_RAID:IsShown(), false, "Category headers remain hidden in custom flat-sort after search clear")
+
+    -- 6. Reset Sort highlights in Live Suite Accent during custom flat-sort, shows plain-English tooltip, and restores 4/3/3/3 categories on click
+    assertEqual(f.resetSortBtn._isCustomSort, true, "Reset Sort button highlights when custom flat-sort is active")
+    f.resetSortBtn:GetScript("OnEnter")(f.resetSortBtn)
+    local resetTip = table.concat(st.getTooltipLines(), " ")
+    assertTrue(resetTip:find("4/3/3/3 collapsible categories", 1, true) ~= nil, "Reset Sort tooltip explains switching back to 4/3/3/3 collapsible categories (got: " .. resetTip .. ")")
+    f.resetSortBtn:GetScript("OnLeave")(f.resetSortBtn)
+    f.resetSortBtn:GetScript("OnClick")(f.resetSortBtn)
+    assertEqual(f.resetSortBtn._isCustomSort, false, "Reset Sort returns to neutral styling after clicking Reset Sort")
+    assertEqual(f.railCategoryHeaders.COMBAT_RAID:IsShown(), true, "Clicking Reset Sort restores collapsible category headers")
 end
 
 function tests.T03_DynamicDialogueSmartEUI10ProbeAndDynamicBagsCoexistence()

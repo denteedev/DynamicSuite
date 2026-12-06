@@ -1014,7 +1014,7 @@ end
 local function AssertNoNestedBackupKeys(tbl, path)
     if type(tbl) ~= "table" then return end
     for k, v in pairs(tbl) do
-        assertTrue(k ~= "_profileBackups" and k ~= "_lastImportBackup",
+        assertTrue(k ~= "_profileBackups" and k ~= "_lastImportBackup" and k ~= "_lastBackupMajorMinor" and k ~= "_lastBackupVersion",
             "Forbidden nested backup key '" .. tostring(k) .. "' found at " .. tostring(path))
         if type(v) == "table" then
             AssertNoNestedBackupKeys(v, tostring(path) .. "." .. tostring(k))
@@ -1146,6 +1146,86 @@ function tests.T08_Rolling5SlotBackupsPreRestoreSlot5AndVersionUpgrade()
     dmState.inCombat = false
 end
 
+function tests.T09_VersionUpgradeLegacyFieldIsolationAndExactStamp()
+    -- 1. Suite: Stale legacy fields (lastSeenVersion / lastSeenChangelogVer = "2.3.0") must NOT trigger a bogus v2.3.0 backup on first bootstrap
+    local env = BootFullSuiteEnv()
+    PopulateAll14DBs(env)
+    env.DynamicSuiteDB.global.lastSeenVersion = "2.3.0"
+    env.DynamicSuiteDB.global.lastSeenChangelogVer = "2.3.0"
+    env.DynamicSuiteDB.global._lastBackupMajorMinor = nil
+    env.DynamicSuiteDB.global._lastBackupVersion = nil
+
+    local didSeed, tagSeed = env.DynamicSuite.CheckVersionUpgradeBackup("2.12.0")
+    assertEqual(didSeed, false, "Suite bootstrap with stale legacy fields must seed without creating a bogus backup")
+    assertEqual(tagSeed, "seeded", "Suite bootstrap tag must be 'seeded'")
+    assertEqual(#env.DynamicSuite.GetProfileBackups(), 0, "Suite must not create a v2.3.0 backup on bootstrap")
+    assertEqual(env.DynamicSuiteDB.global._lastBackupMajorMinor, "2.12", "Suite seeded _lastBackupMajorMinor = 2.12")
+    assertEqual(env.DynamicSuiteDB.global._lastBackupVersion, "2.12.0", "Suite seeded _lastBackupVersion = 2.12.0")
+
+    -- 2. Suite: Patch bump updates _lastBackupVersion cleanly, then minor bump stamps exact prior version (2.12.2)
+    local didPatch, tagPatch = env.DynamicSuite.CheckVersionUpgradeBackup("2.12.2")
+    assertEqual(didPatch, false, "Suite patch bump 2.12.0 -> 2.12.2 does not create backup")
+    assertEqual(tagPatch, "already_current", "Suite patch bump tag is already_current")
+    assertEqual(env.DynamicSuiteDB.global._lastBackupVersion, "2.12.2", "Suite updated _lastBackupVersion to 2.12.2")
+
+    local didMinor, tagMinor = env.DynamicSuite.CheckVersionUpgradeBackup("2.13.0")
+    assertEqual(didMinor, true, "Suite minor bump 2.12.2 -> 2.13.0 triggers Version Upgrade backup")
+    assertEqual(tagMinor, "upgraded", "Suite minor bump tag is upgraded")
+    local suiteUpList = env.DynamicSuite.GetProfileBackups()
+    assertEqual(#suiteUpList, 1, "Suite created 1 Version Upgrade backup")
+    assertEqual(suiteUpList[1].reason, "Version Upgrade", "Suite backup reason is Version Upgrade")
+    assertEqual(suiteUpList[1].version, "2.12.2", "Suite Version Upgrade backup stamps exact previous version 2.12.2")
+    AssertNoNestedBackupKeys(env.DynamicSuiteDB.global._profileBackups, "Suite.T09._profileBackups")
+
+    -- 3. Suite: Mismatched/corrupt _lastBackupVersion ("2.3.0") with _lastBackupMajorMinor = "2.11" falls back cleanly to "2.11.x"
+    local envMismatch = BootFullSuiteEnv()
+    PopulateAll14DBs(envMismatch)
+    envMismatch.DynamicSuiteDB.global._lastBackupMajorMinor = "2.11"
+    envMismatch.DynamicSuiteDB.global._lastBackupVersion = "2.3.0"
+    local didMis = envMismatch.DynamicSuite.CheckVersionUpgradeBackup("2.12.0")
+    assertEqual(didMis, true, "Suite mismatched version upgrade triggers backup")
+    assertEqual(envMismatch.DynamicSuite.GetProfileBackups()[1].version, "2.11.x", "Suite rejects mismatched 2.3.0 and stamps 2.11.x")
+
+    -- 4. Standalone DynamicMarker parity: stale legacy fields ignored on bootstrap, exact version stamped on upgrade, ResetDefaults preserves trackers
+    local dmEnv = BootStandaloneMarkerEnv()
+    dmEnv.DynamicMarkerDB.lastSeenVersion = "2.3.0"
+    dmEnv.DynamicMarkerDB.lastSeenChangelogVer = "2.3.0"
+    dmEnv.DynamicMarkerDB._lastBackupMajorMinor = nil
+    dmEnv.DynamicMarkerDB._lastBackupVersion = nil
+
+    local dmSeed, dmSeedTag = dmEnv.DynamicMarker:CheckVersionUpgradeBackup("2.12.0")
+    assertEqual(dmSeed, false, "Standalone bootstrap with stale legacy fields must seed without creating a bogus backup")
+    assertEqual(dmSeedTag, "seeded", "Standalone bootstrap tag must be 'seeded'")
+    assertEqual(#dmEnv.DynamicMarker:GetProfileBackups(), 0, "Standalone must not create a v2.3.0 backup on bootstrap")
+    assertEqual(dmEnv.DynamicMarkerDB._lastBackupMajorMinor, "2.12", "Standalone seeded _lastBackupMajorMinor = 2.12")
+    assertEqual(dmEnv.DynamicMarkerDB._lastBackupVersion, "2.12.0", "Standalone seeded _lastBackupVersion = 2.12.0")
+
+    local dmPatch, dmPatchTag = dmEnv.DynamicMarker:CheckVersionUpgradeBackup("2.12.2")
+    assertEqual(dmPatch, false, "Standalone patch bump does not create backup")
+    assertEqual(dmPatchTag, "already_current", "Standalone patch bump tag is already_current")
+    assertEqual(dmEnv.DynamicMarkerDB._lastBackupVersion, "2.12.2", "Standalone updated _lastBackupVersion to 2.12.2")
+
+    local dmMinor, dmMinorTag = dmEnv.DynamicMarker:CheckVersionUpgradeBackup("2.13.0")
+    assertEqual(dmMinor, true, "Standalone minor bump triggers Version Upgrade backup")
+    assertEqual(dmMinorTag, "upgraded", "Standalone minor bump tag is upgraded")
+    local dmUpList = dmEnv.DynamicMarker:GetProfileBackups()
+    assertEqual(#dmUpList, 1, "Standalone created 1 Version Upgrade backup")
+    assertEqual(dmUpList[1].version, "2.12.2", "Standalone Version Upgrade backup stamps exact previous version 2.12.2")
+    AssertNoNestedBackupKeys(dmEnv.DynamicMarkerDB._profileBackups, "DynamicMarker.T09._profileBackups")
+
+    dmEnv.DynamicMarker:ResetDefaults()
+    assertEqual(dmEnv.DynamicMarkerDB._lastBackupMajorMinor, "2.13", "Standalone ResetDefaults preserves _lastBackupMajorMinor")
+    assertEqual(dmEnv.DynamicMarkerDB._lastBackupVersion, "2.13.0", "Standalone ResetDefaults preserves _lastBackupVersion")
+
+    -- 5. Standalone mismatched _lastBackupVersion ("2.3.0") with _lastBackupMajorMinor = "2.11" stamps "2.11.x"
+    local dmMis = BootStandaloneMarkerEnv()
+    dmMis.DynamicMarkerDB._lastBackupMajorMinor = "2.11"
+    dmMis.DynamicMarkerDB._lastBackupVersion = "2.3.0"
+    local didDmMis = dmMis.DynamicMarker:CheckVersionUpgradeBackup("2.12.0")
+    assertEqual(didDmMis, true, "Standalone mismatched version upgrade triggers backup")
+    assertEqual(dmMis.DynamicMarker:GetProfileBackups()[1].version, "2.11.x", "Standalone rejects mismatched 2.3.0 and stamps 2.11.x")
+end
+
 local orderedNames = {
     "T01_Full14SectionRoundTrip",
     "T02_StrictDataHygieneExportAndReplace",
@@ -1155,6 +1235,7 @@ local orderedNames = {
     "T06_CombatLockdownAndHostileMalformedInputs",
     "T07_SmartReloadDetectionAndSlashRouting",
     "T08_Rolling5SlotBackupsPreRestoreSlot5AndVersionUpgrade",
+    "T09_VersionUpgradeLegacyFieldIsolationAndExactStamp",
 }
 
 for _, name in ipairs(orderedNames) do

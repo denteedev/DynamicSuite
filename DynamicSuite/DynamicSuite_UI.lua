@@ -3831,6 +3831,16 @@ local function BuildSuiteStudioProfilesTab(tvChild, updateScrollFn, mainWin)
     rbStatusFS:SetWordWrap(false)
     UI.SetFont(rbStatusFS, 10, "", 0.76, 0.80, 0.88, 1.0)
 
+    local rbFeedbackFS = rollbackCard:CreateFontString(nil, "OVERLAY")
+    rbFeedbackFS:SetPoint("TOPLEFT", rbTopRow, "BOTTOMLEFT", 0, -4)
+    rbFeedbackFS:SetPoint("RIGHT", rbTopRow, "RIGHT", 0, 0)
+    rbFeedbackFS:SetJustifyH("LEFT")
+    rbFeedbackFS:SetWordWrap(true)
+    if rbFeedbackFS.SetMaxLines then rbFeedbackFS:SetMaxLines(2) end
+    UI.SetFont(rbFeedbackFS, 10, "", 0.64, 0.70, 0.78, 1.0)
+    rbFeedbackFS:SetText("")
+    rbFeedbackFS:Hide()
+
     local rbListFrame = _G.CreateFrame("Frame", nil, rollbackCard)
     rbListFrame:SetPoint("TOPLEFT", rbTopRow, "BOTTOMLEFT", 0, -8)
     rbListFrame:SetPoint("TOPRIGHT", rbTopRow, "BOTTOMRIGHT", 0, -8)
@@ -3973,9 +3983,20 @@ local function BuildSuiteStudioProfilesTab(tvChild, updateScrollFn, mainWin)
         end
         importCard:SetHeight(impCardH)
 
+        local hasRbFeedback = (rbFeedbackFS:GetText() or "") ~= ""
+        rbFeedbackFS:SetShown(hasRbFeedback)
+        local rbFeedbackH = hasRbFeedback and 22 or 0
+        rbListFrame:ClearAllPoints()
+        if hasRbFeedback then
+            rbListFrame:SetPoint("TOPLEFT", rbFeedbackFS, "BOTTOMLEFT", 0, -6)
+            rbListFrame:SetPoint("TOPRIGHT", rbFeedbackFS, "BOTTOMRIGHT", 0, -6)
+        else
+            rbListFrame:SetPoint("TOPLEFT", rbTopRow, "BOTTOMLEFT", 0, -8)
+            rbListFrame:SetPoint("TOPRIGHT", rbTopRow, "BOTTOMRIGHT", 0, -8)
+        end
         local listH = (rbVisibleRowCount > 0) and (rbVisibleRowCount * 36 - 4) or 34
         rbListFrame:SetHeight(listH)
-        local rbCardH = 10 + 36 + 8 + 26 + 8 + listH + 14
+        local rbCardH = 10 + 36 + 8 + 26 + (hasRbFeedback and (4 + rbFeedbackH + 6) or 8) + listH + 14
         rollbackCard:SetHeight(rbCardH)
 
         lastTotalHeight = expCardH + 10 + impCardH + 10 + rbCardH + 16
@@ -4025,7 +4046,7 @@ local function BuildSuiteStudioProfilesTab(tvChild, updateScrollFn, mainWin)
                     row.reasonPill.txt:SetTextColor(1, 1, 1, 0.98)
                 end
                 row.metaFS:SetText(string.format("|cFFFFFFFF%s|r   |cFF475569|||r   v%s   |cFF475569|||r   %d sections",
-                    tostring(bk.date or "Unknown"), tostring(bk.version or "2.11.6"), tonumber(bk.moduleCount) or 0))
+                    tostring(bk.date or "Unknown"), tostring(bk.version or addonTable.ADDON_VERSION or "2.12.0"), tonumber(bk.moduleCount) or 0))
                 row.restoreBtn.label:SetText("Restore")
                 row.restoreBtn.label:SetTextColor(0.88, 0.91, 0.96, 1.0)
                 row.restoreBtn.dsBorder:SetColor(0.24, 0.28, 0.36, 0.90)
@@ -4119,15 +4140,19 @@ local function BuildSuiteStudioProfilesTab(tvChild, updateScrollFn, mainWin)
     rbSaveNowBtn:SetScript("OnClick", function()
         if not codec or not codec.CreateBackup then return end
         if type(_G.InCombatLockdown) == "function" and _G.InCombatLockdown() then
-            impFeedbackFS:SetText("|cFFEF4444Saving a backup is disabled during combat.|r")
+            rbFeedbackFS:SetText("|cFFEF4444Saving a backup is disabled during combat.|r")
+            ReflowProfilesLayout()
+            if updateScrollFn then updateScrollFn() end
             return
         end
         local ok, res = codec.CreateBackup("Manual")
         if not ok then
-            impFeedbackFS:SetText("|cFFEF4444" .. tostring(res or "Could not save profile backup.") .. "|r")
+            rbFeedbackFS:SetText("|cFFEF4444" .. tostring(res or "Could not save profile backup.") .. "|r")
+            ReflowProfilesLayout()
+            if updateScrollFn then updateScrollFn() end
             return
         end
-        impFeedbackFS:SetText(string.format("|cFF34D399Saved manual profile backup (%s).|r", tostring(res and res.date or "now")))
+        rbFeedbackFS:SetText(string.format("|cFF34D399Saved manual profile backup (%s).|r", tostring(res and res.date or "now")))
         RefreshRollbackState()
     end)
 
@@ -4136,7 +4161,9 @@ local function BuildSuiteStudioProfilesTab(tvChild, updateScrollFn, mainWin)
         row.restoreBtn:SetScript("OnClick", function()
             if not codec or not codec.RestoreBackup then return end
             if type(_G.InCombatLockdown) == "function" and _G.InCombatLockdown() then
-                impFeedbackFS:SetText("|cFFEF4444Restoring a backup is disabled during combat.|r")
+                rbFeedbackFS:SetText("|cFFEF4444Restoring a backup is disabled during combat.|r")
+                ReflowProfilesLayout()
+                if updateScrollFn then updateScrollFn() end
                 return
             end
             if rbConfirmSlot ~= slotIdx then
@@ -4157,11 +4184,11 @@ local function BuildSuiteStudioProfilesTab(tvChild, updateScrollFn, mainWin)
             end
             local ok, res = codec.RestoreBackup(slotIdx)
             if not ok then
-                impFeedbackFS:SetText("|cFFEF4444" .. tostring(res or "Could not restore backup.") .. "|r")
+                rbFeedbackFS:SetText("|cFFEF4444" .. tostring(res or "Could not restore backup.") .. "|r")
                 RefreshRollbackState()
                 return
             end
-            impFeedbackFS:SetText(string.format("|cFF34D399Restored %d sections (%s, %s). A Pre-Restore backup was saved in slot 1.|r",
+            rbFeedbackFS:SetText(string.format("|cFF34D399Restored %d sections (%s, %s). A Pre-Restore backup was saved in slot 1.|r",
                 res.restoredCount or 0, tostring(res.restoredReason or "Backup"), tostring(res.restoredDate or "")))
             RefreshRollbackState()
             if res.needsReload then
@@ -6221,20 +6248,40 @@ function addonTable.CreateMainConfigUI()
     UI.SetFont(resetSortTxt, 9, "", 0.65, 0.70, 0.78, 0.90)
     resetSortTxt:SetPoint("CENTER", 0, 0)
     resetSortTxt:SetText("Reset Sort")
+    local function RefreshResetSortVisual()
+        local isCustom = UI.IsUsingCustomRailOrder and UI.IsUsingCustomRailOrder()
+        resetSortBtn._isCustomSort = (isCustom == true)
+        if isCustom then
+            local ar, ag, ab = UI.GetActiveAccentColor()
+            resetSortBtn.bg:SetColorTexture(ar, ag, ab, 0.16)
+            resetSortBtn.dsBorder:SetColor(ar, ag, ab, 0.72)
+            resetSortTxt:SetTextColor(1, 1, 1, 0.96)
+        else
+            resetSortBtn.bg:SetColorTexture(0.08, 0.09, 0.12, 0.70)
+            resetSortBtn.dsBorder:SetColor(1, 1, 1, 0.14)
+            resetSortTxt:SetTextColor(0.65, 0.70, 0.78, 0.90)
+        end
+    end
+    resetSortBtn.RefreshVisual = RefreshResetSortVisual
     resetSortBtn:SetScript("OnEnter", function(selfBtn)
         local ar, ag, ab = UI.GetActiveAccentColor()
-        selfBtn.bg:SetColorTexture(ar, ag, ab, 0.20)
-        selfBtn.dsBorder:SetColor(ar, ag, ab, 0.85)
+        local isCustom = UI.IsUsingCustomRailOrder and UI.IsUsingCustomRailOrder()
+        selfBtn.bg:SetColorTexture(ar, ag, ab, isCustom and 0.28 or 0.20)
+        selfBtn.dsBorder:SetColor(ar, ag, ab, isCustom and 0.98 or 0.85)
         resetSortTxt:SetTextColor(1, 1, 1, 1)
         GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
-        GameTooltip:SetText("Reset Module Order", 1, 1, 1)
-        GameTooltip:AddLine("Restores the default 4-category module layout (Combat & Raid, Social & Group, Character & Loot, System & View).", 0.82, 0.86, 0.92, true)
+        GameTooltip:SetText("Reset Module Sort", 1, 1, 1)
+        if isCustom then
+            GameTooltip:AddLine("Custom flat-sort order is currently active.", ar, ag, ab, true)
+            GameTooltip:AddLine("Click to switch your custom-ordered rail back to the 4/3/3/3 collapsible categories (Combat & Raid, Social & Group, Character & Loot, System & View).", 0.82, 0.86, 0.92, true)
+        else
+            GameTooltip:AddLine("Click to switch a custom-ordered rail back to the 4/3/3/3 collapsible categories (Combat & Raid, Social & Group, Character & Loot, System & View).", 0.82, 0.86, 0.92, true)
+            GameTooltip:AddLine("Currently using the default 4/3/3/3 collapsible categories.", 0.58, 0.64, 0.72, true)
+        end
         GameTooltip:Show()
     end)
-    resetSortBtn:SetScript("OnLeave", function(selfBtn)
-        selfBtn.bg:SetColorTexture(0.08, 0.09, 0.12, 0.70)
-        selfBtn.dsBorder:SetColor(1, 1, 1, 0.14)
-        resetSortTxt:SetTextColor(0.65, 0.70, 0.78, 0.90)
+    resetSortBtn:SetScript("OnLeave", function()
+        RefreshResetSortVisual()
         GameTooltip:Hide()
     end)
     resetSortBtn:SetScript("OnClick", function()
@@ -7848,6 +7895,9 @@ function addonTable.CreateMainConfigUI()
         local seenSig = gTbl.lastSeenChangelogSig or (DynamicLoadDB and DynamicLoadDB.lastSeenChangelogSig)
         local hasUnreadChangelog = ((seenVer ~= curVer) or (seenSig ~= curSig)) and (activeWorkspaceView ~= "CHANGELOG_VIEW")
         if f.hdrHudBtn then f.hdrHudBtn:SetSelected(true, { r = ar, g = ag, b = ab }) end
+        if f.resetSortBtn and f.resetSortBtn.RefreshVisual then
+            f.resetSortBtn.RefreshVisual()
+        end
 
         if f.verPill then
             if hasUnreadChangelog then
@@ -11061,41 +11111,41 @@ function addonTable.CreateMainConfigUI()
     f.supportView = supportView
 
     do
-    local DS_LIVE_VER = tostring(addonTable.ADDON_VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.11.6"):gsub("^[vV]", "")
+    local DS_LIVE_VER = tostring(addonTable.ADDON_VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.12.0"):gsub("^[vV]", "")
     local DS_LIVE_VER_TAG = "v" .. DS_LIVE_VER
     local DS_CHANGELOG_MODULES = {
         {
             key = "suite",
             tabLabel = "DynamicLoad",
             ver = DS_LIVE_VER_TAG,
-            date = "29/11/2026 (Retail 12.1.5 / 12.1.7)",
+            date = "06/12/2026 (Retail 12.1.5 / 12.1.7)",
             title = "DynamicSuite Hub & DynamicLoad " .. DS_LIVE_VER_TAG,
             subtitle = "Context-Aware Addon Manager, Suite Studio, Desktop Window Manager & Auto-Yield Engine (/dl, /ds)",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_load.tga",
             openView = "DYNAMICLOAD",
             items = {
+                { badge = "NEW",      title = "v2.12.0 Release (06/12/2026): 4/3/3/3 Collapsible Rail, 5-Slot Auto Backups & EUI 10.0 Coexistence", desc = "Rebalanced the Left Suite Rail into 4/3/3/3 collapsible categories with live rail search filtering, full 13-module search coverage, Reset Sort hover guidance and active accent highlight, and compact YIELD badges; upgraded !DS1! import rollback into rolling 5-slot Automatic Profile Backups with dedicated Backups card status messages and clean version-upgrade stamping; added smart EllesmereUI 10.0+ Blizzard Skins+ Quest/Gossip coexistence; and added automated secret-value chaos regression coverage." },
                 { badge = "FIXED",    title = "v2.11.6 Release (29/11/2026): Raid & Whisper Secret-String / HistoryKeeper Zero-Taint Fixes", desc = "Eliminated remaining Midnight 12.1.5 / 12.1.7 raid secret-string and HistoryKeeper taint errors across DynamicChat (removed auto-reopen of whisper tabs, inline General replay, and per-frame ChatFrame/EditBox instance/mixin hooks while keeping all saved history in Copy Chat), DynamicBags (safe StaticPopup_OnShow post-hooks instead of StaticPopupDialogs), DynamicFPS (Sound_EnableErrorSpeech only without hijacking UIErrorsFrame, plus combat-guarded BossBanner), and DynamicPrep (secret-guarded popup/unit name checks)." },
                 { badge = "FIXED",    title = "v2.11.5 Release (29/11/2026): Raid Secret-String Fix, Post-/ds Mouseover Lag Fix & /ww Whisper Fix", desc = "Fixed raid combat UI_ERROR_MESSAGE secret-string taint errors in DynamicFPS and DynamicPrep; stopped hidden embedded module workspaces from rebuilding in the background after closing /ds (IsVisible guards) and cached hot-path addon checks across DynamicChat, DynamicLoad, DynamicSuite, and DynamicFPS; and restored /ww target whispering and reopened character whisper tab typing with zero EditBox instance hooks." },
                 { badge = "FIXED",    title = "v2.11.4 Release (29/11/2026): Dungeon Teleport Toast Click Fix, Docked Chat Typing/Scrollbars & Opt-In General History Replay", desc = "Fixed the unclickable Dungeon Teleport button by keeping SecureActionButtonTemplate toast buttons completely untainted (preserving OnClick, RegisterForClicks, and button tooltips); fixed blank typing and unresponsive scrollbars in newly created docked and undocked chat windows; and added an opt-in 'Show Saved History in General Tab' toggle (Off by default) in DynamicChat with divider stripping and Copy Chat de-duplication." },
                 { badge = "FIXED",    title = "v2.11.3 Release (29/11/2026): Pre-12.1.7 Tooltip & Chat Hardening, Hover Speed-Ups & Reload Persistence", desc = "Hardened tooltips, protected-value checks, DynamicChat typing-box skinning/anchoring, and Blizzard Guild/Community link safety for 12.1.7; eliminated Premade Group Finder, DynamicTalent, DynamicBags, DynamicChat, and DynamicCursor hover lag; fixed True 1-Click Premade Group Sign-Up and Dungeon Teleport Toasts; preserved Shift-Drag HUD positions and chat window size across reloads; fixed Guild & Communities tab-switch jumping; and added saved whisper history hints in Copy Chat." },
-                { badge = "FIXED",    title = "v2.11.2 Release (26/11/2026): In-Combat Raid-Frame Mouseover & Search Close Performance Fix", desc = "Eliminated in-combat raid-frame mouseover FPS stutter by caching DynamicCursor's zone/activity checks on events, skipping stationary ring repositioning and per-frame SpellIsTargeting polling, removing redundant tooltip SetOwner calls and per-hover closures, gating DynamicPrep's combat raid-buff scans when disabled or out of scope, immediately stopping and hiding the Search Highlight frame when closing DynamicSuite, and skipping redundant Theme Studio font rescans." },
             },
         },
         {
             key = "marker",
             tabLabel = "DynamicMarker",
             ver = DS_LIVE_VER_TAG,
-            date = "29/11/2026 (Retail 12.1.5 / 12.1.7)",
+            date = "06/12/2026 (Retail 12.1.5 / 12.1.7)",
             title = "DynamicMarker " .. DS_LIVE_VER_TAG,
             subtitle = "Modifier-Free Target Marking, World Flares & Multi-Spec Interrupt Macro (/dm)",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_marker.tga",
             openModule = "DynamicMarker",
             items = {
+                { badge = "NEW",      title = "v2.12.0 Release (06/12/2026): Rolling 5-Slot Automatic Profile Backups & Lockstep Parity", desc = "Upgraded single-slot !DS1! rollback into a rolling 5-snapshot Automatic Profile Backups history with dedicated Backups section status messages, clean version-upgrade version stamping, manual Save Backup Now, safe Pre-Restore undo, and lockstep v2.12.0 coexistence parity for Retail 12.1.5 / 12.1.7." },
                 { badge = "IMPROVED", title = "v2.11.6 Release (29/11/2026): Version & Coexistence Lockstep Parity", desc = "Synchronised standalone DynamicMarker metadata and coexistence checks to lockstep v2.11.6 for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
                 { badge = "FIXED",    title = "v2.11.5 Release (29/11/2026): Hidden Workspace Visibility Guard & Lockstep Parity", desc = "Updated settings workspace reflow and action-bar/macro refresh guards to check actual on-screen visibility (IsVisible) and synchronised standalone DynamicMarker metadata to lockstep v2.11.5 for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
                 { badge = "IMPROVED", title = "v2.11.4 Release (29/11/2026): Version & Coexistence Lockstep Parity", desc = "Synchronised standalone DynamicMarker metadata and coexistence checks to lockstep v2.11.4 for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
                 { badge = "FIXED",    title = "v2.11.3 Release (29/11/2026): Shift + Left-Drag Bar Position Reload Persistence & Lockstep Parity", desc = "Fixed Focus Icons and World Flare bars reverting or snapping back after reloading when moved directly in-world with Shift + Left-Drag, mirrored coordinates cleanly across all bar position tables, skipped premature clamping while loading, and synchronised lockstep v2.11.3 metadata." },
-                { badge = "FIXED",    title = "v2.11.1 Release (26/11/2026): Patch 12.1.7 Combat-Lockdown, Keybind Capture & Secret-Value Hardening", desc = "Added automatic combat abort and safe keyboard cleanup for keybind capture and modals, blocked Right-Click keybind clearing in combat with a plain-English notice, refreshed Profile Import & Export buttons cleanly across combat, ensured secure World Flare buttons initialise before deferred syncs after a combat reload, and hardened focus mark announcements against secret values." },
             },
         },
         {
@@ -11136,17 +11186,17 @@ function addonTable.CreateMainConfigUI()
             key = "prep",
             tabLabel = "DynamicPrep",
             ver = DS_LIVE_VER_TAG,
-            date = "25/11/2026 (Retail 12.1.5 / 12.1.7)",
+            date = "06/12/2026 (Retail 12.1.5 / 12.1.7)",
             title = "DynamicPrep " .. DS_LIVE_VER_TAG,
             subtitle = "Readiness Omni-Bar, Clickable Raid Buffs & World/Survival QoL (/dprep)",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_prep.tga",
             openModule = "DynamicPrep",
             items = {
+                { badge = "FIXED",    title = "v2.12.0 Release (06/12/2026): Mythic+ Keystone Secret-Value Hardening", desc = "Guarded Mythic+ keystone level, map ID, and dungeon name lookups in GetKeystoneData() with issecretvalue() / canaccessvalue() and strict numeric/string checks so restricted Patch 12.1.7 values fall back cleanly without affecting normal keystone display." },
                 { badge = "FIXED",    title = "v2.10.2 Release (25/11/2026): Multi-Quest Auto-Accept, Auto-Gossip & DynamicDialogue Handoff Sync", desc = "Prioritised live server interaction state over suppressed off-screen Blizzard frames (while preserving field auto-complete QUEST_COMPLETE popups), stopped duplicate 0.05s Accept/Complete/Reward retries on >50ms latency, filtered already-accepted and just-turned-in quests via C_QuestLog and QUEST_TURNED_IN so multi-quest NPCs advance straight to the next quest cleanly, and coordinated event-sequence-exact handoff with DynamicDialogue across both Suite and Standalone builds." },
                 { badge = "NEW",      title = "v2.8.1 Release (22/11/2026): Red Error Text & Sound Filter, Low Durability Toast, Mage Food Restock & [DynamicDrink]", desc = "Added an opt-in Red Error Text & Sound Filter in Tab 3 (Combat & Cooldown Spam, Movement & Mount Errors, and Mute Error Voice Lines with original Sound_EnableErrorSpeech CVar restore and automatic yielding to EnhanceQoL, Leatrix Plus, ErrorFilter, or ErrorMonster); added the Low Durability Alert Toast with 1-click Repair Mount outdoors or Open Gear indoors; and added Follower Dungeon Mage Food restock/leave and group Ask for Table toasts plus the [nocombat] Role-Smart [DynamicDrink] recovery macro." },
                 { badge = "REFACTOR", title = "v2.8.0 Release (21/11/2026): Extracted Talent Loadouts & Talent Binds to DynamicTalent (/dt)", desc = "Moved the unlimited per-spec Talent Loadouts library, PlayerSpellsFrame dock, 880x580 Talent Loadouts Manager, and Shared Alert Toast reminders into the dedicated DynamicTalent module while keeping the Top Info Bar 'Talents' capsule hooked cleanly to DynamicTalent and preserving backward-compatible forwarding stubs." },
                 { badge = "NEW",      title = "v2.7.1 Release (21/11/2026): Standardised Spec/Loot Clicks, Multi-Select M+ & 'All M+' Binds, LFR/Normal Merge, 'Talent Binds' & 4px Scrollbars", desc = "Aligned Left-Click (Switch Active Specialisation out of combat) and Right-Click (Loot Specialisation) across Prep Bar and Talent Dock with matching plain Australian English tooltips; added 'All' + multi-select M+ dungeon tiles with specific-over-All reminder precedence; merged LFR and Normal into 'LFR / Normal'; renamed 'Boss Binds' to 'Talent Binds'; and added a 4px 3-way Obsidian scrollbar to Talent Loadouts Manager dropdowns." },
-                { badge = "UI",       title = "v2.3.0 Release: Relocated Blizzard Desktop Window Manager to Suite Studio (/ds windows) & 3-Way Scrollbar Upgrade", desc = "Relocated the Blizzard Desktop Window Manager from DynamicPrep Tab 3 into DynamicSuite Core ('Suite Studio -> Desktop Windows & Menus', /ds windows) with automatic SavedVariables migration and backward-compatible bridge stubs so Tab 3 focuses purely on World, Instance & Survival Automation; upgraded StyleObsidianScrollBar to full 3-way interaction; and registered DynamicPrep's dropdown and bar popover closers with UI.RegisterPopupCloser." },
             },
         },
         {
@@ -11201,17 +11251,17 @@ function addonTable.CreateMainConfigUI()
             key = "bags",
             tabLabel = "DynamicBags",
             ver = DS_LIVE_VER_TAG,
-            date = "18/11/2026 (Retail 12.1.5)",
+            date = "06/12/2026 (Retail 12.1.5 / 12.1.7)",
             title = "DynamicBags " .. DS_LIVE_VER_TAG,
             subtitle = "Zero-Lag Virtual Category Bags, Remote Bank & Alt Inventory Vault (/dbag)",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_bags.tga",
             openModule = "DynamicBags",
             items = {
+                { badge = "FIXED",    title = "v2.12.0 Release (06/12/2026): Bag Slot Lock Secret-Value Hardening & EUI 10.0 Merchant Coexistence", desc = "Guarded ITEM_LOCK_CHANGED / ITEM_UNLOCKED slot lock updates and MERCHANT_SHOW / C_MerchantFrame automation calls against Patch 12.1.7 secret values, while preserving clean non-yielding coexistence with EllesmereUI 10.0+ Blizzard Skins+ Merchant redesign." },
                 { badge = "FIXED",    title = "v2.3.2 Release (18/11/2026): 1-Click Housing Decor Non-Tradeable Confirmation & Smooth Mousewheel Scrolling", desc = "Clicking Open (N) or scrolling Alt+MouseWheel now uses and confirms refundable/trade-timer Housing Decor items in one click out of combat (supporting Retail 12.1.5 pooled StaticPopup dialogs, END_BOUND_TRADEABLE, and USE_NO_REFUND_CONFIRM while strictly ignoring manual bag clicks, dungeon/raid loot rolls, and non-Decor items); and restored smooth mousewheel scrolling across DynamicBags, DynamicBank, and settings scroll areas whenever Ctrl+Shift is not held." },
                 { badge = "FIXED",    title = "v2.3.1 Release (18/11/2026): Clean ESC & B Keybind Window Closing & Escape-First Search Clear", desc = "Fixed ESC and B keybind closing across DynamicBags and DynamicBank with top-most one-window-at-a-time Escape priority (DynamicBank -> DynamicBags -> Blizzard panels -> Game Menu), Escape-first search clearing when focused or unfocused, and reliable two-way B toggling." },
                 { badge = "UI",       title = "v2.3.0 Release: 3-Way Interactive Obsidian Scrollbars, Searchable Dropdowns & Central Popover Auto-Close", desc = "Upgraded U.CreateScrollArea across DynamicBagsFrame, DynamicBagsBankFrame, and the settings workspace with track click-to-jump and Suite Accent thumb hover/drag highlights; added live search filtering and 3-way scrolling to U.ShowMenu when entries exceed 12; and registered U.CloseMenu with UI.RegisterPopupCloser." },
                 { badge = "NEW",      title = "Dual-Mode Ctrl+Scroll Window Scaling, Header Controls Tooltip & Scale-Aware Docked Bank Alignment", desc = "Added 70%-140% (5% steps, out of combat) scaling across DynamicBags and companion DynamicBank (Personal Bank, Warband Bank, and Guild Bank): Ctrl + Scroll across the full header scales temporarily for the current open session (resetting on hide), Ctrl + Shift + Scroll anywhere on either window (header, item grid ScrollFrame, or footer) saves bagScale / bankScale permanently without hijacking normal scrolling or Ctrl+Click item previews, Right-Click anywhere on the empty header resets scale to 100%, matching Blaze-Orange (#F97316) DynamicBags / DynamicBank Window Controls tooltips appear on header hover (hiding cleanly on OnLeave/OnDragStart) alongside an auto-fading Dark-Obsidian (#0B0D12) / Blaze-Orange (#F97316) readout pill, and scale-aware anchor math keeps a docked DynamicBank flush beside DynamicBags at any scale." },
-                { badge = "FIXED",    title = "Zero-Flash Bank/Guild Bank After /reload, Merge & Automation Hardening", desc = "Added Scale+Alpha suppression and GUILDBANKFRAME_OPENED handling so Guild Bank and Bank never flash Blizzard frames after /reload, preserved unqueried Guild Bank tab snapshots across sessions while reflecting live tab withdrawals down to 0 items, fixed strict weak ordering in Sort: A-Z for uncached items, verified compatible slot placement across Reagent bags and Guild Bank tab permissions, prevented Guild Bank T1-Tn badge collisions and view-only item alpha overwrites, synchronised Tab 3 Auto-Repair/Auto-Sell keys, guarded fast auto-loot bursts, and expanded /dbag slash commands (/dbag merge, clear, bank, warband, guild, help)." },
             },
         },
         {
@@ -11235,12 +11285,13 @@ function addonTable.CreateMainConfigUI()
             key = "mail",
             tabLabel = "DynamicMail",
             ver = DS_LIVE_VER_TAG,
-            date = "25/11/2026 (Retail 12.1.5 / 12.1.7)",
+            date = "06/12/2026 (Retail 12.1.5 / 12.1.7)",
             title = "DynamicMail " .. DS_LIVE_VER_TAG,
             subtitle = "1-Click Inbox Open All / AH Gold, Alt Vault Recipient Picker & Express Bag Attach (/dmail)",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_mail.tga",
             openModule = "DynamicMail",
             items = {
+                { badge = "IMPROVED", title = "v2.12.0 Release (06/12/2026): Full Declarative /ds Search Coverage", desc = "Added complete declarative /ds search entries for inbox collection, quick-attach presets, COD protection, and recipient picker settings without breaking lazy workspace loading." },
                 { badge = "UI",       title = "v2.10.2 Release (25/11/2026): Pass 6 800x520 Clamping & Plain-English Copy", desc = "Clamped the standalone header status readout cleanly at 760-800px, right-clamped section headers, multi-pill cards, and slider titles, enabled 2-line wrapping on Tab 3 Lifetime Stats cards, and updated button and Tab 2 labels into plain Australian English (Clear Empty, Reset, the Mailbox window, DynamicBags Alt Vault, and Quick Sending & Attachments)." },
                 { badge = "FIXED",    title = "v2.6.9 Parity Polish: Disabled Suite Guard, Live Accent Grip & Top-Dock Alignment", desc = "Guarded /dmail opening when disabled inside DynamicSuite, aligned the standalone resize grip with the active Suite Accent, updated search copy, and matched Obsidian styling across all mailbox panels." },
                 { badge = "NEW",      title = "v2.4.0 Release: Smart Inbox Collection, Quick-Attach Presets, Alt Vault Picker & Quick Gold", desc = "Launched DynamicMail (/dmail, /dynamicmail) with 1-click Open All, AH Gold, and Items Only buttons docked cleanly above MailFrame (flipping below only near the top of the screen); Shift+Click quick-loot & Expiring (<3d) mail alerts; strict COD protection and free bag-slot reserve; a 4-tab Obsidian Recipient Picker beside Send Mail (Alts synced from DynamicBags Vault with class colours, gold & Pending Sent Mail badges, Recent, Guild, and Friends with Favourite stars); 1-click Quick-Attach presets ([+ Mats], [+ BoE], [+ Warband], [+ Same]) with Equipment Set & Soulbound safety; Quick Gold buttons ([+1k g], [+10k g], [+100k]); Alt + Left-Click bag attach; and lifetime gold & item totals." },
@@ -11250,12 +11301,13 @@ function addonTable.CreateMainConfigUI()
             key = "vault",
             tabLabel = "DynamicVault",
             ver = DS_LIVE_VER_TAG,
-            date = "25/11/2026 (Retail 12.1.5 / 12.1.7)",
+            date = "06/12/2026 (Retail 12.1.5 / 12.1.7)",
             title = "DynamicVault " .. DS_LIVE_VER_TAG,
             subtitle = "Account Great Vault Matrix, Raid Lockouts, Bountiful Delves & Weekly Checklist (/dv)",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_vault.tga",
             openModule = "DynamicVault",
             items = {
+                { badge = "IMPROVED", title = "v2.12.0 Release (06/12/2026): Full Declarative /ds Search Coverage", desc = "Added complete declarative /ds search entries for Great Vault matrix filters, Bountiful Delves tracking, Weekly Checklists, and Great Vault dock settings without breaking lazy workspace loading." },
                 { badge = "UI",       title = "v2.10.2 Release (25/11/2026): Pass 6 Standalone Parity, 3-Way Scrollbar & 800x520 Clamping", desc = "Upgraded DynamicVaultStandaloneFrame (740x480 to 1280x860) with a 40px header, 36px Reset/Reload footer, 14x14 live-accent resize grip, and theme repainting; upgraded the workspace scrollbar to full 3-way interaction; right-clamped Tab 1 banners, filter hints, character headers, proportional Raid/M+/Delves tracks, and Tab 2 checklist titles; and tightened Tab 3 toggle labels." },
                 { badge = "FIXED",    title = "v2.6.9 Polish: Multi-Alt Great Vault Dock Fix & Escape Key Support", desc = "Fixed a Great Vault top dock width calculation error when 2 or more alts are tracked, registered Escape key dismissal on the standalone /dv window, cleaned up /dv overlay hints to point to DynamicPrep's Top Info Bar, and registered DynamicVault's changelog with DynamicSuite." },
                 { badge = "NEW",      title = "v2.5.0 Release: Account-Wide Great Vault Matrix, Raid Lockouts & Bountiful Delves Scanner", desc = "Launched DynamicVault (/dv, /dynamicvault) as the 10th integrated module with an automatic flush-width Great Vault top dock styled with DynamicSuite Obsidian & active Suite Accent colours, Raid/M+/Delves 3-slot Vault progress + Next-Slot calculator, per-character Raid Boss Lockouts (LFR/N/H/M), live Today's Bountiful Delves scanner, Restored Coffer Keys / Shards / Catalyst / Seasonal Crest weekly cap tracking, Account Gold & Key totals, auto-resetting Weekly Checklists, and the built-in Great Vault capsule in DynamicPrep's Top Info Bar." },
@@ -11265,12 +11317,13 @@ function addonTable.CreateMainConfigUI()
             key = "dialogue",
             tabLabel = "DynamicDialogue",
             ver = DS_LIVE_VER_TAG,
-            date = "25/11/2026 (Retail 12.1.5 / 12.1.7)",
+            date = "06/12/2026 (Retail 12.1.5 / 12.1.7)",
             title = "DynamicDialogue " .. DS_LIVE_VER_TAG,
             subtitle = "Obsidian Quest & Gossip Reader with 1-9 Hotkeys & Reward Cards (/dd)",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_dialogue.tga",
             openModule = "DynamicDialogue",
             items = {
+                { badge = "IMPROVED", title = "v2.12.0 Release (06/12/2026): EllesmereUI 10.0+ Blizzard Skins+ Smart Auto-Yield & /ds Search Coverage", desc = "Added read-only EllesmereUIBlizzardSkin Quest/Gossip skin detection so DynamicDialogue Auto-Yields cleanly (with a YIELD rail badge) only when EUI's Quest/Gossip redesign is active, and backfilled full declarative /ds search entries." },
                 { badge = "FIXED",    title = "v2.10.2 Release (25/11/2026): Multi-Quest NPC State Sync & DynamicPrep Auto-Accept Handoff", desc = "Prioritised live server interaction state over off-screen suppressed Blizzard frames (preserving bag-item, AreaTrigger, and field QUEST_COMPLETE popups) and kept outgoing Blizzard frames hidden during GOSSIP/QUEST transitions; added debounced QUEST_ACCEPTED, QUEST_REMOVED, QUEST_TURNED_IN, and QUEST_LOG_UPDATE live list refreshes; cross-checked available and active quests against C_QuestLog so accepted or turned-in quests never render stale; added live-session click guards; and hardened event-sequence-exact handoff with DynamicPrep across Suite and Standalone builds." },
                 { badge = "UI",       title = "v2.10.2 Release (25/11/2026): Pass 6 Standalone Parity, Live Accent Print & 800x520 Width Sync", desc = "Made DynamicDialogueStandaloneFrame resizable (760x480 to 1280x860) with a 36px Reset/Reload footer, 14x14 live-accent resize grip, and theme repainting; switched chat prefixes to live Suite Accent; synchronised first-open scroll width at 800x520; and updated labels into plain Australian English." },
                 { badge = "FIXED",    title = "v2.6.9 Fixes: Panel Rendering, 2-Tab Layout, 4px Scrollbar & Retail Yield Check", desc = "Fixed the sub-tab FontString error and first-open tab overlap in RenderDialogueEmbedded, added the standard 4px Obsidian settings scrollbar, matched standalone header branding, and fixed the Retail 12.1.5 Blizzard Quest/Gossip conflict check so clean installs show Active reliably." },
