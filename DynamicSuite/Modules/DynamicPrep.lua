@@ -6384,36 +6384,44 @@ function DynamicPrep:HandlePlayerChoiceUpdate()
     end
 end
 
-local function SuppressTalkingHeadNow()
-    if not DynamicPrep.db or ( DynamicPrep.db.cinematicMode or "BOTH" ) ~= "BOTH" then return end
+local function SuppressTalkingHeadNow(onlyIfPlaying)
+    if not DynamicPrep.db or (DynamicPrep.db.cinematicMode or "BOTH") ~= "BOTH" or IsModuleDisabledInSuite("DynamicPrep") then
+        return
+    end
     if IsShiftKeyDown and IsShiftKeyDown() then return end
     local th = _G.TalkingHeadFrame
     if not th then return end
-    if th.CloseImmediately then
+    if th.isInEditMode or th.isClosing then return end
+    if onlyIfPlaying and not th.isPlaying then return end
+    local isActive = (th.isPlaying == true) or (type(th.IsShown) == "function" and th:IsShown())
+    if not isActive then return end
+    if type(th.CloseImmediately) == "function" then
         pcall(th.CloseImmediately, th)
-    end
-    if th.Hide then
+    elseif type(th.Hide) == "function" then
         pcall(th.Hide, th)
     end
 end
 
-function DynamicPrep:UpdateTalkingHeadSuppression()
+local function OnTalkingHeadPlayCurrentPost()
+    SuppressTalkingHeadNow(false)
+end
+
+function DynamicPrep:UpdateTalkingHeadSuppression(closeIfCurrentlyPlaying)
     if not self.db then return end
     local th = _G.TalkingHeadFrame
     if th and not self._talkingHeadHooked then
-        self._talkingHeadHooked = true
-        if type(th.PlayCurrent) == "function" then
-            hooksecurefunc(th, "PlayCurrent", SuppressTalkingHeadNow)
-        end
-        if th.HookScript then
-            th:HookScript("OnShow", SuppressTalkingHeadNow)
+        if type(th.PlayCurrent) == "function" and type(hooksecurefunc) == "function" then
+            self._talkingHeadHooked = true
+            hooksecurefunc(th, "PlayCurrent", OnTalkingHeadPlayCurrentPost)
         end
     end
-    if not self._talkingHeadGlobalHooked and type(_G.TalkingHeadFrame_PlayCurrent) == "function" then
+    if not self._talkingHeadGlobalHooked and type(_G.TalkingHeadFrame_PlayCurrent) == "function" and type(hooksecurefunc) == "function" then
         self._talkingHeadGlobalHooked = true
-        hooksecurefunc("TalkingHeadFrame_PlayCurrent", SuppressTalkingHeadNow)
+        hooksecurefunc("TalkingHeadFrame_PlayCurrent", OnTalkingHeadPlayCurrentPost)
     end
-    SuppressTalkingHeadNow()
+    if closeIfCurrentlyPlaying then
+        SuppressTalkingHeadNow(true)
+    end
 end
 
 function DynamicPrep:HandleCinematicOrMovie(event, arg1)
@@ -12110,7 +12118,7 @@ function DynamicPrep:RenderWorkspace(parentFrame)
             function() return self.db.cinematicMode or "BOTH" end,
             function(v)
                 self.db.cinematicMode = v
-                self:UpdateTalkingHeadSuppression()
+                self:UpdateTalkingHeadSuppression(v == "BOTH")
             end
         )
         rCine:BindRightControl(pillsCine)
