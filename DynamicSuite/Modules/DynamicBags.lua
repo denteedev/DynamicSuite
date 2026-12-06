@@ -11234,12 +11234,12 @@ function DynamicBags:HandleMerchantShow()
         end
     end
 
-    -- 2. Auto-Sell Grey Junk
+    -- 2. Auto-Sell Grey Junk (defensively guarded for Patch 12.1.7 & third-party merchant grids)
     if not sess.sold and db.autoSellGrey ~= false and db.autoSellJunk ~= false then
         sess.sold = true
         if C_MerchantFrame and C_MerchantFrame.SellAllJunkItems and C_MerchantFrame.GetNumJunkItems then
             local okCount, numJunk = pcall(C_MerchantFrame.GetNumJunkItems)
-            if okCount and type(numJunk) == "number" and numJunk > 0 then
+            if okCount and not IsSecret(numJunk) and type(numJunk) == "number" and numJunk > 0 then
                 pcall(C_MerchantFrame.SellAllJunkItems)
             end
         else
@@ -11314,22 +11314,49 @@ function U.AutoRestockAtMerchant()
     if InCombatLockdown and InCombatLockdown() then return end
     if type(_G.GetMerchantNumItems) ~= "function" or type(_G.BuyMerchantItem) ~= "function" then return end
 
-    local numMerchant = tonumber(_G.GetMerchantNumItems()) or 0
+    local okNumM, rawNumM = pcall(_G.GetMerchantNumItems)
+    local numMerchant = (okNumM and not IsSecret(rawNumM) and tonumber(rawNumM)) or 0
     local boughtParts = {}
     for i = 1, numMerchant do
-        local itemID = (type(_G.GetMerchantItemID) == "function") and _G.GetMerchantItemID(i) or nil
+        local okId, itemID = false, nil
+        if type(_G.GetMerchantItemID) == "function" then
+            okId, itemID = pcall(_G.GetMerchantItemID, i)
+            if not okId or IsSecret(itemID) then itemID = nil end
+        end
         if itemID and db.autoRestockList[itemID] then
             local targetQty = tonumber(db.autoRestockList[itemID]) or 0
-            local haveQty = (C_Item and C_Item.GetItemCount) and (tonumber(C_Item.GetItemCount(itemID, false)) or 0) or 0
+            local okHave, rawHave = false, 0
+            if C_Item and C_Item.GetItemCount then
+                okHave, rawHave = pcall(C_Item.GetItemCount, itemID, false)
+            end
+            local haveQty = (okHave and not IsSecret(rawHave) and tonumber(rawHave)) or 0
             local missing = targetQty - haveQty
             if missing > 0 then
-                local info = (C_MerchantFrame and C_MerchantFrame.GetItemInfo) and C_MerchantFrame.GetItemInfo(i) or nil
-                local price = (type(info) == "table" and tonumber(info.price)) or 0
-                local stackCount = (type(info) == "table" and tonumber(info.stackCount)) or 1
+                local info = nil
+                if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
+                    local okInfo, rawInfo = pcall(C_MerchantFrame.GetItemInfo, i)
+                    if okInfo and not IsSecret(rawInfo) and type(rawInfo) == "table" then
+                        info = rawInfo
+                    end
+                end
+                local price = (type(info) == "table" and not IsSecret(info.price) and tonumber(info.price)) or 0
+                local stackCount = (type(info) == "table" and not IsSecret(info.stackCount) and tonumber(info.stackCount)) or 1
                 if stackCount < 1 then stackCount = 1 end
-                local maxStack = (type(_G.GetMerchantItemMaxStack) == "function" and tonumber(_G.GetMerchantItemMaxStack(i))) or 1
+                local maxStack = 1
+                if type(_G.GetMerchantItemMaxStack) == "function" then
+                    local okMs, rawMs = pcall(_G.GetMerchantItemMaxStack, i)
+                    if okMs and not IsSecret(rawMs) then
+                        maxStack = tonumber(rawMs) or 1
+                    end
+                end
                 if maxStack < 1 then maxStack = 1 end
-                local playerMoney = (type(_G.GetMoney) == "function" and tonumber(_G.GetMoney())) or 0
+                local playerMoney = 0
+                if type(_G.GetMoney) == "function" then
+                    local okMon, rawMon = pcall(_G.GetMoney)
+                    if okMon and not IsSecret(rawMon) then
+                        playerMoney = tonumber(rawMon) or 0
+                    end
+                end
                 local unitsNeeded = math.ceil(missing / stackCount)
                 if price > 0 then
                     local maxAfford = math.floor(playerMoney / price)
@@ -11343,7 +11370,7 @@ function U.AutoRestockAtMerchant()
                     unitsNeeded = unitsNeeded - chunk
                 end
                 if boughtTotal > 0 then
-                    local iName = (type(info) == "table" and type(info.name) == "string" and info.name ~= "") and info.name or ("Item #" .. tostring(itemID))
+                    local iName = (type(info) == "table" and not IsSecret(info.name) and type(info.name) == "string" and info.name ~= "") and info.name or ("Item #" .. tostring(itemID))
                     table.insert(boughtParts, string.format("%dx %s", boughtTotal, iName))
                 end
             end

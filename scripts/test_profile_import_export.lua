@@ -440,6 +440,8 @@ local function CreateEnv(opts)
         function f:SetBackdrop() end
         function f:SetBackdropColor() end
         function f:SetBackdropBorderColor() end
+        function f:SetAttribute() end
+        function f:GetAttribute() return nil end
         function f:GetChildren() return {} end
         function f:CreateTexture()
             local tex = { _color = {} }
@@ -859,7 +861,8 @@ function tests.T04_ReplaceVsMergeAndPersistentRollback()
     assertEqual(envReloaded.DynamicTalentDB.talentBackdropDimmer, 10, "Rollback restored dimmer=10")
     assertEqual(envReloaded.DynamicTalentDB.talentBossMap[2902], nil, "Rollback removed imported boss 2902")
     assertEqual(envReloaded.DynamicTalentDB.talentBossMap[9999].loadoutID, "local_keep", "Rollback preserved original boss 9999")
-    assertEqual(envReloaded.DynamicSuite.GetLastImportBackupInfo(), nil, "Backup cleared after rollback")
+    local postRbInfo = envReloaded.DynamicSuite.GetLastImportBackupInfo()
+    assertTrue(postRbInfo ~= nil and postRbInfo.reason == "Pre-Restore", "Rollback pushes Pre-Restore undo backup into slot 1")
 end
 
 function tests.T05_CrossModeSuiteAndStandaloneDynamicMarker()
@@ -1008,6 +1011,141 @@ function tests.T07_SmartReloadDetectionAndSlashRouting()
     assertEqual(stateS.lastDlSlash, "profile Raid", "/ds profile passes args to DynamicLoad")
 end
 
+local function AssertNoNestedBackupKeys(tbl, path)
+    if type(tbl) ~= "table" then return end
+    for k, v in pairs(tbl) do
+        assertTrue(k ~= "_profileBackups" and k ~= "_lastImportBackup",
+            "Forbidden nested backup key '" .. tostring(k) .. "' found at " .. tostring(path))
+        if type(v) == "table" then
+            AssertNoNestedBackupKeys(v, tostring(path) .. "." .. tostring(k))
+        end
+    end
+end
+
+function tests.T08_Rolling5SlotBackupsPreRestoreSlot5AndVersionUpgrade()
+    -- 1. Suite: Legacy _lastImportBackup non-destructive migration -> _profileBackups
+    local env, state = BootFullSuiteEnv()
+    PopulateAll14DBs(env)
+    env.DynamicSuiteDB.global._lastImportBackup = {
+        date = "01/12/2026",
+        timestamp = 1700000001,
+        mode = "REPLACE",
+        moduleKeys = { "marker" },
+        modules = { marker = { focusIcon = 3 } },
+    }
+    local migrated = env.DynamicSuite.GetProfileBackups()
+    assertEqual(#migrated, 1, "Legacy _lastImportBackup migrated into _profileBackups[1]")
+    assertEqual(migrated[1].reason, "Pre-Import", "Migrated legacy backup keeps Pre-Import reason")
+    assertEqual(env.DynamicSuiteDB.global._lastImportBackup, nil, "Legacy _lastImportBackup cleared after migration")
+    assertTrue(migrated[1].date:match("^%d%d/%d%d/%d%d%d%d %d%d:%d%d$") ~= nil, "Backup date uses DD/MM/YYYY HH:MM format")
+
+    -- 2. Suite: 5-slot ring buffer cap + zero self-nesting
+    for step = 1, 7 do
+        env.DynamicMarkerDB.focusIcon = step
+        local okBk = env.DynamicSuite.CreateProfileBackup("Manual", { "suite", "marker" })
+        assertTrue(okBk, "Manual backup #" .. step .. " succeeded")
+    end
+    local list5 = env.DynamicSuite.GetProfileBackups()
+    assertEqual(#list5, 5, "Ring buffer strictly capped at 5 snapshots")
+    AssertNoNestedBackupKeys(env.DynamicSuiteDB.global._profileBackups, "Suite._profileBackups")
+
+    -- 3. Suite Guardrail #1: Pre-Restore safety on slot 5 (slot 5 has focusIcon=3, live is focusIcon=8)
+    env.DynamicMarkerDB.focusIcon = 8
+    local okRes5, res5 = env.DynamicSuite.RestoreProfileBackup(5)
+    assertTrue(okRes5, "Restoring slot 5 succeeded: " .. tostring(res5))
+    assertEqual(env.DynamicMarkerDB.focusIcon, 3, "Slot 5 exact payload (focusIcon=3) applied without shift/eviction")
+    local afterRes5 = env.DynamicSuite.GetProfileBackups()
+    assertEqual(#afterRes5, 5, "Ring buffer remains capped at 5 after Pre-Restore push")
+    assertEqual(afterRes5[1].reason, "Pre-Restore", "Slot 1 holds Pre-Restore undo snapshot")
+
+    -- Undoing the restore by restoring slot 1 brings back focusIcon=8
+    local okUndo = env.DynamicSuite.RestoreProfileBackup(1)
+    assertTrue(okUndo, "Restoring Pre-Restore slot 1 succeeded")
+    assertEqual(env.DynamicMarkerDB.focusIcon, 8, "Pre-Restore undo restored focusIcon=8")
+
+    -- 4. Suite Guardrail #3: Version upgrade trigger (2.11.6 -> 2.12.0) & idempotency
+    local envUp = BootFullSuiteEnv()
+    PopulateAll14DBs(envUp)
+    envUp.DynamicSuiteDB.global._lastBackupMajorMinor = "2.11"
+    local didUp1, tag1 = envUp.DynamicSuite.CheckVersionUpgradeBackup("2.12.0")
+    assertEqual(didUp1, true, "Major.minor bump 2.11 -> 2.12 triggers Version Upgrade backup (" .. tostring(tag1) .. ")")
+    local upList1 = envUp.DynamicSuite.GetProfileBackups()
+    assertEqual(#upList1, 1, "Exactly 1 Version Upgrade backup created")
+    assertEqual(upList1[1].reason, "Version Upgrade", "Backup reason is Version Upgrade")
+
+    local didUp2 = envUp.DynamicSuite.CheckVersionUpgradeBackup("2.12.0")
+    local didUp3 = envUp.DynamicSuite.CheckVersionUpgradeBackup("2.12.1")
+    assertEqual(didUp2, false, "Repeated call on 2.12.0 is idempotent (no duplicate)")
+    assertEqual(didUp3, false, "Patch bump 2.12.0 -> 2.12.1 does not duplicate upgrade backup")
+    assertEqual(#envUp.DynamicSuite.GetProfileBackups(), 1, "Still exactly 1 Version Upgrade backup")
+
+    -- 5. Suite combat guard on RestoreProfileBackup
+    state.inCombat = true
+    local okCombatRes, errCombatRes = env.DynamicSuite.RestoreProfileBackup(1)
+    assertEqual(okCombatRes, false, "RestoreProfileBackup blocked in combat")
+    assertTrue(tostring(errCombatRes):find("combat") ~= nil, "Combat error mentions combat")
+    state.inCombat = false
+
+    -- 6. Standalone DynamicMarker Parity: legacy migration, 5-slot cap, slot-5 Pre-Restore, version-upgrade idempotency, ResetDefaults backup, zero Suite-key leakage
+    local dmEnv, dmState = BootStandaloneMarkerEnv()
+    dmEnv.DynamicMarkerDB._lastImportBackup = {
+        date = "01/12/2026",
+        mode = "REPLACE",
+        marker = { focusIcon = 2 },
+    }
+    local dmMig = dmEnv.DynamicMarker:GetProfileBackups()
+    assertEqual(#dmMig, 1, "Standalone DynamicMarker migrated legacy _lastImportBackup")
+    assertEqual(dmEnv.DynamicMarkerDB._lastImportBackup, nil, "Standalone legacy _lastImportBackup cleared")
+
+    for step = 1, 5 do
+        dmEnv.DynamicMarkerDB.focusIcon = step
+        local okDmBk = dmEnv.DynamicMarker:CreateProfileBackup("Manual")
+        assertTrue(okDmBk, "Standalone DynamicMarker backup #" .. step .. " succeeded")
+    end
+    assertEqual(#dmEnv.DynamicMarker:GetProfileBackups(), 5, "Standalone DynamicMarker ring buffer capped at 5")
+    AssertNoNestedBackupKeys(dmEnv.DynamicMarkerDB._profileBackups, "DynamicMarker._profileBackups")
+
+    -- Slot 5 has focusIcon=1; set live to focusIcon=7, restore slot 5, verify exact payload applied + Pre-Restore undo works
+    dmEnv.DynamicMarkerDB.focusIcon = 7
+    local okDmRes5 = dmEnv.DynamicMarker:RestoreProfileBackup(5)
+    assertTrue(okDmRes5, "Standalone DynamicMarker slot 5 restore succeeded")
+    assertEqual(dmEnv.DynamicMarkerDB.focusIcon, 1, "Standalone slot 5 exact payload (focusIcon=1) applied without shift/eviction")
+    assertEqual(dmEnv.DynamicMarker:GetProfileBackups()[1].reason, "Pre-Restore", "Standalone slot 1 is Pre-Restore")
+    local okDmUndo = dmEnv.DynamicMarker:RestoreProfileBackup(1)
+    assertTrue(okDmUndo, "Standalone Pre-Restore undo succeeded")
+    assertEqual(dmEnv.DynamicMarkerDB.focusIcon, 7, "Standalone Pre-Restore undo restored focusIcon=7")
+
+    -- Verify zero Suite-only module keys leaked into DynamicMarkerDB._profileBackups
+    local forbiddenSuiteKeys = { "bags", "chat", "prep", "talent", "vault", "dialogue", "group", "fps", "zoom", "mail", "load", "cursor" }
+    for idx, entry in ipairs(dmEnv.DynamicMarkerDB._profileBackups) do
+        for _, fk in ipairs(forbiddenSuiteKeys) do
+            assertEqual(entry[fk], nil, "Standalone backup #" .. idx .. " must not contain Suite-only key '" .. fk .. "'")
+        end
+    end
+
+    -- Standalone ResetDefaults saves Pre-Reset backup and preserves _profileBackups
+    dmEnv.DynamicMarkerDB.focusIcon = 5
+    dmEnv.DynamicMarker:ResetDefaults()
+    assertEqual(dmEnv.DynamicMarker:GetProfileBackups()[1].reason, "Pre-Reset", "Standalone ResetDefaults creates Pre-Reset backup and preserves ring buffer")
+
+    -- Standalone Version Upgrade trigger & idempotency
+    local dmUpEnv = BootStandaloneMarkerEnv()
+    dmUpEnv.DynamicMarkerDB._lastBackupMajorMinor = "2.11"
+    local dmDid1 = dmUpEnv.DynamicMarker:CheckVersionUpgradeBackup("2.12.0")
+    local dmDid2 = dmUpEnv.DynamicMarker:CheckVersionUpgradeBackup("2.12.0")
+    local dmDid3 = dmUpEnv.DynamicMarker:CheckVersionUpgradeBackup("2.12.1")
+    assertEqual(dmDid1, true, "Standalone DynamicMarker 2.11 -> 2.12 triggers Version Upgrade backup")
+    assertEqual(dmDid2, false, "Standalone DynamicMarker 2.12.0 repeat is idempotent")
+    assertEqual(dmDid3, false, "Standalone DynamicMarker 2.12.1 patch bump does not duplicate")
+    assertEqual(#dmUpEnv.DynamicMarker:GetProfileBackups(), 1, "Standalone has exactly 1 Version Upgrade backup")
+
+    -- Standalone combat guard
+    dmState.inCombat = true
+    local okDmCombat = dmEnv.DynamicMarker:RestoreProfileBackup(1)
+    assertEqual(okDmCombat, false, "Standalone RestoreProfileBackup blocked in combat")
+    dmState.inCombat = false
+end
+
 local orderedNames = {
     "T01_Full14SectionRoundTrip",
     "T02_StrictDataHygieneExportAndReplace",
@@ -1016,6 +1154,7 @@ local orderedNames = {
     "T05_CrossModeSuiteAndStandaloneDynamicMarker",
     "T06_CombatLockdownAndHostileMalformedInputs",
     "T07_SmartReloadDetectionAndSlashRouting",
+    "T08_Rolling5SlotBackupsPreRestoreSlot5AndVersionUpgrade",
 }
 
 for _, name in ipairs(orderedNames) do

@@ -10283,6 +10283,117 @@ do
         if dm.RefreshAll then pcall(dm.RefreshAll, dm) end
     end
 
+    local DM_MAX_PROFILE_BACKUPS = 5
+    local DM_BACKUP_EXCLUDED_KEYS = {
+        _profileBackups = true,
+        _lastImportBackup = true,
+    }
+    local dmBackupSeq = 0
+
+    local function StripMarkerBackupMetaRecursive(tbl, depth)
+        if type(tbl) ~= "table" or (depth or 0) > 12 then return tbl end
+        for k, v in pairs(tbl) do
+            if DM_BACKUP_EXCLUDED_KEYS[k] then
+                tbl[k] = nil
+            elseif type(v) == "table" then
+                StripMarkerBackupMetaRecursive(v, (depth or 0) + 1)
+            end
+        end
+        return tbl
+    end
+
+    local function GetMarkerMajorMinor(verStr)
+        local maj, min = tostring(verStr or ""):match("^(%d+)%.(%d+)")
+        if maj and min then return maj .. "." .. min end
+        return nil
+    end
+
+    local function FormatMarkerBackupTimestamp()
+        if type(_G.date) == "function" then
+            local ok, s = pcall(_G.date, "%d/%m/%Y %H:%M")
+            if ok and type(s) == "string" and s ~= "" then return s end
+        end
+        return "06/12/2026 00:00"
+    end
+
+    local function MigrateLegacyMarkerBackup(dm)
+        if not dm.db then dm:InitDB() end
+        if type(dm.db._profileBackups) ~= "table" then
+            dm.db._profileBackups = {}
+        end
+        local legacy = dm.db._lastImportBackup
+        if type(legacy) == "table" and type(legacy.marker) == "table" then
+            dmBackupSeq = dmBackupSeq + 1
+            local dStr = tostring(legacy.date or FormatMarkerBackupTimestamp())
+            if not dStr:find("%d%d:%d%d") then
+                dStr = dStr .. " 00:00"
+            end
+            table.insert(dm.db._profileBackups, 1, {
+                id = "legacy_" .. tostring(dmBackupSeq),
+                timestamp = tonumber(legacy.timestamp) or 0,
+                date = dStr,
+                version = tostring(legacy.version or VERSION or "2.11.6"),
+                reason = "Pre-Import",
+                mode = tostring(legacy.mode or "REPLACE"),
+                marker = StripMarkerBackupMetaRecursive(CleanCopy(legacy.marker), 0),
+                suite = legacy.suite and StripMarkerBackupMetaRecursive(CleanCopy(legacy.suite), 0) or nil,
+            })
+            while #dm.db._profileBackups > DM_MAX_PROFILE_BACKUPS do
+                table.remove(dm.db._profileBackups)
+            end
+            dm.db._lastImportBackup = nil
+        end
+        return dm.db._profileBackups
+    end
+
+    function DM:CreateProfileBackup(reason, opts)
+        opts = type(opts) == "table" and opts or {}
+        if not self.db then self:InitDB() end
+        local list = MigrateLegacyMarkerBackup(self)
+        local markerSnap = StripMarkerBackupMetaRecursive(ExtractMarkerSnapshot(self, true), 0)
+        local suiteSnap = ExtractThemeSnapshot(self)
+        if type(suiteSnap) == "table" then
+            StripMarkerBackupMetaRecursive(suiteSnap, 0)
+        end
+        dmBackupSeq = dmBackupSeq + 1
+        local ts = (type(_G.time) == "function") and _G.time() or 0
+        local entry = {
+            id = tostring(ts) .. "_" .. tostring(dmBackupSeq),
+            timestamp = ts,
+            date = FormatMarkerBackupTimestamp(),
+            version = tostring(opts.version or VERSION or "2.11.6"),
+            reason = tostring(reason or "Manual"),
+            mode = opts.mode and tostring(opts.mode) or nil,
+            marker = markerSnap,
+            suite = suiteSnap,
+        }
+        table.insert(list, 1, entry)
+        while #list > DM_MAX_PROFILE_BACKUPS do
+            table.remove(list)
+        end
+        return true, entry
+    end
+
+    function DM:GetProfileBackups()
+        if not self.db then self:InitDB() end
+        local list = MigrateLegacyMarkerBackup(self)
+        local out = {}
+        for idx, bk in ipairs(list) do
+            if type(bk) == "table" and type(bk.marker) == "table" then
+                out[#out + 1] = {
+                    index = idx,
+                    id = tostring(bk.id or idx),
+                    date = tostring(bk.date or "Unknown"),
+                    timestamp = tonumber(bk.timestamp) or 0,
+                    version = tostring(bk.version or VERSION or "2.11.6"),
+                    reason = tostring(bk.reason or "Manual"),
+                    mode = tostring(bk.mode or "REPLACE"),
+                }
+            end
+        end
+        return out
+    end
+
     function DM:ApplyProfileImport(decodedOrRaw, applyOpts)
         if _G.InCombatLockdown and _G.InCombatLockdown() then
             return false, "Import is disabled during combat. Try again once combat ends."
@@ -10302,12 +10413,7 @@ do
         local applyTheme = (applyOpts.applyTheme ~= false)
 
         if not self.db then self:InitDB() end
-        self.db._lastImportBackup = {
-            date = (type(_G.date) == "function") and _G.date("%d/%m/%Y") or "25/11/2026",
-            mode = mode,
-            marker = ExtractMarkerSnapshot(self, true),
-            suite = ExtractThemeSnapshot(self),
-        }
+        self:CreateProfileBackup("Pre-Import", { mode = mode })
 
         ApplyMarkerAndThemeSnapshot(self, decoded.modules.marker, decoded.modules.suite, mode, includeHud, applyTheme)
         return true, {
@@ -10318,29 +10424,68 @@ do
     end
 
     function DM:GetLastImportBackupInfo()
-        if not self.db then self:InitDB() end
-        local bk = self.db and self.db._lastImportBackup
-        if type(bk) ~= "table" or type(bk.marker) ~= "table" then
-            return nil
+        local list = self:GetProfileBackups()
+        return list[1]
+    end
+
+    function DM:RestoreProfileBackup(index)
+        if _G.InCombatLockdown and _G.InCombatLockdown() then
+            return false, "Restoring a profile backup is disabled during combat. Try again once combat ends."
         end
-        return {
-            date = tostring(bk.date or "Unknown"),
-            mode = tostring(bk.mode or "REPLACE"),
+        if not self.db then self:InitDB() end
+        local list = MigrateLegacyMarkerBackup(self)
+        local slotIdx = tonumber(index) or 1
+        local bk = list[slotIdx]
+        if type(bk) ~= "table" or type(bk.marker) ~= "table" then
+            return false, "No saved profile backup was found at that slot."
+        end
+
+        -- Guardrail #1: Deep-copy target snapshot BEFORE pushing Pre-Restore into slot 1
+        -- so restoring slot 5 can never shift or evict the target payload.
+        local targetMarker = StripMarkerBackupMetaRecursive(CleanCopy(bk.marker), 0)
+        local targetSuite = bk.suite and StripMarkerBackupMetaRecursive(CleanCopy(bk.suite), 0) or nil
+        local targetDate = tostring(bk.date or "Unknown")
+        local targetReason = tostring(bk.reason or "Backup")
+
+        self:CreateProfileBackup("Pre-Restore")
+        ApplyMarkerAndThemeSnapshot(self, targetMarker, targetSuite, "REPLACE", true, targetSuite ~= nil)
+        return true, {
+            needsReload = false,
+            reloadReasons = {},
+            restoredDate = targetDate,
+            restoredReason = targetReason,
         }
     end
 
     function DM:RollbackLastImport()
-        if _G.InCombatLockdown and _G.InCombatLockdown() then
-            return false, "Undo Last Import is disabled during combat. Try again once combat ends."
-        end
+        return self:RestoreProfileBackup(1)
+    end
+
+    function DM:CheckVersionUpgradeBackup(currentVersionOverride)
         if not self.db then self:InitDB() end
-        local bk = self.db and self.db._lastImportBackup
-        if type(bk) ~= "table" or type(bk.marker) ~= "table" then
-            return false, "No previous import backup was found."
+        MigrateLegacyMarkerBackup(self)
+        local curVer = tostring(currentVersionOverride or VERSION or "2.11.6")
+        local curMM = GetMarkerMajorMinor(curVer)
+        if not curMM then return false, "invalid_version" end
+
+        local storedMM = self.db._lastBackupMajorMinor
+        if type(storedMM) ~= "string" or storedMM == "" then
+            local priorVer = self.db.lastSeenVersion or self.db.lastSeenChangelogVer
+            local priorMM = priorVer and GetMarkerMajorMinor(priorVer) or nil
+            if priorMM and priorMM ~= curMM then
+                self:CreateProfileBackup("Version Upgrade", { version = tostring(priorVer) })
+                self.db._lastBackupMajorMinor = curMM
+                return true, "upgraded_from_legacy_version"
+            end
+            self.db._lastBackupMajorMinor = curMM
+            return false, "seeded"
         end
-        ApplyMarkerAndThemeSnapshot(self, bk.marker, bk.suite, "REPLACE", true, bk.suite ~= nil)
-        self.db._lastImportBackup = nil
-        return true, { needsReload = false, reloadReasons = {} }
+        if storedMM ~= curMM then
+            self:CreateProfileBackup("Version Upgrade", { version = storedMM .. ".x" })
+            self.db._lastBackupMajorMinor = curMM
+            return true, "upgraded"
+        end
+        return false, "already_current"
     end
 end
 
@@ -10789,29 +10934,69 @@ function DM:ShowStudioModal(mode)
         local rbTitle = pChild:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         rbTitle:SetPoint("TOPLEFT", btnApply, "BOTTOMLEFT", 0, -16)
         self:StyleFont(rbTitle, 12, "", self:GetAccentColorTable(1.0))
-        rbTitle:SetText("3. UNDO LAST IMPORT")
+        rbTitle:SetText("3. AUTOMATIC PROFILE BACKUPS (UP TO 5)")
+
+        local btnSaveBackup = self:CreateButton(pChild, "Save Backup Now", 132, 22, nil, false)
+        btnSaveBackup:SetPoint("TOPRIGHT", pChild, "TOPRIGHT", 0, 0)
+        btnSaveBackup:ClearAllPoints()
+        btnSaveBackup:SetPoint("RIGHT", pChild, "RIGHT", 0, 0)
+        btnSaveBackup:SetPoint("TOP", rbTitle, "TOP", 0, 3)
 
         local rbDesc = pChild:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        rbDesc:SetPoint("TOPLEFT", rbTitle, "BOTTOMLEFT", 0, -4)
+        rbDesc:SetPoint("TOPLEFT", rbTitle, "BOTTOMLEFT", 0, -6)
         rbDesc:SetPoint("RIGHT", pChild, "RIGHT", 0, 0)
         rbDesc:SetJustifyH("LEFT")
         rbDesc:SetWordWrap(true)
-        self:StyleFont(rbDesc, 10.5, "", COLORS.TextSilver)
+        self:StyleFont(rbDesc, 10, "", COLORS.TextSilver)
 
-        local btnUndo = self:CreateButton(pChild, "Undo Last Import", 160, 26, nil, false)
-        btnUndo:SetPoint("TOPLEFT", rbDesc, "BOTTOMLEFT", 0, -8)
+        local dmBackupRows = {}
+        for bIdx = 1, 5 do
+            local row = CreateFrame("Frame", nil, pChild)
+            row:SetHeight(28)
+            row:SetPoint("TOPLEFT", rbDesc, "BOTTOMLEFT", 0, -6 - ((bIdx - 1) * 32))
+            row:SetPoint("TOPRIGHT", rbDesc, "BOTTOMRIGHT", 0, -6 - ((bIdx - 1) * 32))
+            row.bg = row:CreateTexture(nil, "BACKGROUND")
+            row.bg:SetAllPoints()
+            row.bg:SetColorTexture(0.035, 0.039, 0.051, 0.96)
+
+            local rBtn = self:CreateButton(row, "Restore", 76, 22, nil, false)
+            rBtn:SetPoint("RIGHT", row, "RIGHT", -4, 0)
+            row.restoreBtn = rBtn
+
+            local rTxt = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            rTxt:SetPoint("LEFT", row, "LEFT", 8, 0)
+            rTxt:SetPoint("RIGHT", rBtn, "LEFT", -8, 0)
+            rTxt:SetJustifyH("LEFT")
+            rTxt:SetWordWrap(false)
+            self:StyleFont(rTxt, 10, "", COLORS.TextPrimary)
+            row.metaTxt = rTxt
+            row:Hide()
+            dmBackupRows[bIdx] = row
+        end
 
         local function RefreshStandaloneProfilesUI()
             local inCombat = (InCombatLockdown and InCombatLockdown()) == true
-            local bk = self:GetLastImportBackupInfo()
-            if bk then
-                rbDesc:SetText(string.format("Backup ready: saved %s before %s import. Restores settings even after /reload.", tostring(bk.date), (bk.mode == "MERGE") and "Merge" or "Replace"))
-                btnUndo:SetEnabled(not inCombat)
-                btnUndo:SetAlpha(inCombat and 0.45 or 1.0)
+            local backups = self:GetProfileBackups()
+            local count = math.min(5, #backups)
+            btnSaveBackup:SetEnabled(not inCombat)
+            btnSaveBackup:SetAlpha(inCombat and 0.45 or 1.0)
+            if count > 0 then
+                rbDesc:SetText(string.format("%d / 5 backups saved (newest first). Restoring saves a Pre-Restore backup automatically.", count))
             else
-                rbDesc:SetText("No import backup saved yet. A backup is saved automatically before each import.")
-                btnUndo:SetEnabled(false)
-                btnUndo:SetAlpha(0.45)
+                rbDesc:SetText("No backups saved yet. Snapshots are created automatically before upgrades, imports, resets, and restores.")
+            end
+            for bIdx = 1, 5 do
+                local row = dmBackupRows[bIdx]
+                local bk = backups[bIdx]
+                if bk then
+                    row.metaTxt:SetText(string.format("|cFFF5B82E[%s]|r  %s  |cFF64748B(v%s)|r",
+                        tostring(bk.reason or "Manual"), tostring(bk.date or "Unknown"), tostring(bk.version or VERSION)))
+                    row.restoreBtn:SetEnabled(not inCombat)
+                    row.restoreBtn:SetAlpha(inCombat and 0.45 or 1.0)
+                    row:Show()
+                else
+                    row:Hide()
+                end
             end
 
             local showPrev = (decodedPreview ~= nil)
@@ -10820,6 +11005,7 @@ function DM:ShowStudioModal(mode)
             applyThemeChk:SetShown(showPrev and decodedPreview.hasTheme == true)
             safetyLbl:SetShown(showPrev)
             btnApply:SetShown(showPrev)
+            local extraRowsH = math.max(1, count) * 32
             if showPrev then
                 modeReplaceBtn.isAccent = (importMode == "REPLACE")
                 modeMergeBtn.isAccent = (importMode == "MERGE")
@@ -10829,9 +11015,9 @@ function DM:ShowStudioModal(mode)
                 if applyThemeChk.RefreshStyle then applyThemeChk.RefreshStyle(false) end
                 btnApply:SetEnabled(not inCombat)
                 btnApply:SetAlpha(inCombat and 0.45 or 1.0)
-                pChild:SetHeight(630)
+                pChild:SetHeight(600 + extraRowsH)
             else
-                pChild:SetHeight(470)
+                pChild:SetHeight(440 + extraRowsH)
             end
         end
 
@@ -10889,15 +11075,28 @@ function DM:ShowStudioModal(mode)
             RefreshStandaloneProfilesUI()
         end)
 
-        btnUndo:SetScript("OnClick", function()
-            local ok, res = self:RollbackLastImport()
+        btnSaveBackup:SetScript("OnClick", function()
+            local ok, res = self:CreateProfileBackup("Manual")
             if not ok then
-                impMeta:SetText("|cFFEF4444" .. tostring(res or "Could not undo last import.") .. "|r")
+                impMeta:SetText("|cFFEF4444" .. tostring(res or "Could not save backup.") .. "|r")
                 return
             end
-            impMeta:SetText("|cFF34D399Restored pre-import DynamicMarker settings.|r")
+            impMeta:SetText(string.format("|cFF34D399Saved manual DynamicMarker backup (%s).|r", tostring(res and res.date or "now")))
             RefreshStandaloneProfilesUI()
         end)
+
+        for bIdx = 1, 5 do
+            dmBackupRows[bIdx].restoreBtn:SetScript("OnClick", function()
+                local ok, res = self:RestoreProfileBackup(bIdx)
+                if not ok then
+                    impMeta:SetText("|cFFEF4444" .. tostring(res or "Could not restore backup.") .. "|r")
+                    return
+                end
+                impMeta:SetText(string.format("|cFF34D399Restored DynamicMarker backup (%s, %s). Pre-Restore saved in slot 1.|r",
+                    tostring(res and res.restoredReason or "Backup"), tostring(res and res.restoredDate or "")))
+                RefreshStandaloneProfilesUI()
+            end)
+        end
 
         m._activeMode = "PROFILES"
         m._refreshStandaloneProfilesUI = RefreshStandaloneProfilesUI
@@ -11420,16 +11619,23 @@ end
 DM.ResetHUDPosition = DM.ResetHUDPositions
 
 function DM:ResetDefaults()
+    if self.db and self.CreateProfileBackup and not (_G.InCombatLockdown and _G.InCombatLockdown()) then
+        pcall(self.CreateProfileBackup, self, "Pre-Reset")
+    end
     local prevMigrated = self.db and self.db.migratedFromFocusMarker
     local prevBridgeVer = self.db and self.db.focusMarkerBridgeVersion
     local prevLegacy = self.db and SafeDeepCopyValue(self.db.legacyFocusMarker)
     local prevHint = self.db and self.db.focusMarkerHintShown
+    local prevBackups = self.db and SafeDeepCopyValue(self.db._profileBackups)
+    local prevBackupMM = self.db and self.db._lastBackupMajorMinor
     _G.DynamicMarkerDB = DeepCopyDefaults(DB_DEFAULTS, {})
     self.db = _G.DynamicMarkerDB
     if prevMigrated ~= nil then self.db.migratedFromFocusMarker = prevMigrated end
     if prevBridgeVer ~= nil then self.db.focusMarkerBridgeVersion = prevBridgeVer end
     if type(prevLegacy) == "table" then self.db.legacyFocusMarker = prevLegacy end
     if prevHint ~= nil then self.db.focusMarkerHintShown = prevHint end
+    if type(prevBackups) == "table" then self.db._profileBackups = prevBackups end
+    if prevBackupMM ~= nil then self.db._lastBackupMajorMinor = prevBackupMM end
     self.db.iconOrder = { 1, 2, 3, 4, 5, 6, 7, 8 }
     self.db.flareOrder = { 1, 2, 3, 4, 5, 6, 7, 8 }
     self.db.flareEnabled = {
@@ -13671,6 +13877,9 @@ evtFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
 
     elseif event == "PLAYER_LOGIN" then
         DM:InitDB()
+        if DM.CheckVersionUpgradeBackup then
+            pcall(DM.CheckVersionUpgradeBackup, DM)
+        end
         Suite.modules["marker"] = MarkerModuleDescriptor
         Suite.modules["DynamicMarker"] = MarkerModuleDescriptor
         if IsModuleDisabledInSuite("DynamicMarker") then

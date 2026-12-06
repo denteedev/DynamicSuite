@@ -3801,38 +3801,89 @@ local function BuildSuiteStudioProfilesTab(tvChild, updateScrollFn, mainWin)
     pvCombatNote:SetText("")
 
     -- ========================================================================
-    -- CARD 3: UNDO LAST IMPORT (ROLLBACK)
+    -- CARD 3: AUTOMATIC PROFILE BACKUPS (5-SLOT ROLLING HISTORY)
     -- ========================================================================
     local rollbackCard = _G.CreateFrame("Frame", nil, panel)
     rollbackCard:SetPoint("TOPLEFT", importCard, "BOTTOMLEFT", 0, -10)
     rollbackCard:SetPoint("TOPRIGHT", importCard, "BOTTOMRIGHT", 0, -10)
-    rollbackCard:SetHeight(112)
+    rollbackCard:SetHeight(168)
     StyleObsidianCard(rollbackCard)
 
     local rbHdr = UI.CreateSectionHeader(
         rollbackCard, -10,
-        "UNDO LAST IMPORT",
-        "Restore the exact settings you had before your most recent import, even after reloading your UI.",
+        "AUTOMATIC PROFILE BACKUPS",
+        "Rolling 5-snapshot safety net saved automatically before upgrades, imports, resets, and restores.",
         14
     )
 
-    local rbRow = _G.CreateFrame("Frame", nil, rollbackCard)
-    rbRow:SetPoint("TOPLEFT", rbHdr, "BOTTOMLEFT", 0, -10)
-    rbRow:SetPoint("TOPRIGHT", rbHdr, "BOTTOMRIGHT", 0, -10)
-    rbRow:SetHeight(34)
+    local rbTopRow = _G.CreateFrame("Frame", nil, rollbackCard)
+    rbTopRow:SetPoint("TOPLEFT", rbHdr, "BOTTOMLEFT", 0, -8)
+    rbTopRow:SetPoint("TOPRIGHT", rbHdr, "BOTTOMRIGHT", 0, -8)
+    rbTopRow:SetHeight(26)
 
-    local rbConfirming = false
-    local rbConfirmTimer = nil
-    local rbBtn = CreateFlatButton(rbRow, 162, 26, "Undo Last Import", false)
-    rbBtn:SetPoint("RIGHT", rbRow, "RIGHT", 0, 0)
+    local rbSaveNowBtn = CreateFlatButton(rbTopRow, 134, 24, "Save Backup Now", false)
+    rbSaveNowBtn:SetPoint("RIGHT", rbTopRow, "RIGHT", 0, 0)
 
-    local rbStatusFS = rbRow:CreateFontString(nil, "OVERLAY")
-    rbStatusFS:SetPoint("LEFT", rbRow, "LEFT", 0, 0)
-    rbStatusFS:SetPoint("RIGHT", rbBtn, "LEFT", -12, 0)
+    local rbStatusFS = rbTopRow:CreateFontString(nil, "OVERLAY")
+    rbStatusFS:SetPoint("LEFT", rbTopRow, "LEFT", 0, 0)
+    rbStatusFS:SetPoint("RIGHT", rbSaveNowBtn, "LEFT", -12, 0)
     rbStatusFS:SetJustifyH("LEFT")
-    rbStatusFS:SetWordWrap(true)
-    if rbStatusFS.SetMaxLines then rbStatusFS:SetMaxLines(2) end
-    UI.SetFont(rbStatusFS, 10.5, "", 0.76, 0.80, 0.88, 1.0)
+    rbStatusFS:SetWordWrap(false)
+    UI.SetFont(rbStatusFS, 10, "", 0.76, 0.80, 0.88, 1.0)
+
+    local rbListFrame = _G.CreateFrame("Frame", nil, rollbackCard)
+    rbListFrame:SetPoint("TOPLEFT", rbTopRow, "BOTTOMLEFT", 0, -8)
+    rbListFrame:SetPoint("TOPRIGHT", rbTopRow, "BOTTOMRIGHT", 0, -8)
+    rbListFrame:SetHeight(40)
+
+    local rbEmptyFS = rbListFrame:CreateFontString(nil, "OVERLAY")
+    rbEmptyFS:SetPoint("TOPLEFT", rbListFrame, "TOPLEFT", 2, -6)
+    rbEmptyFS:SetPoint("TOPRIGHT", rbListFrame, "TOPRIGHT", -2, -6)
+    rbEmptyFS:SetJustifyH("LEFT")
+    rbEmptyFS:SetWordWrap(true)
+    UI.SetFont(rbEmptyFS, 10, "", 0.58, 0.64, 0.72, 1.0)
+    rbEmptyFS:SetText("No backups saved yet. Snapshots are created automatically before upgrades, imports, resets, and restores.")
+
+    local rbConfirmSlot = nil
+    local rbConfirmTimer = nil
+    local rbVisibleRowCount = 0
+    local rbRows = {}
+    for slotIdx = 1, 5 do
+        local row = _G.CreateFrame("Frame", nil, rbListFrame)
+        row:SetHeight(32)
+        row:SetPoint("TOPLEFT", rbListFrame, "TOPLEFT", 0, -((slotIdx - 1) * 36))
+        row:SetPoint("TOPRIGHT", rbListFrame, "TOPRIGHT", 0, -((slotIdx - 1) * 36))
+        row.bg = UI.SolidTex(row, "BACKGROUND", 2, 0.035, 0.039, 0.051, 0.96)
+        row.bg:SetAllPoints()
+        UI.CreatePixelBorder(row, 0.145, 0.165, 0.212, 0.85, 3)
+
+        local reasonPill = _G.CreateFrame("Frame", nil, row)
+        reasonPill:SetSize(96, 18)
+        reasonPill:SetPoint("LEFT", row, "LEFT", 8, 0)
+        reasonPill.bg = UI.SolidTex(reasonPill, "BACKGROUND", 3, 0.10, 0.12, 0.16, 0.95)
+        reasonPill.bg:SetAllPoints()
+        UI.CreatePixelBorder(reasonPill, 0.24, 0.28, 0.36, 0.90, 4)
+        reasonPill.txt = reasonPill:CreateFontString(nil, "OVERLAY")
+        reasonPill.txt:SetPoint("CENTER", reasonPill, "CENTER", 0, 0)
+        UI.SetFont(reasonPill.txt, 8.5, "", 0.90, 0.93, 0.98, 1.0)
+        row.reasonPill = reasonPill
+
+        local restoreBtn = CreateFlatButton(row, 82, 22, "Restore", false)
+        restoreBtn:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+        row.restoreBtn = restoreBtn
+
+        local metaFS = row:CreateFontString(nil, "OVERLAY")
+        metaFS:SetPoint("LEFT", reasonPill, "RIGHT", 10, 0)
+        metaFS:SetPoint("RIGHT", restoreBtn, "LEFT", -10, 0)
+        metaFS:SetJustifyH("LEFT")
+        metaFS:SetWordWrap(false)
+        UI.SetFont(metaFS, 10, "", 0.82, 0.86, 0.92, 1.0)
+        row.metaFS = metaFS
+
+        row._slotIdx = slotIdx
+        row:Hide()
+        rbRows[slotIdx] = row
+    end
 
     local function ReflowProfilesLayout()
         local w = panel:GetWidth() or tvChild:GetWidth() or 740
@@ -3922,7 +3973,12 @@ local function BuildSuiteStudioProfilesTab(tvChild, updateScrollFn, mainWin)
         end
         importCard:SetHeight(impCardH)
 
-        lastTotalHeight = expCardH + 10 + impCardH + 10 + 112 + 16
+        local listH = (rbVisibleRowCount > 0) and (rbVisibleRowCount * 36 - 4) or 34
+        rbListFrame:SetHeight(listH)
+        local rbCardH = 10 + 36 + 8 + 26 + 8 + listH + 14
+        rollbackCard:SetHeight(rbCardH)
+
+        lastTotalHeight = expCardH + 10 + impCardH + 10 + rbCardH + 16
         panel:SetHeight(lastTotalHeight)
     end
 
@@ -3931,23 +3987,57 @@ local function BuildSuiteStudioProfilesTab(tvChild, updateScrollFn, mainWin)
             rbConfirmTimer:Cancel()
             rbConfirmTimer = nil
         end
-        rbConfirming = false
+        rbConfirmSlot = nil
         local inCombat = (type(_G.InCombatLockdown) == "function" and _G.InCombatLockdown()) == true
-        local info = codec and codec.GetLastBackupInfo and codec.GetLastBackupInfo() or nil
-        if info then
-            rbStatusFS:SetText(string.format("Backup ready: saved %s before %s import (%d sections).",
-                tostring(info.date), tostring(info.mode == "MERGE" and "Merge" or "Replace"), tonumber(info.moduleCount) or 0))
-            rbStatusFS:SetTextColor(0.86, 0.90, 0.96, 1.0)
-            rbBtn.label:SetText("Undo Last Import")
-            rbBtn:SetEnabled(not inCombat)
-            rbBtn:SetAlpha(inCombat and 0.45 or 1.0)
+        local ar, ag, ab = UI.GetActiveAccentColor()
+        local backups = (codec and codec.GetBackups and codec.GetBackups()) or {}
+        rbVisibleRowCount = math.min(5, #backups)
+
+        rbSaveNowBtn:SetEnabled(not inCombat)
+        rbSaveNowBtn:SetAlpha(inCombat and 0.45 or 1.0)
+        if rbVisibleRowCount > 0 then
+            rbStatusFS:SetText(string.format("%d / 5 backups saved (newest first). Restoring saves a Pre-Restore backup automatically.", rbVisibleRowCount))
+            rbStatusFS:SetTextColor(0.84, 0.88, 0.95, 1.0)
+            rbEmptyFS:Hide()
         else
-            rbStatusFS:SetText("No import backup saved yet. A backup is saved automatically before each import.")
+            rbStatusFS:SetText("0 / 5 backups saved.")
             rbStatusFS:SetTextColor(0.58, 0.64, 0.72, 1.0)
-            rbBtn.label:SetText("Undo Last Import")
-            rbBtn:SetEnabled(false)
-            rbBtn:SetAlpha(0.45)
+            rbEmptyFS:Show()
         end
+
+        for i = 1, 5 do
+            local row = rbRows[i]
+            local bk = backups[i]
+            if bk then
+                local reasonStr = tostring(bk.reason or "Manual")
+                row.reasonPill.txt:SetText(reasonStr)
+                if reasonStr == "Version Upgrade" or reasonStr == "Pre-Reset" then
+                    row.reasonPill.bg:SetColorTexture(UI.COLORS.GOLD.r, UI.COLORS.GOLD.g, UI.COLORS.GOLD.b, 0.20)
+                    row.reasonPill.dsBorder:SetColor(UI.COLORS.GOLD.r, UI.COLORS.GOLD.g, UI.COLORS.GOLD.b, 0.80)
+                    row.reasonPill.txt:SetTextColor(UI.COLORS.GOLD.r, UI.COLORS.GOLD.g, UI.COLORS.GOLD.b, 1.0)
+                elseif reasonStr == "Pre-Restore" then
+                    row.reasonPill.bg:SetColorTexture(0.220, 0.741, 0.973, 0.20)
+                    row.reasonPill.dsBorder:SetColor(0.220, 0.741, 0.973, 0.80)
+                    row.reasonPill.txt:SetTextColor(0.220, 0.741, 0.973, 1.0)
+                else
+                    row.reasonPill.bg:SetColorTexture(ar, ag, ab, 0.20)
+                    row.reasonPill.dsBorder:SetColor(ar, ag, ab, 0.80)
+                    row.reasonPill.txt:SetTextColor(1, 1, 1, 0.98)
+                end
+                row.metaFS:SetText(string.format("|cFFFFFFFF%s|r   |cFF475569|||r   v%s   |cFF475569|||r   %d sections",
+                    tostring(bk.date or "Unknown"), tostring(bk.version or "2.11.6"), tonumber(bk.moduleCount) or 0))
+                row.restoreBtn.label:SetText("Restore")
+                row.restoreBtn.label:SetTextColor(0.88, 0.91, 0.96, 1.0)
+                row.restoreBtn.dsBorder:SetColor(0.24, 0.28, 0.36, 0.90)
+                row.restoreBtn:SetEnabled(not inCombat)
+                row.restoreBtn:SetAlpha(inCombat and 0.45 or 1.0)
+                row:Show()
+            else
+                row:Hide()
+            end
+        end
+        ReflowProfilesLayout()
+        if updateScrollFn then updateScrollFn() end
     end
 
     local function RefreshPreviewCard()
@@ -4026,35 +4116,59 @@ local function BuildSuiteStudioProfilesTab(tvChild, updateScrollFn, mainWin)
         end
     end)
 
-    rbBtn:SetScript("OnClick", function()
-        if not codec or not codec.RollbackLastImport then return end
+    rbSaveNowBtn:SetScript("OnClick", function()
+        if not codec or not codec.CreateBackup then return end
         if type(_G.InCombatLockdown) == "function" and _G.InCombatLockdown() then
-            impFeedbackFS:SetText("|cFFEF4444Undo Last Import is disabled during combat.|r")
+            impFeedbackFS:SetText("|cFFEF4444Saving a backup is disabled during combat.|r")
             return
         end
-        if not rbConfirming then
-            rbConfirming = true
-            rbBtn.label:SetText("Confirm Undo?")
-            local gold = UI.COLORS.GOLD
-            rbBtn.label:SetTextColor(gold.r, gold.g, gold.b, 1)
-            rbBtn.dsBorder:SetColor(gold.r, gold.g, gold.b, 0.95)
-            rbConfirmTimer = _G.C_Timer.NewTimer(3.5, function()
-                RefreshRollbackState()
-            end)
-            return
-        end
-        local ok, res = codec.RollbackLastImport()
+        local ok, res = codec.CreateBackup("Manual")
         if not ok then
-            impFeedbackFS:SetText("|cFFEF4444" .. tostring(res or "Could not undo last import.") .. "|r")
-            RefreshRollbackState()
+            impFeedbackFS:SetText("|cFFEF4444" .. tostring(res or "Could not save profile backup.") .. "|r")
             return
         end
-        impFeedbackFS:SetText(string.format("|cFF34D399Restored %d sections to your pre-import settings.|r", res.restoredCount or 0))
+        impFeedbackFS:SetText(string.format("|cFF34D399Saved manual profile backup (%s).|r", tostring(res and res.date or "now")))
         RefreshRollbackState()
-        if res.needsReload then
-            ShowProfileReloadModal(res.reloadReasons)
-        end
     end)
+
+    for slotIdx = 1, 5 do
+        local row = rbRows[slotIdx]
+        row.restoreBtn:SetScript("OnClick", function()
+            if not codec or not codec.RestoreBackup then return end
+            if type(_G.InCombatLockdown) == "function" and _G.InCombatLockdown() then
+                impFeedbackFS:SetText("|cFFEF4444Restoring a backup is disabled during combat.|r")
+                return
+            end
+            if rbConfirmSlot ~= slotIdx then
+                if rbConfirmTimer then
+                    rbConfirmTimer:Cancel()
+                    rbConfirmTimer = nil
+                end
+                RefreshRollbackState()
+                rbConfirmSlot = slotIdx
+                row.restoreBtn.label:SetText("Confirm?")
+                local gold = UI.COLORS.GOLD
+                row.restoreBtn.label:SetTextColor(gold.r, gold.g, gold.b, 1)
+                row.restoreBtn.dsBorder:SetColor(gold.r, gold.g, gold.b, 0.95)
+                rbConfirmTimer = _G.C_Timer.NewTimer(3.5, function()
+                    RefreshRollbackState()
+                end)
+                return
+            end
+            local ok, res = codec.RestoreBackup(slotIdx)
+            if not ok then
+                impFeedbackFS:SetText("|cFFEF4444" .. tostring(res or "Could not restore backup.") .. "|r")
+                RefreshRollbackState()
+                return
+            end
+            impFeedbackFS:SetText(string.format("|cFF34D399Restored %d sections (%s, %s). A Pre-Restore backup was saved in slot 1.|r",
+                res.restoredCount or 0, tostring(res.restoredReason or "Backup"), tostring(res.restoredDate or "")))
+            RefreshRollbackState()
+            if res.needsReload then
+                ShowProfileReloadModal(res.reloadReasons)
+            end
+        end)
+    end
 
     panel:SetScript("OnSizeChanged", function()
         if panel:IsShown() then
@@ -6019,6 +6133,9 @@ function addonTable.CreateMainConfigUI()
             end
         end
         UpdateRailSearchBoxVisual()
+        if f.RefreshLeftRailLayout then
+            f.RefreshLeftRailLayout()
+        end
     end
     f.ExitSearchViewToPrevious = ExitSearchViewToPrevious
 
@@ -6052,6 +6169,9 @@ function addonTable.CreateMainConfigUI()
     end)
     railSearchBox:SetScript("OnTextChanged", function(_, userInput)
         UpdateRailSearchBoxVisual()
+        if f.RefreshLeftRailLayout then
+            f.RefreshLeftRailLayout()
+        end
         if not userInput then return end
         if activeWorkspaceView ~= "SEARCH_VIEW" then
             f.preSearchWorkspaceView = activeWorkspaceView
@@ -6072,6 +6192,9 @@ function addonTable.CreateMainConfigUI()
         if curTxt ~= "" then
             selfBox:SetText("")
             UpdateRailSearchBoxVisual()
+            if f.RefreshLeftRailLayout then
+                f.RefreshLeftRailLayout()
+            end
             if f.searchView and f.searchView.Refresh then
                 f.searchView.Refresh()
             end
@@ -6105,7 +6228,7 @@ function addonTable.CreateMainConfigUI()
         resetSortTxt:SetTextColor(1, 1, 1, 1)
         GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
         GameTooltip:SetText("Reset Module Order", 1, 1, 1)
-        GameTooltip:AddLine("Restores the default 4-category module layout (Combat & Group, Progression & Quests, Inventory & Social, Performance & System).", 0.82, 0.86, 0.92, true)
+        GameTooltip:AddLine("Restores the default 4-category module layout (Combat & Raid, Social & Group, Character & Loot, System & View).", 0.82, 0.86, 0.92, true)
         GameTooltip:Show()
     end)
     resetSortBtn:SetScript("OnLeave", function(selfBtn)
@@ -6346,16 +6469,64 @@ function addonTable.CreateMainConfigUI()
         UpdateRailScrollBar()
     end)
 
-    -- 4 Category Sub-Headers inside railModuleChild (shown in default grouped order)
+    -- 4 Collapsible Category Sub-Headers inside railModuleChild (shown in default 4/3/3/3 grouped order)
+    local function GetCollapsedRailCategoriesTable(createIfMissing)
+        local gTbl = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or nil
+        if type(gTbl) ~= "table" then
+            if _G.DynamicSuiteDB and type(_G.DynamicSuiteDB.global) == "table" then
+                gTbl = _G.DynamicSuiteDB.global
+            elseif createIfMissing then
+                _G.DynamicSuiteDB = type(_G.DynamicSuiteDB) == "table" and _G.DynamicSuiteDB or {}
+                _G.DynamicSuiteDB.global = type(_G.DynamicSuiteDB.global) == "table" and _G.DynamicSuiteDB.global or {}
+                gTbl = _G.DynamicSuiteDB.global
+            end
+        end
+        if type(gTbl) ~= "table" then return nil end
+        if type(gTbl.collapsedRailCategories) ~= "table" then
+            if not createIfMissing then return nil end
+            gTbl.collapsedRailCategories = {}
+        end
+        return gTbl.collapsedRailCategories
+    end
+
+    local function IsRailCategoryCollapsed(catKey)
+        if not catKey then return false end
+        local tbl = GetCollapsedRailCategoriesTable(false)
+        return (type(tbl) == "table" and tbl[catKey] == true)
+    end
+    f.IsRailCategoryCollapsed = IsRailCategoryCollapsed
+
+    local function ToggleRailCategoryCollapsed(catKey)
+        if not catKey then return false end
+        local tbl = GetCollapsedRailCategoriesTable(true)
+        if type(tbl) ~= "table" then return false end
+        local nextState = not (tbl[catKey] == true)
+        tbl[catKey] = nextState and true or nil
+        if _G.DynamicSuiteDB and type(_G.DynamicSuiteDB.global) == "table" and _G.DynamicSuiteDB.global.collapsedRailCategories ~= tbl then
+            _G.DynamicSuiteDB.global.collapsedRailCategories = _G.DynamicSuiteDB.global.collapsedRailCategories or {}
+            _G.DynamicSuiteDB.global.collapsedRailCategories[catKey] = tbl[catKey]
+        end
+        if f.RefreshLeftRailLayout then
+            f.RefreshLeftRailLayout()
+        end
+        return nextState
+    end
+    f.ToggleRailCategoryCollapsed = ToggleRailCategoryCollapsed
+
     local railCategoryHeaders = {}
     local function GetOrCreateRailCategoryHeader(catKey, catLabel)
         local hdr = railCategoryHeaders[catKey]
         if hdr then
+            hdr._catKey = catKey
+            hdr._catLabel = catLabel or ""
             if hdr.label then hdr.label:SetText(catLabel or "") end
             return hdr
         end
-        hdr = CreateFrame("Frame", nil, railModuleChild)
-        hdr:SetSize(RAIL_W - 20, 16)
+        hdr = CreateFrame("Button", nil, railModuleChild)
+        hdr:RegisterForClicks("LeftButtonUp")
+        hdr:SetSize(RAIL_W - 20, 18)
+        hdr._catKey = catKey
+        hdr._catLabel = catLabel or ""
         local ar, ag, ab = UI.GetActiveAccentColor()
         hdr.tick = UI.SolidTex(hdr, "OVERLAY", 3, ar, ag, ab, 0.85)
         hdr.tick:SetSize(2, 9)
@@ -6368,10 +6539,38 @@ function addonTable.CreateMainConfigUI()
         UI.SetFont(hdr.label, 8.5, "", 0.58, 0.65, 0.76, 0.95)
         hdr.label:SetText(catLabel or "")
 
+        hdr.chevron = hdr:CreateTexture(nil, "OVERLAY", nil, 3)
+        hdr.chevron:SetSize(10, 10)
+        hdr.chevron:SetPoint("RIGHT", hdr, "RIGHT", -2, 0)
+        hdr.chevron:SetTexture("Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_chevron_down.tga")
+        hdr.chevron:SetVertexColor(0.62, 0.68, 0.78, 0.85)
+        UI.DisablePixelSnap(hdr.chevron)
+
         hdr.line = UI.SolidTex(hdr, "ARTWORK", 2, 1, 1, 1, 0.08)
         hdr.line:SetHeight(1)
         hdr.line:SetPoint("LEFT", hdr.label, "RIGHT", 6, 0)
-        hdr.line:SetPoint("RIGHT", hdr, "RIGHT", 0, 0)
+        hdr.line:SetPoint("RIGHT", hdr.chevron, "LEFT", -5, 0)
+
+        hdr:SetScript("OnEnter", function(selfHdr)
+            local r, g, b = UI.GetActiveAccentColor()
+            selfHdr.label:SetTextColor(1, 1, 1, 0.98)
+            selfHdr.chevron:SetVertexColor(r, g, b, 1.0)
+            selfHdr.line:SetColorTexture(r, g, b, 0.30)
+            GameTooltip:SetOwner(selfHdr, "ANCHOR_RIGHT")
+            GameTooltip:SetText(selfHdr._catLabel or "Category", 1, 1, 1)
+            local isCol = IsRailCategoryCollapsed(selfHdr._catKey)
+            GameTooltip:AddLine(isCol and "Click to expand this category." or "Click to collapse this category.", 0.82, 0.86, 0.92, true)
+            GameTooltip:Show()
+        end)
+        hdr:SetScript("OnLeave", function(selfHdr)
+            selfHdr.label:SetTextColor(0.58, 0.65, 0.76, 0.95)
+            selfHdr.chevron:SetVertexColor(0.62, 0.68, 0.78, 0.85)
+            selfHdr.line:SetColorTexture(1, 1, 1, 0.08)
+            GameTooltip:Hide()
+        end)
+        hdr:SetScript("OnClick", function(selfHdr)
+            ToggleRailCategoryCollapsed(selfHdr._catKey)
+        end)
 
         railCategoryHeaders[catKey] = hdr
         return hdr
@@ -6431,6 +6630,46 @@ function addonTable.CreateMainConfigUI()
         conflictPip:SetPoint("RIGHT", pillSwitch, "LEFT", -4, 0)
         conflictPip:Hide()
         card.conflictPip = conflictPip
+
+        local yieldBadge = CreateFrame("Button", nil, card)
+        yieldBadge:SetSize(34, 13)
+        yieldBadge:SetPoint("RIGHT", pillSwitch, "LEFT", -4, 0)
+        yieldBadge.bg = UI.SolidTex(yieldBadge, "BACKGROUND", 4, UI.COLORS.GOLD.r, UI.COLORS.GOLD.g, UI.COLORS.GOLD.b, 0.22)
+        yieldBadge.bg:SetAllPoints()
+        UI.CreatePixelBorder(yieldBadge, UI.COLORS.GOLD.r, UI.COLORS.GOLD.g, UI.COLORS.GOLD.b, 0.88, 5)
+        yieldBadge.label = yieldBadge:CreateFontString(nil, "OVERLAY")
+        yieldBadge.label:SetPoint("CENTER", yieldBadge, "CENTER", 0, 0)
+        UI.SetFont(yieldBadge.label, 7.5, "", UI.COLORS.GOLD.r, UI.COLORS.GOLD.g, UI.COLORS.GOLD.b, 1.0)
+        yieldBadge.label:SetText("YIELD")
+        yieldBadge:SetScript("OnEnter", function(selfBadge)
+            GameTooltip:SetOwner(selfBadge, "ANCHOR_RIGHT")
+            GameTooltip:SetText("Auto-Yield Active", UI.COLORS.GOLD.r, UI.COLORS.GOLD.g, UI.COLORS.GOLD.b)
+            GameTooltip:AddLine(card._yieldTooltipText or "Standing aside for a detected third-party addon.", 0.86, 0.90, 0.96, true)
+            GameTooltip:Show()
+        end)
+        yieldBadge:SetScript("OnLeave", function()
+            GameTooltip:Hide()
+        end)
+        yieldBadge:SetScript("OnClick", function()
+            if addonTable.OpenWorkspaceView then
+                addonTable.OpenWorkspaceView("GUIDED_SETUP")
+            end
+        end)
+        yieldBadge:Hide()
+        card.yieldBadge = yieldBadge
+
+        local searchMatchBadge = CreateFrame("Frame", nil, card)
+        searchMatchBadge:SetSize(20, 13)
+        searchMatchBadge:SetPoint("RIGHT", pillSwitch, "LEFT", -4, 0)
+        searchMatchBadge.bg = UI.SolidTex(searchMatchBadge, "BACKGROUND", 4, UI.COLORS.ACCENT.r, UI.COLORS.ACCENT.g, UI.COLORS.ACCENT.b, 0.24)
+        searchMatchBadge.bg:SetAllPoints()
+        UI.CreatePixelBorder(searchMatchBadge, UI.COLORS.ACCENT.r, UI.COLORS.ACCENT.g, UI.COLORS.ACCENT.b, 0.85, 5)
+        searchMatchBadge.label = searchMatchBadge:CreateFontString(nil, "OVERLAY")
+        searchMatchBadge.label:SetPoint("CENTER", searchMatchBadge, "CENTER", 0, 0)
+        UI.SetFont(searchMatchBadge.label, 8, "", 1, 1, 1, 0.98)
+        searchMatchBadge.label:SetText("")
+        searchMatchBadge:Hide()
+        card.searchMatchBadge = searchMatchBadge
 
         local newPill = CreateFrame("Frame", nil, card)
         newPill:SetSize(28, 13)
@@ -6529,26 +6768,50 @@ function addonTable.CreateMainConfigUI()
                 mTitle:ClearAllPoints()
                 mTitle:SetPoint("TOPLEFT", card, "TOPLEFT", 28, -5)
                 if leftControl then
+                    if card.yieldBadge then card.yieldBadge:Hide() end
+                    if card.searchMatchBadge then card.searchMatchBadge:Hide() end
+                    if card.newPill then card.newPill:Hide() end
                     mTitle:SetPoint("RIGHT", leftControl, "LEFT", gapX or -4, 0)
                     return
                 end
-                if card.newPill and card._hasUnseenNewBadge and not card._isArmedSwap then
-                    card.newPill:ClearAllPoints()
-                    if card.conflictPip and card.conflictPip:IsShown() then
-                        card.newPill:SetPoint("RIGHT", card.conflictPip, "LEFT", -4, 0)
-                    else
-                        card.newPill:SetPoint("RIGHT", pillSwitch, "LEFT", -5, 0)
-                    end
-                    card.newPill:Show()
-                    mTitle:SetPoint("RIGHT", card.newPill, "LEFT", -4, 0)
-                else
-                    if card.newPill then card.newPill:Hide() end
-                    if card.conflictPip and card.conflictPip:IsShown() then
-                        mTitle:SetPoint("RIGHT", card.conflictPip, "LEFT", -4, 0)
-                    else
-                        mTitle:SetPoint("RIGHT", pillSwitch, "LEFT", -6, 0)
-                    end
+                local anchorRight = pillSwitch
+                local rightGap = -6
+
+                if card.yieldBadge and card._isYielding and not card._isArmedSwap then
+                    card.yieldBadge:ClearAllPoints()
+                    card.yieldBadge:SetPoint("RIGHT", anchorRight, "LEFT", -4, 0)
+                    card.yieldBadge:Show()
+                    anchorRight = card.yieldBadge
+                    rightGap = -4
+                elseif card.yieldBadge then
+                    card.yieldBadge:Hide()
                 end
+
+                local matchCount = tonumber(card._searchMatchCount) or 0
+                if card.searchMatchBadge and matchCount > 0 and not card._isArmedSwap then
+                    local txt = (matchCount > 9) and "9+" or tostring(matchCount)
+                    card.searchMatchBadge.label:SetText(txt)
+                    card.searchMatchBadge:SetWidth((#txt >= 2) and 22 or 16)
+                    card.searchMatchBadge:ClearAllPoints()
+                    card.searchMatchBadge:SetPoint("RIGHT", anchorRight, "LEFT", -4, 0)
+                    card.searchMatchBadge:Show()
+                    anchorRight = card.searchMatchBadge
+                    rightGap = -4
+                elseif card.searchMatchBadge then
+                    card.searchMatchBadge:Hide()
+                end
+
+                if card.newPill and card._hasUnseenNewBadge and not card._isArmedSwap and matchCount == 0 and not card._isYielding then
+                    card.newPill:ClearAllPoints()
+                    card.newPill:SetPoint("RIGHT", anchorRight, "LEFT", -4, 0)
+                    card.newPill:Show()
+                    anchorRight = card.newPill
+                    rightGap = -4
+                elseif card.newPill then
+                    card.newPill:Hide()
+                end
+
+                mTitle:SetPoint("RIGHT", anchorRight, "LEFT", rightGap, 0)
             end
             card.UpdateTopLineRightAnchor = UpdateTopLineRightAnchor
 
@@ -7028,6 +7291,40 @@ function addonTable.CreateMainConfigUI()
         for _, hdr in pairs(railCategoryHeaders) do
             if hdr and hdr.Hide then hdr:Hide() end
         end
+        for _, existingCard in pairs(railModuleCardsByKey) do
+            if existingCard and existingCard.Hide then
+                existingCard._searchMatchCount = 0
+                existingCard:Hide()
+            end
+        end
+
+        local rawSearch = (railSearchBox and railSearchBox.GetText and railSearchBox:GetText()) or ""
+        local searchQuery = tostring(rawSearch):lower():gsub("^%s+", ""):gsub("%s+$", "")
+        local isSearching = (searchQuery ~= "")
+        local searchCounts = {}
+        if isSearching and addonTable.QuerySearchMatches then
+            local _, counts = addonTable.QuerySearchMatches(searchQuery)
+            if type(counts) == "table" then
+                searchCounts = counts
+            end
+        end
+
+        local function DoesModuleMatchSearch(modInfo, sKey)
+            if not isSearching then return true, 0 end
+            local cnt = searchCounts[sKey] or 0
+            if cnt > 0 then return true, cnt end
+            local hay = table.concat({
+                tostring(modInfo.title or ""),
+                tostring(modInfo.name or ""),
+                tostring(modInfo.subtitle or ""),
+                tostring(modInfo.slash or ""),
+                tostring(sKey or ""),
+            }, " "):lower()
+            if hay:find(searchQuery, 1, true) then
+                return true, 0
+            end
+            return false, 0
+        end
 
         local curY = 0
         if not isCustom and type(addonTable.SUITE_RAIL_CATEGORIES) == "table" and #addonTable.SUITE_RAIL_CATEGORIES > 0 then
@@ -7042,35 +7339,82 @@ function addonTable.CreateMainConfigUI()
 
             local placed = {}
             local cardIdx = 0
-            for catIdx, catDef in ipairs(addonTable.SUITE_RAIL_CATEGORIES) do
+            local visibleCatCount = 0
+            for _, catDef in ipairs(addonTable.SUITE_RAIL_CATEGORIES) do
                 local catMods = {}
+                local catCounts = {}
                 for _, mKey in ipairs(catDef.modules or {}) do
                     local mInfo = modByKey[mKey]
                     if mInfo and not placed[mInfo] then
                         placed[mInfo] = true
-                        table.insert(catMods, mInfo)
+                        local okMatch, mCnt = DoesModuleMatchSearch(mInfo, mKey)
+                        if okMatch then
+                            catMods[#catMods + 1] = mInfo
+                            catCounts[mInfo] = mCnt
+                        end
                     end
                 end
                 if #catMods > 0 then
-                    if catIdx > 1 then
+                    visibleCatCount = visibleCatCount + 1
+                    if visibleCatCount > 1 then
                         curY = curY + 4
                     end
+                    local isCollapsed = (not isSearching) and IsRailCategoryCollapsed(catDef.key)
                     local hdr = GetOrCreateRailCategoryHeader(catDef.key, catDef.label)
                     hdr:ClearAllPoints()
                     hdr:SetPoint("TOPLEFT", railModuleChild, "TOPLEFT", 10, -curY)
+                    if hdr.chevron then
+                        hdr.chevron:SetTexture("Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\" .. (isCollapsed and "icon_chevron_up.tga" or "icon_chevron_down.tga"))
+                    end
                     hdr:Show()
-                    curY = curY + 17
+                    curY = curY + 19
 
-                    for _, modInfo in ipairs(catMods) do
+                    if not isCollapsed then
+                        for _, modInfo in ipairs(catMods) do
+                            cardIdx = cardIdx + 1
+                            local aKey = modInfo.addonName or modInfo.name or modInfo.key
+                            local sKey = modInfo.id or modInfo.key or tostring(aKey):lower():gsub("^dynamic", "")
+                            local card = railModuleCardsByKey[sKey] or railModuleCardsByKey[aKey] or (modInfo.key and railModuleCardsByKey[modInfo.key])
+                            if not card then
+                                card = CreateRailModuleCard(cardIdx, modInfo)
+                            end
+                            if card then
+                                card.modInfo = modInfo
+                                card._searchMatchCount = catCounts[modInfo] or 0
+                                if card.modIcon then
+                                    card.modIcon:SetTexture(UI.GetModuleIconPath(aKey, modInfo.icon))
+                                end
+                                card:ClearAllPoints()
+                                card:SetPoint("TOPLEFT", railModuleChild, "TOPLEFT", 10, -curY)
+                                card.railIndex = cardIdx
+                                card._railY = curY
+                                card:Show()
+                                if card.UpdateNudgeVisibility then
+                                    card.UpdateNudgeVisibility()
+                                end
+                                table.insert(railModuleCards, card)
+                                curY = curY + 38
+                            end
+                        end
+                    end
+                end
+            end
+
+            -- Append any extra/third-party registered modules not in the 4 core categories
+            for _, modInfo in ipairs(ordered) do
+                if not placed[modInfo] then
+                    local aKey = modInfo.addonName or modInfo.name or modInfo.key
+                    local sKey = modInfo.id or modInfo.key or tostring(aKey):lower():gsub("^dynamic", "")
+                    local okMatch, mCnt = DoesModuleMatchSearch(modInfo, sKey)
+                    if okMatch then
                         cardIdx = cardIdx + 1
-                        local aKey = modInfo.addonName or modInfo.name or modInfo.key
-                        local sKey = modInfo.id or modInfo.key or tostring(aKey):lower():gsub("^dynamic", "")
                         local card = railModuleCardsByKey[sKey] or railModuleCardsByKey[aKey] or (modInfo.key and railModuleCardsByKey[modInfo.key])
                         if not card then
                             card = CreateRailModuleCard(cardIdx, modInfo)
                         end
                         if card then
                             card.modInfo = modInfo
+                            card._searchMatchCount = mCnt or 0
                             if card.modIcon then
                                 card.modIcon:SetTexture(UI.GetModuleIconPath(aKey, modInfo.icon))
                             end
@@ -7088,19 +7432,21 @@ function addonTable.CreateMainConfigUI()
                     end
                 end
             end
-
-            -- Append any extra/third-party registered modules not in the 4 core categories
+        else
+            local cardIdx = 0
             for _, modInfo in ipairs(ordered) do
-                if not placed[modInfo] then
+                local aKey = modInfo.addonName or modInfo.name or modInfo.key
+                local sKey = modInfo.id or modInfo.key or tostring(aKey):lower():gsub("^dynamic", "")
+                local okMatch, mCnt = DoesModuleMatchSearch(modInfo, sKey)
+                if okMatch then
                     cardIdx = cardIdx + 1
-                    local aKey = modInfo.addonName or modInfo.name or modInfo.key
-                    local sKey = modInfo.id or modInfo.key or tostring(aKey):lower():gsub("^dynamic", "")
                     local card = railModuleCardsByKey[sKey] or railModuleCardsByKey[aKey] or (modInfo.key and railModuleCardsByKey[modInfo.key])
                     if not card then
                         card = CreateRailModuleCard(cardIdx, modInfo)
                     end
                     if card then
                         card.modInfo = modInfo
+                        card._searchMatchCount = mCnt or 0
                         if card.modIcon then
                             card.modIcon:SetTexture(UI.GetModuleIconPath(aKey, modInfo.icon))
                         end
@@ -7115,31 +7461,6 @@ function addonTable.CreateMainConfigUI()
                         table.insert(railModuleCards, card)
                         curY = curY + 38
                     end
-                end
-            end
-        else
-            for idx, modInfo in ipairs(ordered) do
-                local aKey = modInfo.addonName or modInfo.name or modInfo.key
-                local sKey = modInfo.id or modInfo.key or tostring(aKey):lower():gsub("^dynamic", "")
-                local card = railModuleCardsByKey[sKey] or railModuleCardsByKey[aKey] or (modInfo.key and railModuleCardsByKey[modInfo.key])
-                if not card then
-                    card = CreateRailModuleCard(idx, modInfo)
-                end
-                if card then
-                    card.modInfo = modInfo
-                    if card.modIcon then
-                        card.modIcon:SetTexture(UI.GetModuleIconPath(aKey, modInfo.icon))
-                    end
-                    card:ClearAllPoints()
-                    card:SetPoint("TOPLEFT", railModuleChild, "TOPLEFT", 10, -curY)
-                    card.railIndex = idx
-                    card._railY = curY
-                    card:Show()
-                    if card.UpdateNudgeVisibility then
-                        card.UpdateNudgeVisibility()
-                    end
-                    table.insert(railModuleCards, card)
-                    curY = curY + 38
                 end
             end
         end
@@ -7461,27 +7782,22 @@ function addonTable.CreateMainConfigUI()
             card.leftBar:SetShown(isSel)
 
             if card.conflictPip then
-                local hasUnackHard, hasUnackSoft = false, false
-                if addonTable.GetCachedModuleConflictFlags then
-                    hasUnackHard, hasUnackSoft = addonTable.GetCachedModuleConflictFlags(mKey)
-                elseif addonTable.GetModuleConflicts then
-                    local _, modHard, modSoft = addonTable.GetModuleConflicts(mKey)
-                    for _, hc in ipairs(modHard) do
-                        if not hc.isAcknowledged then hasUnackHard = true; break end
-                    end
-                    for _, sc in ipairs(modSoft) do
-                        if not sc.isAcknowledged then hasUnackSoft = true; break end
-                    end
+                card.conflictPip:Hide()
+            end
+
+            local isYielding, yieldTip = false, nil
+            if isSwitchOn and addonTable.GetModuleRailYieldInfo then
+                local okY, yFlag, yReason = pcall(addonTable.GetModuleRailYieldInfo, mKey)
+                if okY and yFlag == true then
+                    isYielding = true
+                    yieldTip = yReason
                 end
-                if hasUnackHard then
-                    card.conflictPip:SetColorTexture(UI.COLORS.GOLD.r, UI.COLORS.GOLD.g, UI.COLORS.GOLD.b, 1.0)
-                    card.conflictPip:Show()
-                elseif hasUnackSoft then
-                    card.conflictPip:SetColorTexture(0.220, 0.741, 0.973, 0.95)
-                    card.conflictPip:Show()
-                else
-                    card.conflictPip:Hide()
-                end
+            end
+            card._isYielding = isYielding
+            card._yieldTooltipText = yieldTip
+            if card.searchMatchBadge then
+                card.searchMatchBadge.bg:SetColorTexture(ar, ag, ab, 0.24)
+                card.searchMatchBadge.dsBorder:SetColor(ar, ag, ab, 0.85)
             end
 
             card._isArmedSwap = isArmed
@@ -10356,6 +10672,9 @@ function addonTable.CreateMainConfigUI()
         winResetAllBtn = CreateFlatButton(winResetRow, 156, 26, "Reset All Windows", false)
         winResetAllBtn:SetPoint("RIGHT", winResetRow, "RIGHT", -14, 0)
         winResetAllBtn:SetScript("OnClick", function()
+            if _G.DynamicSuite and type(_G.DynamicSuite.CreateProfileBackup) == "function" then
+                pcall(_G.DynamicSuite.CreateProfileBackup, "Pre-Reset", { "suite" })
+            end
             ResetAllDesktopWindowsSafe(false)
             if themeView.Refresh then themeView.Refresh() end
         end)
@@ -10510,6 +10829,9 @@ function addonTable.CreateMainConfigUI()
         tvResetBtn.label:SetTextColor(0.86, 0.88, 0.92, 0.95)
 
         local gTbl = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal()
+        if _G.DynamicSuite and type(_G.DynamicSuite.CreateProfileBackup) == "function" then
+            pcall(_G.DynamicSuite.CreateProfileBackup, "Pre-Reset", { "suite" })
+        end
         if activeStudioTab == 2 then
             local db = GetDesktopWindowsDBTable()
             db.enabled      = true

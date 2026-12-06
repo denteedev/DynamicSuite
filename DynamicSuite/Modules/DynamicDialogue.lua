@@ -370,6 +370,41 @@ function DynamicDialogue:GetYieldInfo()
         end
     end
 
+    -- Layer 1c: Smart feature-level check for EllesmereUI 10.0+ Blizzard Skins+ (Quest/Gossip Window Redesign)
+    if SafeIsAddOnLoaded("EllesmereUIBlizzardSkin") then
+        local okSkin, skinActive = pcall(function()
+            local eui = _G.EllesmereUI
+            if type(eui) == "table" then
+                if type(eui.BlizzWindowSkinsKilled) == "function" and eui.BlizzWindowSkinsKilled() == true then
+                    return false
+                end
+                if type(eui.GetBlizzWindowStyle) == "function" then
+                    local qStyle = eui.GetBlizzWindowStyle("quest")
+                    local gStyle = eui.GetBlizzWindowStyle("gossip")
+                    local qOn = (qStyle ~= nil and qStyle ~= "off" and qStyle ~= false)
+                    local gOn = (gStyle ~= nil and gStyle ~= "off" and gStyle ~= false)
+                    return (qOn or gOn) == true
+                end
+            end
+            local edb = _G.EllesmereUIDB
+            if type(edb) == "table" then
+                local profName = edb.activeProfile or "Default"
+                local prof = (type(edb.profiles) == "table") and edb.profiles[profName] or nil
+                if type(prof) == "table" and prof.disableWindowSkins == true then
+                    return false
+                end
+                local styles = type(edb.blizzWindowSkinStyles) == "table" and edb.blizzWindowSkinStyles or nil
+                local qOn = (edb.reskinQuest ~= false) and (not styles or styles.quest ~= "off")
+                local gOn = (edb.reskinGossip ~= false) and (not styles or styles.gossip ~= "off")
+                return (qOn or gOn) == true
+            end
+            return false
+        end)
+        if okSkin and skinActive == true then
+            return true, "EllesmereUI Blizzard Skins+", "Quest/Gossip Window"
+        end
+    end
+
     -- Layer 2: Central DynamicSuite read-only conflict probe (explicitly ignores skinning-only addons)
     if _G.DynamicSuite and type(_G.DynamicSuite.ProbeBlizzardFrameConflict) == "function" then
         local ok, conflicted, ownerLabel, reason = pcall(_G.DynamicSuite.ProbeBlizzardFrameConflict, _G.DynamicSuite, "DIALOGUE")
@@ -3603,8 +3638,8 @@ local function RegisterWithDynamicSuite()
         conflictRegistry = {
             conflicts        = { "DialogueUI", "DialogUI", "Immersion", "Storyline" },
             hardConflicts    = { "DialogueUI", "DialogUI", "Immersion", "Storyline" },
-            partialConflicts = { "EllesmereUIQoL", "EllesmereUI_QoL", "EnhanceQoL", "AutoTurnIn", "Leatrix_Plus" },
-            softConflicts    = { "EllesmereUIQoL", "EllesmereUI_QoL", "EnhanceQoL", "AutoTurnIn", "Leatrix_Plus" },
+            partialConflicts = { "EllesmereUIBlizzardSkin", "EllesmereUIQoL", "EllesmereUI_QoL", "EnhanceQoL", "AutoTurnIn", "Leatrix_Plus" },
+            softConflicts    = { "EllesmereUIBlizzardSkin", "EllesmereUIQoL", "EllesmereUI_QoL", "EnhanceQoL", "AutoTurnIn", "Leatrix_Plus" },
             category         = "Quest & Gossip Dialogue Reader",
         },
         GetStatusText = function() return DynamicDialogue:GetStatusText() end,

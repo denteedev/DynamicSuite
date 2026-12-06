@@ -130,202 +130,202 @@ local RETIRED_IGNORED_ADDONS = {
 }
 addonTable.RETIRED_IGNORED_ADDONS = RETIRED_IGNORED_ADDONS
 
--- Canonical 4-Category Left-Rail Grouping (v2.6.6+)
+-- Canonical 4-Category Left-Rail Grouping (v2.12.0 4/3/3/3 Rebalance)
 local SUITE_RAIL_CATEGORIES = {
-    { key = "COMBAT_GROUP",       label = "COMBAT & GROUP",       modules = { "marker", "group", "prep", "talent", "cursor" } },
-    { key = "PROGRESSION_QUESTS", label = "PROGRESSION & QUESTS", modules = { "vault", "dialogue" } },
-    { key = "INVENTORY_SOCIAL",   label = "INVENTORY & SOCIAL",   modules = { "bags", "mail", "chat" } },
-    { key = "PERFORMANCE_SYSTEM", label = "PERFORMANCE & SYSTEM", modules = { "load", "fps", "zoom" } },
+    { key = "COMBAT_RAID",    label = "COMBAT & RAID",    modules = { "prep", "talent", "marker", "cursor" } },
+    { key = "SOCIAL_GROUP",   label = "SOCIAL & GROUP",   modules = { "group", "chat", "mail" } },
+    { key = "CHARACTER_LOOT", label = "CHARACTER & LOOT", modules = { "bags", "vault", "dialogue" } },
+    { key = "SYSTEM_VIEW",    label = "SYSTEM & VIEW",    modules = { "load", "fps", "zoom" } },
 }
 addonTable.SUITE_RAIL_CATEGORIES = SUITE_RAIL_CATEGORIES
 DynamicSuite.RAIL_CATEGORIES = SUITE_RAIL_CATEGORIES
 
 -- Peer DynamicSuite Modules Metadata (Extensible DYNAMIC MODULES Rail)
 local SUITE_MODULE_LIST = addonTable.SUITE_MODULE_LIST or {
-    -- COMBAT & GROUP
-    {
-        key = "marker",
-        id = "marker",
-        order = 10,
-        railGroup = "COMBAT_GROUP",
-        name = "DynamicMarker",
-        title = "DynamicMarker",
-        addonName = "DynamicMarker",
-        slash = "/dm",
-        icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_marker.tga",
-        subtitle = "Targets, Flares & Kick",
-        category = "Combat & Group -- Target Marking, World Flares & Kick Macro",
-        desc = "One-button focus target marking, optional ground flare hotkeys (unbound by default), and a single interrupt macro that swaps spells automatically for every class and spec.",
-    },
-    {
-        key = "group",
-        id = "group",
-        order = 20,
-        railGroup = "COMBAT_GROUP",
-        name = "DynamicGroup",
-        title = "DynamicGroup",
-        addonName = "DynamicGroup",
-        slash = "/dgroup",
-        icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_group.tga",
-        subtitle = "Group Finder & Invites",
-        category = "Combat & Group -- Premade Group Filter, Roster & Auto-Invite",
-        desc = "Filters Premade Groups by region, Mythic+ rating, and Lust or Battle Res, with 1-click sign-up, auto-invite, and automatic keystone slotting.",
-    },
+    -- COMBAT & RAID (4)
     {
         key = "prep",
         id = "prep",
-        order = 30,
-        railGroup = "COMBAT_GROUP",
+        order = 10,
+        railGroup = "COMBAT_RAID",
         name = "DynamicPrep",
         title = "DynamicPrep",
         addonName = "DynamicPrep",
         slash = "/dprep",
         icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_prep.tga",
         subtitle = "Prep Bar & Raid Buffs",
-        category = "Combat & Group -- Readiness Bar, Raid Buffs & Quick QoL",
+        category = "Combat & Raid -- Readiness Bar, Raid Buffs & Quick QoL",
         desc = "Live readiness top bar with Great Vault and Talent Loadout capsules, clickable raid buffs, consumables, and fast quest/cutscene skipping.",
     },
     {
         key = "talent",
         id = "talent",
-        order = 35,
-        railGroup = "COMBAT_GROUP",
+        order = 20,
+        railGroup = "COMBAT_RAID",
         name = "DynamicTalent",
         title = "DynamicTalent",
         addonName = "DynamicTalent",
         slash = "/dt",
         icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_talent.tga",
         subtitle = "Talent Loadouts & Binds",
-        category = "Combat & Group -- Talent Loadouts, Zone/Boss/PvP Binds & Swap Alerts",
+        category = "Combat & Raid -- Talent Loadouts, Zone/Boss/PvP Binds & Swap Alerts",
         desc = "Unlimited per-spec talent loadout library, WCL/Northern Sky/Blizzard importer, PlayerSpellsFrame dock, Raid/M+/PvP/Zone talent binds, custom group ordering, and 1-click swap reminder toasts.",
+    },
+    {
+        key = "marker",
+        id = "marker",
+        order = 30,
+        railGroup = "COMBAT_RAID",
+        name = "DynamicMarker",
+        title = "DynamicMarker",
+        addonName = "DynamicMarker",
+        slash = "/dm",
+        icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_marker.tga",
+        subtitle = "Targets, Flares & Kick",
+        category = "Combat & Raid -- Target Marking, World Flares & Kick Macro",
+        desc = "One-button focus target marking, optional ground flare hotkeys (unbound by default), and a single interrupt macro that swaps spells automatically for every class and spec.",
     },
     {
         key = "cursor",
         id = "cursor",
-        order = 38,
-        railGroup = "COMBAT_GROUP",
+        order = 40,
+        railGroup = "COMBAT_RAID",
         name = "DynamicCursor",
         title = "DynamicCursor",
         addonName = "DynamicCursor",
         slash = "/dcur",
         icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_cursor.tga",
         subtitle = "Cursor Ring, Crosshair & Trail",
-        category = "Combat & Group -- Cursor Ring, GCD/Cast Arc, Crosshair & Trail",
+        category = "Combat & Raid -- Cursor Ring, GCD/Cast Arc, Crosshair & Trail",
         desc = "Customisable cursor ring with radial GCD and cast/channel/empower arcs, character crosshair, Find My Cursor locator, pooled cursor trail, and smart cursor tooltips.",
     },
-    -- PROGRESSION & QUESTS
+    -- SOCIAL & GROUP (3)
     {
-        key = "vault",
-        id = "vault",
-        order = 40,
-        railGroup = "PROGRESSION_QUESTS",
-        name = "DynamicVault",
-        title = "DynamicVault",
-        addonName = "DynamicVault",
-        slash = "/dv",
-        icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_vault.tga",
-        subtitle = "Great Vault & Weeklies",
-        category = "Progression & Quests -- Great Vault, Crests & Weekly Checklist",
-        desc = "Account-wide Great Vault tracker for Raid, Mythic+, and Delves, plus Restored Coffer Keys, Catalyst charges, Crests, owned Keystones, and auto-resetting weekly checklists.",
-    },
-    {
-        key = "dialogue",
-        id = "dialogue",
+        key = "group",
+        id = "group",
         order = 50,
-        railGroup = "PROGRESSION_QUESTS",
-        name = "DynamicDialogue",
-        title = "DynamicDialogue",
-        addonName = "DynamicDialogue",
-        slash = "/dd",
-        icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_dialogue.tga",
-        subtitle = "Quest & Gossip Reader",
-        category = "Progression & Quests -- Clean Quest & Gossip Dialogue Reader",
-        desc = "Clean, easy-to-read Quest and Gossip reader with 1-9 option hotkeys, Spacebar accept and turn-in, clear reward cards, and automatic yielding to other dialogue addons.",
-    },
-    -- INVENTORY & SOCIAL
-    {
-        key = "bags",
-        id = "bags",
-        order = 60,
-        railGroup = "INVENTORY_SOCIAL",
-        name = "DynamicBags",
-        title = "DynamicBags",
-        addonName = "DynamicBags",
-        slash = "/dbag",
-        icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_bags.tga",
-        subtitle = "Bags, Bank & Alt Vault",
-        category = "Inventory & Social -- Category Bags, Bank & Alt Item Vault",
-        desc = "Fast category bags, matching Bank, Warband, and Guild Bank window, alt item lookup, automatic repair, junk selling, and instant auto-loot.",
-    },
-    {
-        key = "mail",
-        id = "mail",
-        order = 70,
-        railGroup = "INVENTORY_SOCIAL",
-        name = "DynamicMail",
-        title = "DynamicMail",
-        addonName = "DynamicMail",
-        slash = "/dmail",
-        icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_mail.tga",
-        subtitle = "Inbox, Alts & Gold Mail",
-        category = "Inventory & Social -- Mailbox Collection, Alt Picker & Quick Attach",
-        desc = "One-click inbox collection (Open All, AH Gold, Items Only), alt recipient picker synced with DynamicBags, and Alt+Left-Click quick bag attaching.",
+        railGroup = "SOCIAL_GROUP",
+        name = "DynamicGroup",
+        title = "DynamicGroup",
+        addonName = "DynamicGroup",
+        slash = "/dgroup",
+        icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_group.tga",
+        subtitle = "Group Finder & Invites",
+        category = "Social & Group -- Premade Group Filter, Roster & Auto-Invite",
+        desc = "Filters Premade Groups by region, Mythic+ rating, and Lust or Battle Res, with 1-click sign-up, auto-invite, and automatic keystone slotting.",
     },
     {
         key = "chat",
         id = "chat",
-        order = 80,
-        railGroup = "INVENTORY_SOCIAL",
+        order = 60,
+        railGroup = "SOCIAL_GROUP",
         name = "DynamicChat",
         title = "DynamicChat",
         addonName = "DynamicChat",
         slash = "/dchat",
         icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_chat.tga",
         subtitle = "Whisper /ww & Chat Skin",
-        category = "Inventory & Social -- Target Whisper (/ww), Chat Skin & History",
+        category = "Social & Group -- Target Whisper (/ww), Chat Skin & History",
         desc = "Instant /ww target whispers, smoked-glass chat frame with left shortcut rail, clickable web links, sound alerts, and chat history saved across reloads.",
     },
-    -- PERFORMANCE & SYSTEM
+    {
+        key = "mail",
+        id = "mail",
+        order = 70,
+        railGroup = "SOCIAL_GROUP",
+        name = "DynamicMail",
+        title = "DynamicMail",
+        addonName = "DynamicMail",
+        slash = "/dmail",
+        icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_mail.tga",
+        subtitle = "Inbox, Alts & Gold Mail",
+        category = "Social & Group -- Mailbox Collection, Alt Picker & Quick Attach",
+        desc = "One-click inbox collection (Open All, AH Gold, Items Only), alt recipient picker synced with DynamicBags, and Alt+Left-Click quick bag attaching.",
+    },
+    -- CHARACTER & LOOT (3)
+    {
+        key = "bags",
+        id = "bags",
+        order = 80,
+        railGroup = "CHARACTER_LOOT",
+        name = "DynamicBags",
+        title = "DynamicBags",
+        addonName = "DynamicBags",
+        slash = "/dbag",
+        icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_bags.tga",
+        subtitle = "Bags, Bank & Alt Vault",
+        category = "Character & Loot -- Category Bags, Bank & Alt Item Vault",
+        desc = "Fast category bags, matching Bank, Warband, and Guild Bank window, alt item lookup, automatic repair, junk selling, and instant auto-loot.",
+    },
+    {
+        key = "vault",
+        id = "vault",
+        order = 90,
+        railGroup = "CHARACTER_LOOT",
+        name = "DynamicVault",
+        title = "DynamicVault",
+        addonName = "DynamicVault",
+        slash = "/dv",
+        icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_vault.tga",
+        subtitle = "Great Vault & Weeklies",
+        category = "Character & Loot -- Great Vault, Crests & Weekly Checklist",
+        desc = "Account-wide Great Vault tracker for Raid, Mythic+, and Delves, plus Restored Coffer Keys, Catalyst charges, Crests, owned Keystones, and auto-resetting weekly checklists.",
+    },
+    {
+        key = "dialogue",
+        id = "dialogue",
+        order = 100,
+        railGroup = "CHARACTER_LOOT",
+        name = "DynamicDialogue",
+        title = "DynamicDialogue",
+        addonName = "DynamicDialogue",
+        slash = "/dd",
+        icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_dialogue.tga",
+        subtitle = "Quest & Gossip Reader",
+        category = "Character & Loot -- Clean Quest & Gossip Dialogue Reader",
+        desc = "Clean, easy-to-read Quest and Gossip reader with 1-9 option hotkeys, Spacebar accept and turn-in, clear reward cards, and automatic yielding to other dialogue addons.",
+    },
+    -- SYSTEM & VIEW (3)
     {
         key = "load",
         id = "load",
-        order = 90,
-        railGroup = "PERFORMANCE_SYSTEM",
+        order = 110,
+        railGroup = "SYSTEM_VIEW",
         name = "DynamicLoad",
         title = "DynamicLoad",
         addonName = "DynamicLoad",
         slash = "/dl",
         icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_load.tga",
         subtitle = "Zone Addon Profiles",
-        category = "Performance & System -- Automatic Per-Zone Addon Manager",
+        category = "System & View -- Automatic Per-Zone Addon Manager",
         desc = "Automatically switches your active addons between Outdoor, Delves, Dungeons, Raid, and PvP using simple By Zone, Always, and Never rules.",
     },
     {
         key = "fps",
         id = "fps",
-        order = 100,
-        railGroup = "PERFORMANCE_SYSTEM",
+        order = 120,
+        railGroup = "SYSTEM_VIEW",
         name = "DynamicFPS",
         title = "DynamicFPS",
         addonName = "DynamicFPS",
         slash = "/dfps",
         icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_fps.tga",
         subtitle = "Zone Graphics & FPS",
-        category = "Performance & System -- Per-Zone Graphics & Smooth Combat FPS",
+        category = "System & View -- Per-Zone Graphics & Smooth Combat FPS",
         desc = "Switches graphics quality per zone without reloading, keeps combat framerates smooth, tunes spell queue timing, and protects boss ground effects.",
     },
     {
         key = "zoom",
         id = "zoom",
-        order = 110,
-        railGroup = "PERFORMANCE_SYSTEM",
+        order = 130,
+        railGroup = "SYSTEM_VIEW",
         name = "DynamicZoom",
         title = "DynamicZoom",
         addonName = "DynamicZoom",
         slash = "/dz",
         icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_zoom.tga",
         subtitle = "Max Zoom & Camera",
-        category = "Performance & System -- Max Camera Distance & Smart Framing",
+        category = "System & View -- Max Camera Distance & Smart Framing",
         desc = "Unlocks maximum 39-yard camera distance, smooth fast scroll-wheel zoom, see-through foliage and pillars, and automatic per-zone camera framing.",
     },
 }
@@ -454,11 +454,11 @@ local CONFLICT_REGISTRY = addonTable.CONFLICT_REGISTRY or {
     },
     DynamicDialogue = {
         "DialogueUI", "DialogUI", "Immersion", "Storyline",
-        addons = { "DialogueUI", "DialogUI", "Immersion", "Storyline", "EllesmereUIQoL", "EllesmereUI_QoL", "EnhanceQoL", "AutoTurnIn", "Leatrix_Plus" },
+        addons = { "DialogueUI", "DialogUI", "Immersion", "Storyline", "EllesmereUIBlizzardSkin", "EllesmereUIQoL", "EllesmereUI_QoL", "EnhanceQoL", "AutoTurnIn", "Leatrix_Plus" },
         conflicts = { "DialogueUI", "DialogUI", "Immersion", "Storyline" },
         hardConflicts = { "DialogueUI", "DialogUI", "Immersion", "Storyline" },
-        partialConflicts = { "EllesmereUIQoL", "EllesmereUI_QoL", "EnhanceQoL", "AutoTurnIn", "Leatrix_Plus" },
-        softConflicts = { "EllesmereUIQoL", "EllesmereUI_QoL", "EnhanceQoL", "AutoTurnIn", "Leatrix_Plus" },
+        partialConflicts = { "EllesmereUIBlizzardSkin", "EllesmereUIQoL", "EllesmereUI_QoL", "EnhanceQoL", "AutoTurnIn", "Leatrix_Plus" },
+        softConflicts = { "EllesmereUIBlizzardSkin", "EllesmereUIQoL", "EllesmereUI_QoL", "EnhanceQoL", "AutoTurnIn", "Leatrix_Plus" },
         category = "Quest & Gossip Dialogue Reader",
     },
 }
@@ -4868,6 +4868,45 @@ local function InspectSmartSubModuleConflict(dynamicModule, otherAddon)
         if not SafeIsAddOnLoaded("EllesmereUIBlizzardSkin") then
             return false, nil, nil
         end
+        if shortKey == "dialogue" or dynamicModule == "DynamicDialogue" then
+            local okDlg, isDlgActive, dlgFeature = pcall(function()
+                local eui = _G.EllesmereUI
+                if type(eui) == "table" then
+                    if type(eui.BlizzWindowSkinsKilled) == "function" and eui.BlizzWindowSkinsKilled() == true then
+                        return false, nil
+                    end
+                    if type(eui.GetBlizzWindowStyle) == "function" then
+                        local qStyle = eui.GetBlizzWindowStyle("quest")
+                        local gStyle = eui.GetBlizzWindowStyle("gossip")
+                        local qOn = (qStyle ~= nil and qStyle ~= "off" and qStyle ~= false)
+                        local gOn = (gStyle ~= nil and gStyle ~= "off" and gStyle ~= false)
+                        if qOn or gOn then
+                            return true, "Quest/Gossip Window"
+                        end
+                        return false, nil
+                    end
+                end
+                local edb = _G.EllesmereUIDB
+                if type(edb) == "table" then
+                    local profName = edb.activeProfile or "Default"
+                    local prof = (type(edb.profiles) == "table") and edb.profiles[profName] or nil
+                    if type(prof) == "table" and prof.disableWindowSkins == true then
+                        return false, nil
+                    end
+                    local styles = type(edb.blizzWindowSkinStyles) == "table" and edb.blizzWindowSkinStyles or nil
+                    local qOn = (edb.reskinQuest ~= false) and (not styles or styles.quest ~= "off")
+                    local gOn = (edb.reskinGossip ~= false) and (not styles or styles.gossip ~= "off")
+                    if qOn or gOn then
+                        return true, "Quest/Gossip Window"
+                    end
+                end
+                return false, nil
+            end)
+            if okDlg and isDlgActive == true then
+                return true, "SOFT", dlgFeature or "Quest/Gossip Window"
+            end
+            return false, nil, nil
+        end
         if IsEllesmereSubAddonInstalled("EllesmereUIQoL", "EllesmereUI_QoL") then
             return false, nil, nil
         end
@@ -5000,6 +5039,12 @@ function DynamicSuite:ProbeBlizzardFrameConflict(domain)
                 or qdb.gossipReplacement == true
             ) then
                 return true, "EllesmereUI Quality of Life", "EllesmereUI QoL dialogue replacement is enabled"
+            end
+        end
+        if SafeIsAddOnLoaded("EllesmereUIBlizzardSkin") then
+            local euiSkinActive, _, euiSkinFeat = InspectSmartSubModuleConflict("DynamicDialogue", "EllesmereUIBlizzardSkin")
+            if euiSkinActive then
+                return true, "EllesmereUI Blizzard Skins+", euiSkinFeat or "Quest/Gossip Window"
             end
         end
         return false, nil, nil
@@ -5596,6 +5641,68 @@ end
 addonTable.GetCachedModuleConflictFlags = GetCachedModuleConflictFlags
 DynamicSuite.GetCachedModuleConflictFlags = GetCachedModuleConflictFlags
 
+local function GetModuleRailYieldInfo(modKeyOrName)
+    if not modKeyOrName then return false, nil, nil end
+    local shortKey = tostring(modKeyOrName):lower():gsub("^dynamic", "")
+    local canonName = tostring(modKeyOrName)
+    if type(SUITE_MODULE_LIST) == "table" then
+        for _, mInfo in ipairs(SUITE_MODULE_LIST) do
+            if mInfo.key == shortKey or mInfo.id == shortKey or mInfo.addonName == modKeyOrName then
+                canonName = mInfo.addonName or mInfo.name or canonName
+                break
+            end
+        end
+    end
+
+    -- 1. Live module self-reported yield status (most accurate, e.g. DynamicDialogue)
+    local modTbl = (DynamicSuite and DynamicSuite.modules and (DynamicSuite.modules[shortKey] or DynamicSuite.modules[canonName])) or _G[canonName]
+    if type(modTbl) == "table" then
+        if type(modTbl.GetYieldInfo) == "function" then
+            local okY, isY, who, why = pcall(modTbl.GetYieldInfo, modTbl)
+            if okY and isY == true then
+                local label = (type(who) == "string" and who ~= "") and who or "External Addon"
+                local detail = (type(why) == "string" and why ~= "") and (" (" .. why .. ")") or ""
+                return true, "Yielding to " .. label .. detail, { label }
+            elseif okY and isY == false then
+                return false, nil, nil
+            end
+        elseif type(modTbl.IsYielding) == "function" then
+            local okY, isY = pcall(modTbl.IsYielding, modTbl)
+            if okY and isY == true then
+                return true, "Yielding to a detected third-party addon", {}
+            end
+        end
+    end
+
+    -- 2. Fallback to cached conflict scan (active auto-yielding overlaps)
+    local allC = GetModuleConflicts(shortKey)
+    if type(allC) == "table" and #allC > 0 then
+        local names = {}
+        local seen = {}
+        local firstFeature = nil
+        for _, c in ipairs(allC) do
+            if type(c) == "table" and not c.isAcknowledged then
+                local n = c.friendlyName or c.name or c.addon
+                if type(n) == "string" and n ~= "" and not seen[n] then
+                    seen[n] = true
+                    names[#names + 1] = n
+                    if not firstFeature and type(c.subFeature) == "string" and c.subFeature ~= "" then
+                        firstFeature = c.subFeature
+                    end
+                end
+            end
+        end
+        if #names > 0 then
+            local joined = table.concat(names, ", ")
+            local suffix = (firstFeature and #names == 1) and (" (" .. firstFeature .. ")") or ""
+            return true, "Yielding to " .. joined .. suffix, names
+        end
+    end
+    return false, nil, nil
+end
+addonTable.GetModuleRailYieldInfo = GetModuleRailYieldInfo
+DynamicSuite.GetModuleRailYieldInfo = GetModuleRailYieldInfo
+
 local function GetGranularConflictMode(dynamicModule, conflictAddon)
     local canonMod = NormalizeSuiteModuleName(dynamicModule)
     local g = EnsureSuiteGlobal()
@@ -5819,7 +5926,7 @@ function addonTable.PrintEllesmereConflictBreakdown()
         { folder = "EllesmereUIAuraBuffReminders", mods = { "DynamicPrep" } },
         { folder = "EllesmereUIMythicTimer",     mods = { "DynamicGroup", "DynamicPrep" } },
         { folder = "EllesmereUIQoL",             mods = { "DynamicBags", "DynamicPrep", "DynamicGroup", "DynamicDialogue", "DynamicFPS", "DynamicZoom", "DynamicCursor" } },
-        { folder = "EllesmereUIBlizzardSkin",    mods = { "DynamicPrep" } },
+        { folder = "EllesmereUIBlizzardSkin",    mods = { "DynamicPrep", "DynamicDialogue" } },
     }
     local pName = GetPlayer()
     local _, _, _, profName = ResolveEllesmereProfile(nil)
@@ -7163,6 +7270,52 @@ addonTable.GetInstalledSearchEntries = function()
     return DynamicSuite:GetInstalledSearchEntries()
 end
 
+function DynamicSuite:QuerySearchMatches(rawQuery)
+    local q = tostring(rawQuery or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+    local entries = self:GetInstalledSearchEntries()
+    if q == "" then
+        return entries, {}
+    end
+    local tokens = {}
+    for tok in q:gmatch("%S+") do
+        tokens[#tokens + 1] = tok
+    end
+    if #tokens == 0 then
+        return entries, {}
+    end
+    local matched = {}
+    local countsByModule = {}
+    for _, entry in ipairs(entries) do
+        local hay = table.concat({
+            entry._titleLower or "",
+            entry._descLower or "",
+            entry._kwLower or "",
+            entry._tabLower or "",
+            entry._crumbLower or "",
+            entry._modLower or "",
+            tostring(entry.slash or ""):lower(),
+        }, " ")
+        local okAll = true
+        for _, tok in ipairs(tokens) do
+            if not hay:find(tok, 1, true) then
+                okAll = false
+                break
+            end
+        end
+        if okAll then
+            matched[#matched + 1] = entry
+            local mk = tostring(entry.moduleKey or ""):lower():gsub("^dynamic", "")
+            if mk ~= "" then
+                countsByModule[mk] = (countsByModule[mk] or 0) + 1
+            end
+        end
+    end
+    return matched, countsByModule
+end
+addonTable.QuerySearchMatches = function(rawQuery)
+    return DynamicSuite:QuerySearchMatches(rawQuery)
+end
+
 -- Seed comprehensive built-in search metadata covering DynamicSuite & all 12 peer modules
 local BUILTIN_SEARCH_SEED = {
     -- ========================================================================
@@ -8306,14 +8459,97 @@ local BUILTIN_SEARCH_SEED = {
       title = "Today's Bountiful Delves, Delve Keys & Seasonal Crests",
       desc = "Live scan of today's active Bountiful Delves alongside Restored Coffer Keys, Shards, Catalyst charges, and seasonal Crests with weekly caps.",
       keywords = "bountiful delves coffer keys shards catalyst crests weekly cap midnight" },
+    { moduleKey = "vault", category = "BAGS_QOL", tabIndex = 1, tabLabel = "Account Matrix",
+      title = "Alt Switcher Chips & Character Filtering",
+      desc = "Switch between characters in your account matrix, pin favourite alts, and compare Great Vault progress across Raid, Mythic+, and Delves.",
+      keywords = "alt switcher chips character filter pin alts great vault progress /dv" },
+    { moduleKey = "vault", category = "BAGS_QOL", tabIndex = 1, tabLabel = "Account Matrix",
+      title = "Owned Keystones & Account Gold Overview",
+      desc = "Inspect every alt's current Mythic+ Keystone level and dungeon alongside total Warband and character gold.",
+      keywords = "owned keystones mythic+ key level dungeon account gold warband money /dv" },
+    { moduleKey = "vault", category = "BAGS_QOL", tabIndex = 1, tabLabel = "Account Matrix",
+      title = "Raid Boss Lockouts & Catalyst Charges",
+      desc = "Track LFR, Normal, Heroic, and Mythic raid boss kills and available Revival Catalyst charges per character.",
+      keywords = "raid lockout boss kills lfr normal heroic mythic catalyst charges /dv" },
     { moduleKey = "vault", category = "BAGS_QOL", tabIndex = 2, tabLabel = "Weekly Checklist",
       title = "Auto-Tracked & Custom Weekly Checklist",
       desc = "Track weekly Great Vault milestones and add custom character or account-wide chores that reset automatically every weekly maintenance.",
-      keywords = "weekly checklist chores tasks reset rollover maintenance" },
+      keywords = "weekly checklist chores tasks reset rollover maintenance custom tasks /dv" },
+    { moduleKey = "vault", category = "BAGS_QOL", tabIndex = 2, tabLabel = "Weekly Checklist",
+      title = "Auto-Resetting Weekly Rollover",
+      desc = "Automatically resets weekly Great Vault goals and custom checklist items after weekly maintenance without losing custom task titles.",
+      keywords = "auto reset weekly rollover maintenance checklist goals /dv" },
     { moduleKey = "vault", category = "BAGS_QOL", tabIndex = 3, tabLabel = "Settings & Maintenance",
       title = "Great Vault Top Dock, Auto-Match Skin & On-Screen Overlay",
       desc = "Automatically dock your Account Vault bar flush on top of Blizzard's Great Vault with EllesmereUI/ElvUI Auto-Match skinning, plus optional /dv overlay.",
       keywords = "great vault top dock auto-match ellesmere elvui skin overlay hud /dv" },
+    { moduleKey = "vault", category = "BAGS_QOL", tabIndex = 3, tabLabel = "Settings & Maintenance",
+      title = "Crests & Currency Tracking Columns",
+      desc = "Choose which seasonal Crests, Valorstones, and Coffer Keys appear in your Great Vault Account Matrix.",
+      keywords = "crests currency tracking columns valorstones coffer keys /dv" },
+    { moduleKey = "vault", category = "BAGS_QOL", tabIndex = 3, tabLabel = "Settings & Maintenance",
+      title = "Character Data Prune & Maintenance",
+      desc = "Remove deleted or inactive alt snapshots cleanly from DynamicVault without affecting active characters.",
+      keywords = "prune remove inactive alt character maintenance clear vault /dv" },
+
+    -- DynamicDialogue (/dd)
+    { moduleKey = "dialogue", category = "BAGS_QOL", tabIndex = 1, tabLabel = "Reader & Controls",
+      title = "Enable Obsidian Quest & Gossip Reader",
+      desc = "Replace Blizzard's default Quest and NPC Gossip panels with a clean Obsidian reader window featuring reward cards and fast keyboard controls.",
+      keywords = "dialogue quest gossip reader enable obsidian window npc text /dd /ddlg" },
+    { moduleKey = "dialogue", category = "BAGS_QOL", tabIndex = 1, tabLabel = "Reader & Controls",
+      title = "Replace Quest Windows & NPC Gossip Windows",
+      desc = "Independently toggle whether DynamicDialogue handles Quest windows, NPC Gossip windows, or both.",
+      keywords = "replace quest gossip npc dialogue window toggle /dd" },
+    { moduleKey = "dialogue", category = "BAGS_QOL", tabIndex = 1, tabLabel = "Reader & Controls",
+      title = "1-9 Number Hotkeys & Spacebar Accept / Turn-In",
+      desc = "Select gossip options with keys 1 to 9 and press Spacebar to accept, continue, or complete quests smoothly out of combat.",
+      keywords = "hotkeys 1-9 number keys spacebar accept turn in complete quest gossip keyboard /dd" },
+    { moduleKey = "dialogue", category = "BAGS_QOL", tabIndex = 1, tabLabel = "Reader & Controls",
+      title = "Hold Shift to Use Blizzard Default Window",
+      desc = "Hold Shift while talking to an NPC to bypass DynamicDialogue for that interaction and open Blizzard's native panel.",
+      keywords = "shift bypass blizzard default native quest gossip window /dd" },
+    { moduleKey = "dialogue", category = "BAGS_QOL", tabIndex = 1, tabLabel = "Reader & Controls",
+      title = "Combat Safety & Hide in Combat",
+      desc = "Never swallow combat hotkeys during combat lockdown and optionally hide the dialogue reader automatically when entering combat.",
+      keywords = "combat hide lockdown safety hotkeys keyboard quest gossip /dd" },
+    { moduleKey = "dialogue", category = "BAGS_QOL", tabIndex = 1, tabLabel = "Reader & Controls",
+      title = "Lorewalking & Non-Standard Game Mode Bypass",
+      desc = "Automatically step aside during Lorewalking and non-standard game modes such as Talebound so special quest flows work natively.",
+      keywords = "lorewalking talebound bypass game mode quest gossip /dd" },
+    { moduleKey = "dialogue", category = "BAGS_QOL", tabIndex = 2, tabLabel = "Style & Compatibility",
+      title = "Dialogue Font Size, Typography & Chime Sounds",
+      desc = "Adjust quest and gossip body text size, inherit the Suite font family, and enable subtle open/confirm chimes.",
+      keywords = "dialogue font size text typography chime sound audio /dd" },
+    { moduleKey = "dialogue", category = "BAGS_QOL", tabIndex = 2, tabLabel = "Style & Compatibility",
+      title = "Auto-Yield to External Dialogue & EllesmereUI Blizzard Skins+",
+      desc = "Automatically stand aside when DialogueUI, Immersion, Storyline, EllesmereUI QoL dialogue, or EllesmereUI Blizzard Skins+ Quest/Gossip redesign is active.",
+      keywords = "auto yield conflict ellesmereui blizzard skins+ quest gossip dialogueui immersion storyline /dd" },
+
+    -- DynamicMail (/dmail) core seed fallback
+    { moduleKey = "mail", category = "BAGS_QOL", tabIndex = 1, tabLabel = "Inbox & Sending",
+      title = "One-Click Mailbox Bar (Open All, AH Gold, Items)",
+      desc = "Collect all mail, Auction House gold, or items in one click with bag-space reserve and COD safety guards.",
+      keywords = "mail mailbox inbox open all ah gold items cod bag reserve /dmail" },
+    { moduleKey = "mail", category = "BAGS_QOL", tabIndex = 1, tabLabel = "Inbox & Sending",
+      title = "Alt, Recent, Guild & Friends Recipient Picker & Quick Gold",
+      desc = "Pick alts, recent contacts, guildmates, or friends beside Send Mail, Alt+Left-Click items to attach, and send Quick Gold amounts.",
+      keywords = "mail send alt picker recent guild friends quick gold attach /dmail" },
+
+    -- v2.12.0 Hub Discovery, Automatic Profile Backups & Coexistence
+    { moduleKey = "STUDIO", category = "HUD_LOOK", viewKey = "SUITE_STUDIO_PROFILES", tabIndex = 3, tabName = "Import & Export", tabLabel = "Import & Export", slash = "/ds studio",
+      title = "Automatic Profile Backups (5-Slot History & Restore)",
+      desc = "Rolling 5-snapshot safety net saved automatically before version upgrades, !DS1! imports, Suite Studio resets, and restores, with 1-click Restore and Save Backup Now.",
+      keywords = "automatic profile backup backups snapshot history restore rollback undo import upgrade reset !ds1! save backup now" },
+    { moduleKey = "STUDIO", category = "HUD_LOOK", viewKey = "THEME_STUDIO", tabIndex = 1, tabName = "Theme & Typography", tabLabel = "Theme & Typography", slash = "/ds",
+      title = "Collapsible Left Suite Rail & Global Setting Search",
+      desc = "Collapse or expand the 4 balanced rail categories (Combat & Raid, Social & Group, Character & Loot, System & View) and filter modules live from the top search bar.",
+      keywords = "collapsible rail categories sidebar search filter modules yield badge combat raid social group character loot system view" },
+    { moduleKey = "SETUP", category = "HUD_LOOK", viewKey = "GUIDED_SETUP", tabIndex = 1, tabName = "Guided Setup", tabLabel = "Guided Setup", slash = "/ds conflicts",
+      title = "Rail YIELD Badge & EllesmereUI 10.0 Auto-Yield",
+      desc = "See active Auto-Yield status at a glance on module rail rows and detect EllesmereUI 10.0 Blizzard Skins+ Quest/Gossip window overlaps cleanly.",
+      keywords = "yield badge conflict auto-yield ellesmereui eui 10.0 blizzard skins+ quest gossip coexistence /ds conflicts" },
+
     { moduleKey = "prep", category = "BAGS_QOL", tabIndex = 3, tabLabel = "World & Survival QoL",
       title = "Auto-Accept Group Summons (1.5s Safety Delay)",
       desc = "Automatically accept Warlock and Meeting Stone summons out of combat after a 1.5s safety countdown (hold Shift to cancel).",
@@ -13827,13 +14063,32 @@ do
         return out
     end
 
+    local MAX_PROFILE_BACKUPS = 5
+    local BACKUP_EXCLUDED_KEYS = {
+        _profileBackups = true,
+        _lastImportBackup = true,
+    }
+    local backupSeqCounter = 0
+
+    local function StripBackupMetaRecursive(tbl, depth)
+        if type(tbl) ~= "table" or (depth or 0) > 12 then return tbl end
+        for k, v in pairs(tbl) do
+            if BACKUP_EXCLUDED_KEYS[k] then
+                tbl[k] = nil
+            elseif type(v) == "table" then
+                StripBackupMetaRecursive(v, (depth or 0) + 1)
+            end
+        end
+        return tbl
+    end
+
     local function ExtractSchemaSnapshot(sc, includeHud, includeTalents, includeLoadLists, forceIncludeAllOptIns)
         local db = GetSchemaDB(sc, false)
         if type(db) ~= "table" then return nil end
         local out = {}
         local count = 0
         for _, k in ipairs(sc.allowKeys) do
-            if db[k] ~= nil then
+            if not BACKUP_EXCLUDED_KEYS[k] and db[k] ~= nil then
                 if sc.key == "suite" and k == "desktopWindows" then
                     local dw = SanitizeSuiteDesktopWindowsExport(db[k], includeHud)
                     if dw ~= nil then
@@ -14555,13 +14810,7 @@ do
         end
 
         local backupRoot = GetBackupStorageRoot()
-        backupRoot._lastImportBackup = {
-            date = (type(_G.date) == "function") and _G.date("%d/%m/%Y") or "25/11/2026",
-            timestamp = (type(_G.time) == "function") and _G.time() or 0,
-            mode = mode,
-            moduleKeys = DeepCopyClean(selectedOrder),
-            modules = backupModules,
-        }
+        ProfileCodec.CreateBackup("Pre-Import", selectedOrder, { mode = mode })
 
         local anyHudApplied = false
         local reloadReasons = {}
@@ -14588,46 +14837,177 @@ do
         }
     end
 
-    function ProfileCodec.GetLastBackupInfo()
-        local g = (_G.DynamicSuiteDB and type(_G.DynamicSuiteDB.global) == "table") and _G.DynamicSuiteDB.global or nil
-        local bk = g and g._lastImportBackup
-        if type(bk) ~= "table" or type(bk.modules) ~= "table" then
-            return nil
+    local function GetMajorMinor(verStr)
+        local maj, min = tostring(verStr or ""):match("^(%d+)%.(%d+)")
+        if maj and min then
+            return maj .. "." .. min
         end
-        local keys = type(bk.moduleKeys) == "table" and bk.moduleKeys or {}
-        if #keys == 0 then
-            for k in pairs(bk.modules) do keys[#keys + 1] = k end
-        end
-        if #keys == 0 then return nil end
-        return {
-            date = tostring(bk.date or "Unknown"),
-            mode = tostring(bk.mode or "REPLACE"),
-            moduleCount = #keys,
-            moduleKeys = keys,
-        }
+        return nil
     end
 
-    function ProfileCodec.RollbackLastImport()
+    local function FormatBackupTimestamp()
+        if type(_G.date) == "function" then
+            local ok, s = pcall(_G.date, "%d/%m/%Y %H:%M")
+            if ok and type(s) == "string" and s ~= "" then
+                return s
+            end
+        end
+        return "06/12/2026 00:00"
+    end
+
+    local function MigrateLegacyBackup(root)
+        if type(root) ~= "table" then return {} end
+        if type(root._profileBackups) ~= "table" then
+            root._profileBackups = {}
+        end
+        local legacy = root._lastImportBackup
+        if type(legacy) == "table" and type(legacy.modules) == "table" and next(legacy.modules) ~= nil then
+            local cleanMods = StripBackupMetaRecursive(DeepCopyClean(legacy.modules), 0)
+            local keys = type(legacy.moduleKeys) == "table" and DeepCopyClean(legacy.moduleKeys) or {}
+            if #keys == 0 then
+                for k in pairs(cleanMods) do keys[#keys + 1] = k end
+                table.sort(keys)
+            end
+            if #keys > 0 then
+                backupSeqCounter = backupSeqCounter + 1
+                local dStr = tostring(legacy.date or FormatBackupTimestamp())
+                if not dStr:find("%d%d:%d%d") then
+                    dStr = dStr .. " 00:00"
+                end
+                table.insert(root._profileBackups, 1, {
+                    id = "legacy_" .. tostring(legacy.timestamp or 0) .. "_" .. tostring(backupSeqCounter),
+                    timestamp = tonumber(legacy.timestamp) or 0,
+                    date = dStr,
+                    version = tostring(legacy.version or ADDON_VERSION or "2.11.6"),
+                    reason = "Pre-Import",
+                    mode = tostring(legacy.mode or "REPLACE"),
+                    moduleKeys = keys,
+                    modules = cleanMods,
+                })
+                while #root._profileBackups > MAX_PROFILE_BACKUPS do
+                    table.remove(root._profileBackups)
+                end
+            end
+            root._lastImportBackup = nil
+        end
+        return root._profileBackups
+    end
+
+    function ProfileCodec.CreateBackup(reason, moduleKeys, opts)
+        opts = type(opts) == "table" and opts or {}
+        local root = GetBackupStorageRoot()
+        local list = MigrateLegacyBackup(root)
+
+        local wantedSet = nil
+        if type(moduleKeys) == "table" and #moduleKeys > 0 then
+            wantedSet = {}
+            for _, mk in ipairs(moduleKeys) do
+                if type(mk) == "string" and SCHEMA_BY_KEY[mk] then
+                    wantedSet[mk] = true
+                end
+            end
+        end
+
+        local capturedModules = {}
+        local capturedOrder = {}
+        for _, sc in ipairs(PROFILE_SCHEMAS) do
+            if (not wantedSet) or wantedSet[sc.key] then
+                local snap = ExtractSchemaSnapshot(sc, true, true, true, true)
+                if type(snap) == "table" and next(snap) ~= nil then
+                    StripBackupMetaRecursive(snap, 0)
+                    capturedModules[sc.key] = snap
+                    capturedOrder[#capturedOrder + 1] = sc.key
+                end
+            end
+        end
+        if #capturedOrder == 0 then
+            return false, "No saved settings to back up yet."
+        end
+
+        backupSeqCounter = backupSeqCounter + 1
+        local ts = (type(_G.time) == "function") and _G.time() or 0
+        local entry = {
+            id = tostring(ts) .. "_" .. tostring(backupSeqCounter),
+            timestamp = ts,
+            date = FormatBackupTimestamp(),
+            version = tostring(opts.version or ADDON_VERSION or "2.11.6"),
+            reason = tostring(reason or "Manual"),
+            mode = opts.mode and tostring(opts.mode) or nil,
+            moduleKeys = DeepCopyClean(capturedOrder),
+            modules = capturedModules,
+        }
+        table.insert(list, 1, entry)
+        while #list > MAX_PROFILE_BACKUPS do
+            table.remove(list)
+        end
+        return true, entry
+    end
+
+    function ProfileCodec.GetBackups()
+        local root = GetBackupStorageRoot()
+        local list = MigrateLegacyBackup(root)
+        local out = {}
+        for idx, bk in ipairs(list) do
+            if type(bk) == "table" and type(bk.modules) == "table" then
+                local keys = type(bk.moduleKeys) == "table" and bk.moduleKeys or {}
+                if #keys == 0 then
+                    keys = {}
+                    for k in pairs(bk.modules) do keys[#keys + 1] = k end
+                    table.sort(keys)
+                end
+                out[#out + 1] = {
+                    index = idx,
+                    id = tostring(bk.id or idx),
+                    date = tostring(bk.date or "Unknown"),
+                    timestamp = tonumber(bk.timestamp) or 0,
+                    version = tostring(bk.version or ADDON_VERSION or "2.11.6"),
+                    reason = tostring(bk.reason or "Manual"),
+                    mode = tostring(bk.mode or "REPLACE"),
+                    moduleCount = #keys,
+                    moduleKeys = DeepCopyClean(keys),
+                }
+            end
+        end
+        return out
+    end
+
+    function ProfileCodec.GetLastBackupInfo()
+        local list = ProfileCodec.GetBackups()
+        return list[1]
+    end
+
+    function ProfileCodec.RestoreBackup(index)
         if type(_G.InCombatLockdown) == "function" and _G.InCombatLockdown() then
-            return false, "Undo Last Import is disabled during combat. Try again once combat ends."
+            return false, "Restoring a profile backup is disabled during combat. Try again once combat ends."
         end
-        local g = (_G.DynamicSuiteDB and type(_G.DynamicSuiteDB.global) == "table") and _G.DynamicSuiteDB.global or nil
-        local bk = g and g._lastImportBackup
+        local root = GetBackupStorageRoot()
+        local list = MigrateLegacyBackup(root)
+        local slotIdx = tonumber(index) or 1
+        local bk = list[slotIdx]
         if type(bk) ~= "table" or type(bk.modules) ~= "table" then
-            return false, "No previous import backup was found."
+            return false, "No saved profile backup was found at that slot."
         end
+
+        -- Guardrail #1: Deep-copy target snapshot BEFORE pushing Pre-Restore into slot 1
+        -- so restoring slot 5 can never shift or evict the target payload.
+        local targetModules = StripBackupMetaRecursive(DeepCopyClean(bk.modules), 0)
+        local targetDate = tostring(bk.date or "Unknown")
+        local targetReason = tostring(bk.reason or "Backup")
 
         local keys = {}
         local restoredSet = {}
         for _, sc in ipairs(PROFILE_SCHEMAS) do
-            if bk.modules[sc.key] then
+            if targetModules[sc.key] then
                 keys[#keys + 1] = sc.key
                 restoredSet[sc.key] = true
             end
         end
         if #keys == 0 then
-            return false, "Saved import backup contains no module data."
+            return false, "Saved profile backup contains no module data."
         end
+
+        -- Capture Pre-Restore snapshot so every restore is 1-click undoable
+        ProfileCodec.CreateBackup("Pre-Restore", keys)
 
         local reloadBefore = {}
         for _, mk in ipairs(keys) do
@@ -14641,14 +15021,13 @@ do
         for _, mk in ipairs(keys) do
             local sc = SCHEMA_BY_KEY[mk]
             local db = GetSchemaDB(sc, true)
-            local hudApplied = ApplySchemaKeysToDB(sc, db, bk.modules[mk], "REPLACE", true)
+            local hudApplied = ApplySchemaKeysToDB(sc, db, targetModules[mk], "REPLACE", true)
             if hudApplied then
                 anyHudApplied = true
             end
             CollectReloadReasons(sc, reloadBefore[mk], db, reloadReasons)
         end
 
-        g._lastImportBackup = nil
         SyncSuiteMirrorsAfterApply(restoredSet, anyHudApplied)
         RefreshAppliedModules(restoredSet, anyHudApplied)
 
@@ -14658,7 +15037,41 @@ do
             appliedHud = anyHudApplied,
             needsReload = (#reloadReasons > 0),
             reloadReasons = reloadReasons,
+            restoredDate = targetDate,
+            restoredReason = targetReason,
         }
+    end
+
+    function ProfileCodec.RollbackLastImport()
+        return ProfileCodec.RestoreBackup(1)
+    end
+
+    function ProfileCodec.CheckVersionUpgradeBackup(currentVersionOverride)
+        local root = GetBackupStorageRoot()
+        MigrateLegacyBackup(root)
+        local curVer = tostring(currentVersionOverride or ADDON_VERSION or "2.11.6")
+        local curMM = GetMajorMinor(curVer)
+        if not curMM then return false, "invalid_version" end
+
+        local storedMM = root._lastBackupMajorMinor
+        if type(storedMM) ~= "string" or storedMM == "" then
+            local priorVer = root.lastSeenVersion or root.lastSeenChangelogVer
+            local priorMM = priorVer and GetMajorMinor(priorVer) or nil
+            if priorMM and priorMM ~= curMM then
+                ProfileCodec.CreateBackup("Version Upgrade", nil, { version = tostring(priorVer) })
+                root._lastBackupMajorMinor = curMM
+                return true, "upgraded_from_legacy_version"
+            end
+            root._lastBackupMajorMinor = curMM
+            return false, "seeded"
+        end
+
+        if storedMM ~= curMM then
+            ProfileCodec.CreateBackup("Version Upgrade", nil, { version = storedMM .. ".x" })
+            root._lastBackupMajorMinor = curMM
+            return true, "upgraded"
+        end
+        return false, "already_current"
     end
 
     addonTable.ProfileCodec = ProfileCodec
@@ -14666,6 +15079,10 @@ do
     DynamicSuite.ExportProfile = ProfileCodec.ExportProfile
     DynamicSuite.DecodeProfile = ProfileCodec.DecodeProfile
     DynamicSuite.ApplyProfileImport = ProfileCodec.ApplyImport
+    DynamicSuite.CreateProfileBackup = ProfileCodec.CreateBackup
+    DynamicSuite.GetProfileBackups = ProfileCodec.GetBackups
+    DynamicSuite.RestoreProfileBackup = ProfileCodec.RestoreBackup
+    DynamicSuite.CheckVersionUpgradeBackup = ProfileCodec.CheckVersionUpgradeBackup
     DynamicSuite.RollbackLastImport = ProfileCodec.RollbackLastImport
     DynamicSuite.GetLastImportBackupInfo = ProfileCodec.GetLastBackupInfo
     DynamicSuite.GetProfileSchemaList = ProfileCodec.GetSchemas
@@ -15098,6 +15515,9 @@ suiteEventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
     elseif event == "PLAYER_LOGIN" then
         InvalidateConflictCache()
         EnsureSuiteGlobal()
+        if DynamicSuite.CheckVersionUpgradeBackup then
+            pcall(DynamicSuite.CheckVersionUpgradeBackup)
+        end
         local dwDB = GetDesktopWindowsDB()
         MigrateDesktopWindowsFromPrep(dwDB, true)
         DesktopWindows:Init()

@@ -5,6 +5,9 @@
 
 ## [Unreleased]
 
+### Added
+* **Rolling 5-Slot Automatic Profile Backups (`06/12/2026`):** Upgraded the single-slot `!DS1!` import rollback into a rolling 5-snapshot Automatic Profile Backups history (`DD/MM/YYYY HH:MM` timestamps, non-destructive migration of existing backups, safe `Pre-Restore` undo, and combat-lockdown protection) captured automatically before major/minor version upgrades, `!DS1!` imports, `Reset Defaults`, and restores, plus a manual **Save Backup Now** button inside the Profiles window.
+
 ---
 
 ## DynamicMarker v2.11.6 (29/11/2026)

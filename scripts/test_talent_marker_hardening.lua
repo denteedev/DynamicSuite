@@ -730,19 +730,20 @@ RunTest("T4: DynamicMarker Keybind Capture Combat Safety & Profiles Modal Refres
     -- CloseStudioModal during combat sets pendingModalKeyboardReset and PROFILES buttons update on combat transitions
     dm.db._lastImportBackup = { date = "25/11/2026", mode = "REPLACE", marker = { focusIcon = 8 } }
     dm:ShowStudioModal("PROFILES")
-    local btnUndo = nil
+    local btnRestore = nil
     for _, fr in ipairs(h.eventFrames) do
-        if fr.Text and fr.Text:GetText() == "Undo Last Import" then
-            btnUndo = fr
+        if fr.Text and fr.Text:GetText() == "Restore" and fr.GetParent and fr:GetParent() and fr:GetParent():IsShown() then
+            btnRestore = fr
+            break
         end
     end
-    assertTrue(btnUndo ~= nil and btnUndo:IsEnabled() == true, "PROFILES Undo button starts enabled out of combat when backup exists")
+    assertTrue(btnRestore ~= nil and btnRestore:IsEnabled() == true, "PROFILES Restore button starts enabled out of combat when backup exists")
 
     dm.modalFrame._keyboardEnabled = true
     dm.modalFrame._enableKeyboardCalls = {}
     h.state.inCombat = true
     h.FireEvent("PLAYER_REGEN_DISABLED")
-    assertEqual(btnUndo:IsEnabled(), false, "PLAYER_REGEN_DISABLED disables open PROFILES Undo button")
+    assertEqual(btnRestore:IsEnabled(), false, "PLAYER_REGEN_DISABLED disables open PROFILES Restore button")
 
     dm:CloseStudioModal()
     assertEqual(dm.pendingModalKeyboardReset, true, "CloseStudioModal in combat queues pendingModalKeyboardReset")
