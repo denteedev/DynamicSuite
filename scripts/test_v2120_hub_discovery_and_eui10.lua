@@ -502,8 +502,16 @@ function tests.T03_DynamicDialogueSmartEUI10ProbeAndDynamicBagsCoexistence()
     assertEqual(coreFeat, "Quest/Gossip Window", "Core subFeature is Quest/Gossip Window")
 
     -- DynamicBags MUST NOT yield to EllesmereUIBlizzardSkin reskinMerchant
-    local bagsYield = env.DynamicSuite:GetModuleRailYieldInfo("bags")
-    assertEqual(bagsYield, false, "DynamicBags must NOT show YIELD badge for EllesmereUIBlizzardSkin reskinMerchant")
+    local bagsYield, bagsWhy = env.DynamicSuite:GetModuleRailYieldInfo("bags")
+    assertEqual(tostring(bagsWhy or ""):find("Blizzard Skins", 1, true), nil, "DynamicBags must NOT show YIELD badge for EllesmereUIBlizzardSkin reskinMerchant (got: " .. tostring(bagsWhy) .. ")")
+    local euiSkinOnlyEnv, euiSkinOnlySt = BuildEnv({
+        loadedAddons = { EllesmereUIBlizzardSkin = true },
+    })
+    euiSkinOnlyEnv.EllesmereUI = env.EllesmereUI
+    local euiSkinOnlyAT = {}
+    euiSkinOnlySt.loadLua(CORE_PATH, "DynamicSuite", euiSkinOnlyAT)
+    euiSkinOnlySt.loadLua(BAGS_PATH, "DynamicSuite", euiSkinOnlyAT)
+    assertEqual(euiSkinOnlyEnv.DynamicSuite:GetModuleRailYieldInfo("bags"), false, "DynamicBags shows no YIELD badge when only EllesmereUIBlizzardSkin (reskinMerchant) is loaded")
 
     -- Case B: Master kill switch BlizzWindowSkinsKilled() == true -> DynamicDialogue stays Active
     killed = true
@@ -540,10 +548,95 @@ function tests.T03_DynamicDialogueSmartEUI10ProbeAndDynamicBagsCoexistence()
     assertTrue(okRestock, "DynamicBags merchant restock survives secret values cleanly")
 end
 
+function tests.T04_QuickGuideSuiteBrandLogoAndDialoguePriorityOverride()
+    local env, st = BuildEnv({
+        loadedAddons = { EllesmereUIBlizzardSkin = true },
+    })
+    env.EllesmereUI = {
+        BlizzWindowSkinsKilled = function() return false end,
+        GetBlizzWindowStyle = function(winKey)
+            if winKey == "quest" or winKey == "gossip" then return "eui" end
+            return "off"
+        end,
+    }
+    env.EllesmereUIDB = { reskinQuest = true, reskinGossip = true }
+    env.Enum = { PlayerInteractionType = { Gossip = 3, QuestGiver = 4 } }
+    env.C_PlayerInteractionManager = {
+        IsInteractingNpcOfType = function() return true end,
+    }
+    env.C_GossipInfo = {
+        GetText = function() return "Greetings, champion." end,
+        GetActiveQuests = function() return {} end,
+        GetAvailableQuests = function() return {} end,
+        GetOptions = function()
+            return {
+                { gossipOptionID = 101, name = "Show me your goods." },
+                { gossipOptionID = 102, name = "Tell me about Dornogal." },
+            }
+        end,
+        SelectOption = function() end,
+    }
+    env.GossipFrame = MakeMockWidget("Frame", "GossipFrame", env.UIParent)
+    env.QuestFrame = MakeMockWidget("Frame", "QuestFrame", env.UIParent)
+
+    local addonTable = {}
+    st.loadLua(CORE_PATH, "DynamicSuite", addonTable)
+    st.loadLua(UI_PATH, "DynamicSuite", addonTable)
+    st.loadLua(DIALOGUE_PATH, "DynamicSuite", addonTable)
+
+    -- 1. Quick Guide (?) modal renders two-layer DynamicSuite "D" brand emblem for Suite Studio, and module icon for module guides
+    local okSuiteGuide = addonTable.ShowModuleQuickGuide("suite")
+    assertEqual(okSuiteGuide, true, "ShowModuleQuickGuide('suite') opened cleanly")
+    local qgModal = env.DynamicSuiteQuickGuideModal
+    assertTrue(qgModal ~= nil and qgModal:IsShown(), "DynamicSuiteQuickGuideModal is shown")
+    assertTrue(qgModal.medallion and qgModal.medallion.brandEmblem ~= nil, "Quick Guide medallion includes two-layer brandEmblem")
+    assertEqual(qgModal.medallion.brandEmblem:IsShown(), true, "Suite Quick Guide shows two-layer D brandEmblem")
+    assertEqual(qgModal.medallion.icon:IsShown(), false, "Suite Quick Guide hides single-layer fallback icon")
+    assertTrue(qgModal.medallion.brandEmblem.tgaWhite ~= nil and tostring(qgModal.medallion.brandEmblem.tgaWhite:GetTexture()):find("icon_white.tga", 1, true) ~= nil, "Suite Quick Guide brandEmblem uses icon_white.tga")
+    assertTrue(qgModal.medallion.brandEmblem.tgaAccent ~= nil and tostring(qgModal.medallion.brandEmblem.tgaAccent:GetTexture()):find("icon_accent.tga", 1, true) ~= nil, "Suite Quick Guide brandEmblem uses icon_accent.tga")
+
+    local okModGuide = addonTable.ShowModuleQuickGuide("dialogue")
+    assertEqual(okModGuide, true, "ShowModuleQuickGuide('dialogue') opened cleanly")
+    assertEqual(qgModal.medallion.brandEmblem:IsShown(), false, "Module Quick Guide hides Suite brandEmblem")
+    assertEqual(qgModal.medallion.icon:IsShown(), true, "Module Quick Guide shows module icon")
+
+    -- 2. Default state: DynamicDialogue auto-yields to active EllesmereUIBlizzardSkin Quest/Gossip skin
+    assertEqual(env.DynamicDialogue:GetYieldInfo(), true, "DynamicDialogue auto-yields by default when EUI Quest/Gossip skin is active")
+    assertEqual(env.DynamicDialogue:ShouldIntercept("GOSSIP"), false, "DynamicDialogue does not intercept while auto-yielding")
+    assertEqual(env.DynamicSuite:GetModuleRailYieldInfo("dialogue"), true, "Rail shows YIELD badge while auto-yielding")
+
+    -- 3. Selecting "Prioritise DynamicSuite Features" overrides EUI auto-yield without mutating EllesmereUIDB, and preserves 1-9 hotkeys
+    env.DynamicSuite.ResolveConflict("DynamicDialogue", "EllesmereUIBlizzardSkin", "PRIORITISE_DYNAMIC")
+    assertEqual(env.DynamicDialogue:GetYieldInfo(), false, "Prioritising DynamicDialogue overrides EllesmereUIBlizzardSkin auto-yield")
+    assertEqual(env.DynamicSuite:ProbeBlizzardFrameConflict("DIALOGUE"), false, "ProbeBlizzardFrameConflict respects DynamicDialogue priority override")
+    assertEqual(env.DynamicSuite:GetModuleRailYieldInfo("dialogue"), false, "Rail clears YIELD badge once DynamicDialogue is prioritised")
+    assertEqual(env.DynamicDialogue:ShouldIntercept("GOSSIP"), true, "DynamicDialogue intercepts GOSSIP when prioritised")
+    assertEqual(env.DynamicDialogue:ShouldIntercept("QUEST"), true, "DynamicDialogue intercepts QUEST when prioritised")
+    assertEqual(env.EllesmereUIDB.reskinQuest, true, "DynamicSuite never mutates EllesmereUIDB.reskinQuest (Invariant #6)")
+    assertEqual(env.EllesmereUIDB.reskinGossip, true, "DynamicSuite never mutates EllesmereUIDB.reskinGossip (Invariant #6)")
+
+    -- Verify numbered 1-9 option keycaps and footer hint render cleanly when prioritised
+    env.DynamicDialogueDB.enableNumberHotkeys = true
+    env.DynamicDialogue:ShowGossip()
+    local rf = env.DynamicDialogueReaderFrame
+    assertTrue(rf ~= nil and rf:IsShown(), "DynamicDialogueReaderFrame renders when prioritised over EllesmereUIBlizzardSkin")
+    assertTrue(rf.optionButtons and rf.optionButtons[1] and rf.optionButtons[1].keycap:IsShown(), "Option 1 keycap badge is shown")
+    assertEqual(rf.optionButtons[1].keycap.text:GetText(), "1", "Option 1 keycap displays '1'")
+    assertTrue(rf.optionButtons[2] and rf.optionButtons[2].keycap:IsShown(), "Option 2 keycap badge is shown")
+    assertEqual(rf.optionButtons[2].keycap.text:GetText(), "2", "Option 2 keycap displays '2'")
+    assertTrue(rf.footerHint:GetText():find("[1-2] Select", 1, true) ~= nil, "Footer hint preserves '[1-2] Select' hotkey prompt")
+
+    -- 4. Switching back to "Yield Features to EllesmereUI" cleanly restores auto-yield
+    env.DynamicSuite.ResolveConflict("DynamicDialogue", "EllesmereUIBlizzardSkin", "YIELD_TO_EXTERNAL")
+    assertEqual(env.DynamicDialogue:GetYieldInfo(), true, "Yielding back to EllesmereUIBlizzardSkin restores auto-yield")
+    assertEqual(env.DynamicDialogue:ShouldIntercept("GOSSIP"), false, "DynamicDialogue stops intercepting once yielded back")
+end
+
 local ordered = {
     "T01_Rebalanced4333CategoriesAnd13ModuleSearchCoverage",
     "T02_CollapsibleRailSearchFilterCustomSortAndYieldBadge",
     "T03_DynamicDialogueSmartEUI10ProbeAndDynamicBagsCoexistence",
+    "T04_QuickGuideSuiteBrandLogoAndDialoguePriorityOverride",
 }
 
 for _, name in ipairs(ordered) do

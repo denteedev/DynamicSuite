@@ -347,6 +347,30 @@ local QUALITY_COLORS = {
 -- ============================================================================
 -- 3. ZERO-TAINT DYNAMIC CONFLICT & BLIZZARD FRAME PROBE ENGINE
 -- ============================================================================
+local function IsConflictPrioritisedInSuite(otherAddon)
+    if type(otherAddon) ~= "string" or otherAddon == "" then return false end
+    local mode = nil
+    if _G.DynamicSuite and type(_G.DynamicSuite.GetGranularConflictMode) == "function" then
+        local ok, m = pcall(_G.DynamicSuite.GetGranularConflictMode, "DynamicDialogue", otherAddon)
+        if ok and type(m) == "string" and m ~= "" then
+            mode = m
+        end
+    end
+    if not mode then
+        local suiteDB = _G.DynamicSuiteDB
+        local g = (type(suiteDB) == "table" and type(suiteDB.global) == "table") and suiteDB.global or nil
+        if g then
+            local cKey = otherAddon .. "_DynamicDialogue"
+            if type(g.granularModes) == "table" and type(g.granularModes[cKey]) == "string" then
+                mode = g.granularModes[cKey]
+            elseif type(g.acknowledgedConflicts) == "table" and type(g.acknowledgedConflicts[cKey]) == "string" then
+                mode = g.acknowledgedConflicts[cKey]
+            end
+        end
+    end
+    return (mode == "PRIORITISE_DYNAMIC" or mode == "USE_DYNAMIC" or mode == "PREFER_DYNAMIC")
+end
+
 function DynamicDialogue:GetYieldInfo()
     local db = EnsureDB()
     if db.autoYield == false then
@@ -355,13 +379,14 @@ function DynamicDialogue:GetYieldInfo()
 
     -- Layer 1: Exact known competing dialogue replacement addons (never skinning-only addons)
     for _, entry in ipairs(KNOWN_DIALOGUE_ADDONS) do
-        if SafeIsAddOnLoaded(entry.addon) then
+        if SafeIsAddOnLoaded(entry.addon) and not IsConflictPrioritisedInSuite(entry.addon) then
             return true, entry.label, entry.label .. " is loaded"
         end
     end
 
     -- Layer 1b: Smart feature-level check for EllesmereUI QoL (only when dialogue replacement is explicitly enabled)
-    if SafeIsAddOnLoaded("EllesmereUIQoL") or SafeIsAddOnLoaded("EllesmereUI_QoL") then
+    if (SafeIsAddOnLoaded("EllesmereUIQoL") or SafeIsAddOnLoaded("EllesmereUI_QoL"))
+        and not (IsConflictPrioritisedInSuite("EllesmereUIQoL") or IsConflictPrioritisedInSuite("EllesmereUI_QoL")) then
         local eq = _G.EllesmereUIQoLDB or (_G.EllesmereUIDB and _G.EllesmereUIDB.qol)
         if type(eq) == "table" then
             if eq.dialogueUI == true or eq.dialogUI == true or eq.questDialogue == true or eq.gossipReplacement == true then
@@ -371,7 +396,7 @@ function DynamicDialogue:GetYieldInfo()
     end
 
     -- Layer 1c: Smart feature-level check for EllesmereUI 10.0+ Blizzard Skins+ (Quest/Gossip Window Redesign)
-    if SafeIsAddOnLoaded("EllesmereUIBlizzardSkin") then
+    if SafeIsAddOnLoaded("EllesmereUIBlizzardSkin") and not IsConflictPrioritisedInSuite("EllesmereUIBlizzardSkin") then
         local okSkin, skinActive = pcall(function()
             local eui = _G.EllesmereUI
             if type(eui) == "table" then
@@ -3433,6 +3458,12 @@ local function RenderDialogueEmbedded(parent)
         end
     end
     root.RefreshStatus = RefreshStatus
+    DynamicDialogue._activeSettingsRoot = root
+    function DynamicDialogue:RefreshSettingsStatus()
+        if self._activeSettingsRoot and self._activeSettingsRoot.RefreshStatus then
+            pcall(self._activeSettingsRoot.RefreshStatus)
+        end
+    end
 
     root.RefreshAll = function()
         local nr, ng, nb = GetAccentColor()

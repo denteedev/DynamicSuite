@@ -2333,11 +2333,19 @@ local function EnsureQuickGuideModal()
     medallion:SetPoint("TOPLEFT", modal, "TOPLEFT", 16, -15)
     medallion.bg = UI.SolidTex(medallion, "BACKGROUND", 1, 0.031, 0.039, 0.055, 0.98)
     medallion.bg:SetAllPoints()
-    UI.CreatePixelBorder(medallion, 0.220, 0.741, 0.973, 0.50, 2)
+    UI.CreatePixelBorder(medallion, 0.220, 0.741, 0.973, 0.50, 6)
     medallion.icon = medallion:CreateTexture(nil, "OVERLAY")
     medallion.icon:SetSize(22, 22)
     medallion.icon:SetPoint("CENTER", medallion, "CENTER", 0, 0)
     UI.DisablePixelSnap(medallion.icon)
+    local brandEmblem = CreateFrame("Frame", nil, medallion)
+    brandEmblem:SetPoint("TOPLEFT", medallion, "TOPLEFT", 1, -1)
+    brandEmblem:SetPoint("BOTTOMRIGHT", medallion, "BOTTOMRIGHT", -1, 1)
+    UI.DrawBrandEmblem(brandEmblem, 32)
+    if brandEmblem.tgaWhite then UI.DisablePixelSnap(brandEmblem.tgaWhite) end
+    if brandEmblem.tgaAccent then UI.DisablePixelSnap(brandEmblem.tgaAccent) end
+    brandEmblem:Hide()
+    medallion.brandEmblem = brandEmblem
     modal.medallion = medallion
 
     local slashPill = CreateFrame("Frame", nil, modal)
@@ -2419,9 +2427,23 @@ local function EnsureQuickGuideModal()
         self.bg:SetColorTexture(surf.panel.r, surf.panel.g, surf.panel.b, 0.985)
         self.dsBorder:SetColor(ar, ag, ab, 0.55)
         self.topLine:SetColorTexture(ar, ag, ab, 0.95)
-        self.medallion.bg:SetColorTexture(surf.card.r, surf.card.g, surf.card.b, 0.98)
-        self.medallion.dsBorder:SetColor(ar, ag, ab, 0.50)
-        self.medallion.icon:SetVertexColor(ar, ag, ab, 1.0)
+        if self._useBrandEmblem and self.medallion.brandEmblem then
+            self.medallion.bg:SetColorTexture(0.04, 0.05, 0.07, 0.98)
+            self.medallion.dsBorder:SetColor(ar, ag, ab, 0.85)
+            self.medallion.icon:Hide()
+            self.medallion.brandEmblem:Show()
+            if self.medallion.brandEmblem.SetAccentColor then
+                self.medallion.brandEmblem:SetAccentColor(ar, ag, ab, 1.0)
+            end
+        else
+            self.medallion.bg:SetColorTexture(surf.card.r, surf.card.g, surf.card.b, 0.98)
+            self.medallion.dsBorder:SetColor(ar, ag, ab, 0.50)
+            if self.medallion.brandEmblem then
+                self.medallion.brandEmblem:Hide()
+            end
+            self.medallion.icon:Show()
+            self.medallion.icon:SetVertexColor(ar, ag, ab, 1.0)
+        end
         self.slashPill.bg:SetColorTexture(ar, ag, ab, 0.14)
         self.slashPill.dsBorder:SetColor(ar, ag, ab, 0.70)
         UI.SetFont(self.slashPill.text, 9.5, "", 1, 1, 1, 0.96)
@@ -2501,7 +2523,10 @@ function addonTable.ShowModuleQuickGuide(moduleKeyOrAddon)
         return true
     end
     modal._activeGuideKey = guide.key
-    modal.medallion.icon:SetTexture(guide.icon or UI.GetModuleIconPath(guide.addonName or guide.key))
+    modal._useBrandEmblem = (guide.useBrandEmblem == true or guide.key == "suite" or guide.addonName == "DynamicSuite")
+    if not modal._useBrandEmblem then
+        modal.medallion.icon:SetTexture(guide.icon or UI.GetModuleIconPath(guide.addonName or guide.key))
+    end
     modal.titleFS:SetText(guide.title or "Module Quick Guide")
     modal.slashPill.text:SetText(guide.slash or "/ds")
     modal.summaryFS:SetText(guide.summary or "")
@@ -13327,7 +13352,11 @@ function addonTable.CreateMainConfigUI()
                                 cCard.statusPill.dsBorder:SetColor(UI.COLORS.EMERALD.r, UI.COLORS.EMERALD.g, UI.COLORS.EMERALD.b, 0.90)
                                 cCard.statusText:SetTextColor(UI.COLORS.EMERALD.r, UI.COLORS.EMERALD.g, UI.COLORS.EMERALD.b, 1.0)
                                 cCard.statusText:SetText(string.format("[%s Prioritising DynamicSuite]", checkTex))
-                                cCard.desc:SetText(string.format("Both addons stay enabled. %s owns overlapping features and guards against double-firing.", cleanModName))
+                                if item.conflictAddon == "EllesmereUIBlizzardSkin" and cleanModName == "DynamicDialogue" then
+                                    cCard.desc:SetText("DynamicDialogue is prioritised. Disable Quest & Gossip skins inside EllesmereUI's Blizzard Skins+ settings so EllesmereUI does not draw over DynamicDialogue.")
+                                else
+                                    cCard.desc:SetText(string.format("Both addons stay enabled. %s owns overlapping features and guards against double-firing.", cleanModName))
+                                end
                             elseif activeChoice == "YIELD_TO_EXTERNAL" then
                                 cCard.bg:SetColorTexture(0.04, 0.11, 0.16, 0.92)
                                 cCard.dsBorder:SetColor(skySel.r, skySel.g, skySel.b, 0.85)

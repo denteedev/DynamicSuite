@@ -3972,11 +3972,12 @@ do
 local ICON_DIR = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\"
 local MODULE_QUICK_GUIDES = {
     suite = {
-        key       = "suite",
-        addonName = "DynamicSuite",
-        title     = "DynamicSuite",
-        icon      = ICON_DIR .. "icon_accent.tga",
-        slash     = "/ds, /ds hud, /ds search",
+        key            = "suite",
+        addonName      = "DynamicSuite",
+        title          = "DynamicSuite",
+        useBrandEmblem = true,
+        icon           = ICON_DIR .. "icon_white.tga",
+        slash          = "/ds, /ds hud, /ds search",
         summary   = "Unified Obsidian suite hub for Theme Studio, Desktop Windows, HUD Edit Mode, Profile Sharing, and 13 modules.",
         tips      = {
             "Out of combat, Shift + Left-Drag any HUD bar, Chat Frame, or Alert Toast to snap-move it directly (hold Alt to fine-tune freely).",
@@ -5024,13 +5025,23 @@ DynamicSuite.InspectSmartSubModuleConflict = InspectSmartSubModuleConflict
 function DynamicSuite:ProbeBlizzardFrameConflict(domain)
     local d = tostring(domain or ""):upper()
     if d == "DIALOGUE" then
+        local g = EnsureSuiteGlobal()
+        local gModes = (type(g) == "table" and type(g.granularModes) == "table") and g.granularModes or nil
+        local gAcks  = (type(g) == "table" and type(g.acknowledgedConflicts) == "table") and g.acknowledgedConflicts or nil
+        local function IsDialoguePrioritisedOver(otherAddon)
+            local cKey = tostring(otherAddon) .. "_DynamicDialogue"
+            local gm = (gModes and gModes[cKey]) or (gAcks and gAcks[cKey])
+            return (gm == "PRIORITISE_DYNAMIC" or gm == "USE_DYNAMIC" or gm == "PREFER_DYNAMIC")
+        end
+
         for _, name in ipairs({ "DialogueUI", "DialogUI", "Immersion", "Storyline" }) do
-            if SafeIsAddOnLoaded(name) then
+            if SafeIsAddOnLoaded(name) and not IsDialoguePrioritisedOver(name) then
                 local friendly = FRIENDLY_CONFLICT_NAMES[name] or name
                 return true, friendly, friendly .. " is loaded"
             end
         end
-        if SafeIsAddOnLoaded("EllesmereUIQoL") or SafeIsAddOnLoaded("EllesmereUI_QoL") then
+        if (SafeIsAddOnLoaded("EllesmereUIQoL") or SafeIsAddOnLoaded("EllesmereUI_QoL"))
+            and not (IsDialoguePrioritisedOver("EllesmereUIQoL") or IsDialoguePrioritisedOver("EllesmereUI_QoL")) then
             local qdb = _G.EllesmereUIQoLDB or (_G.EllesmereUIDB and _G.EllesmereUIDB.qol)
             if type(qdb) == "table" and (
                 qdb.dialogueUI == true
@@ -5041,7 +5052,7 @@ function DynamicSuite:ProbeBlizzardFrameConflict(domain)
                 return true, "EllesmereUI Quality of Life", "EllesmereUI QoL dialogue replacement is enabled"
             end
         end
-        if SafeIsAddOnLoaded("EllesmereUIBlizzardSkin") then
+        if SafeIsAddOnLoaded("EllesmereUIBlizzardSkin") and not IsDialoguePrioritisedOver("EllesmereUIBlizzardSkin") then
             local euiSkinActive, _, euiSkinFeat = InspectSmartSubModuleConflict("DynamicDialogue", "EllesmereUIBlizzardSkin")
             if euiSkinActive then
                 return true, "EllesmereUI Blizzard Skins+", euiSkinFeat or "Quest/Gossip Window"
@@ -5392,7 +5403,7 @@ local function BuildConflictItem(modInfo, reg, otherAddon, isGranular, smartFeat
             isBlizzWinAutoYield = true
         end
         smartFeature = smartFeature or "Suite Studio -> Desktop Windows & Menus (Side-by-Side Panels, Drag & Scroll Scale)"
-    elseif tier == 2 and ((addonNameKey == "DynamicGroup" and (smartFeature == "Auto-Accept Role Check" or (type(smartFeature) == "string" and smartFeature:find("Auto-Accept Role Check", 1, true) ~= nil))) or (addonNameKey == "DynamicPrep" and ((type(smartFeature) == "string" and smartFeature:find("Red Error Text", 1, true) ~= nil) or otherAddon == "ErrorFilter" or otherAddon == "ErrorMonster"))) then
+    elseif tier == 2 and ((addonNameKey == "DynamicGroup" and (smartFeature == "Auto-Accept Role Check" or (type(smartFeature) == "string" and smartFeature:find("Auto-Accept Role Check", 1, true) ~= nil))) or (addonNameKey == "DynamicPrep" and ((type(smartFeature) == "string" and smartFeature:find("Red Error Text", 1, true) ~= nil) or otherAddon == "ErrorFilter" or otherAddon == "ErrorMonster")) or (addonNameKey == "DynamicDialogue" and otherAddon == "EllesmereUIBlizzardSkin")) then
         if ackAction == nil then
             ackAction = "YIELD_TO_EXTERNAL"
             isBlizzWinAutoYield = true
@@ -5641,7 +5652,8 @@ end
 addonTable.GetCachedModuleConflictFlags = GetCachedModuleConflictFlags
 DynamicSuite.GetCachedModuleConflictFlags = GetCachedModuleConflictFlags
 
-local function GetModuleRailYieldInfo(modKeyOrName)
+local function GetModuleRailYieldInfo(selfOrKey, maybeKey)
+    local modKeyOrName = (selfOrKey == DynamicSuite or selfOrKey == addonTable) and maybeKey or selfOrKey
     if not modKeyOrName then return false, nil, nil end
     local shortKey = tostring(modKeyOrName):lower():gsub("^dynamic", "")
     local canonName = tostring(modKeyOrName)
@@ -5655,10 +5667,17 @@ local function GetModuleRailYieldInfo(modKeyOrName)
     end
 
     -- 1. Live module self-reported yield status (most accurate, e.g. DynamicDialogue)
-    local modTbl = (DynamicSuite and DynamicSuite.modules and (DynamicSuite.modules[shortKey] or DynamicSuite.modules[canonName])) or _G[canonName]
-    if type(modTbl) == "table" then
-        if type(modTbl.GetYieldInfo) == "function" then
-            local okY, isY, who, why = pcall(modTbl.GetYieldInfo, modTbl)
+    local regTbl = (DynamicSuite and DynamicSuite.modules and (DynamicSuite.modules[shortKey] or DynamicSuite.modules[canonName])) or nil
+    local globTbl = _G[canonName]
+    local yieldProvider = nil
+    if type(regTbl) == "table" and (type(regTbl.GetYieldInfo) == "function" or type(regTbl.IsYielding) == "function") then
+        yieldProvider = regTbl
+    elseif type(globTbl) == "table" and (type(globTbl.GetYieldInfo) == "function" or type(globTbl.IsYielding) == "function") then
+        yieldProvider = globTbl
+    end
+    if type(yieldProvider) == "table" then
+        if type(yieldProvider.GetYieldInfo) == "function" then
+            local okY, isY, who, why = pcall(yieldProvider.GetYieldInfo, yieldProvider)
             if okY and isY == true then
                 local label = (type(who) == "string" and who ~= "") and who or "External Addon"
                 local detail = (type(why) == "string" and why ~= "") and (" (" .. why .. ")") or ""
@@ -5666,8 +5685,8 @@ local function GetModuleRailYieldInfo(modKeyOrName)
             elseif okY and isY == false then
                 return false, nil, nil
             end
-        elseif type(modTbl.IsYielding) == "function" then
-            local okY, isY = pcall(modTbl.IsYielding, modTbl)
+        elseif type(yieldProvider.IsYielding) == "function" then
+            local okY, isY = pcall(yieldProvider.IsYielding, yieldProvider)
             if okY and isY == true then
                 return true, "Yielding to a detected third-party addon", {}
             end
@@ -5681,7 +5700,7 @@ local function GetModuleRailYieldInfo(modKeyOrName)
         local seen = {}
         local firstFeature = nil
         for _, c in ipairs(allC) do
-            if type(c) == "table" and not c.isAcknowledged then
+            if type(c) == "table" and ((not c.isAcknowledged) or c.resolvedAction == "YIELD_TO_EXTERNAL") then
                 local n = c.friendlyName or c.name or c.addon
                 if type(n) == "string" and n ~= "" and not seen[n] then
                     seen[n] = true
@@ -6175,6 +6194,8 @@ local function ResolveConflict(dynamicModule, conflictAddon, action, isSimulated
             end
         elseif shortKey == "group" and _G.DynamicGroup and type(_G.DynamicGroup.RefreshSettingsUI) == "function" then
             pcall(_G.DynamicGroup.RefreshSettingsUI, _G.DynamicGroup)
+        elseif shortKey == "dialogue" and _G.DynamicDialogue and type(_G.DynamicDialogue.RefreshSettingsStatus) == "function" then
+            pcall(_G.DynamicDialogue.RefreshSettingsStatus, _G.DynamicDialogue)
         end
         print(string.format("%s: Prioritising %s features while keeping %s enabled.", ADDON_TITLE, canonMod, conflictAddon))
 
@@ -6238,6 +6259,8 @@ local function ResolveConflict(dynamicModule, conflictAddon, action, isSimulated
             end
         elseif shortKey == "group" and _G.DynamicGroup and type(_G.DynamicGroup.RefreshSettingsUI) == "function" then
             pcall(_G.DynamicGroup.RefreshSettingsUI, _G.DynamicGroup)
+        elseif shortKey == "dialogue" and _G.DynamicDialogue and type(_G.DynamicDialogue.RefreshSettingsStatus) == "function" then
+            pcall(_G.DynamicDialogue.RefreshSettingsStatus, _G.DynamicDialogue)
         end
         print(string.format("%s: Yielded overlapping %s sub-features to %s (other %s features remain active).", ADDON_TITLE, canonMod, conflictAddon, canonMod))
 

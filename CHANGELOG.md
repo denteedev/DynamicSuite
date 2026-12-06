@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+### Suite Quick Guide Logo & DynamicDialogue Priority Fixes (06/12/2026)
+- **Fixed - DynamicSuite Logo in Quick Guide (`?` Modal) (`DynamicSuite`):** Replaced the single-layer accent-only icon next to the **DynamicSuite** Quick Guide modal title with the exact two-layer DynamicSuite "D" monogram emblem (`icon_white.tga` + `icon_accent.tga`, `#0A0D12` backing, and Live Suite Accent border/tint) used in the main top-left header.
+- **Fixed - `DynamicDialogue` Priority Over `EllesmereUI Blizzard Skins+` (`DynamicDialogue`, `DynamicSuite`):** Updated `DynamicDialogue:GetYieldInfo()` and `DynamicSuite:ProbeBlizzardFrameConflict("DIALOGUE")` so selecting **Prioritise DynamicSuite Features** in the Conflict Scanner strictly overrides `EllesmereUI Blizzard Skins+` Auto-Yield (clearing the `YIELD` rail badge and keeping `DynamicDialogue`'s reader window and `1-9` option hotkeys active without mutating `EllesmereUIDB`), and updated the Conflict Scanner card description to advise disabling Quest & Gossip skins inside EllesmereUI's Blizzard Skins+ settings so EllesmereUI does not draw over `DynamicDialogue`.
+
 ---
 
 ## [2.12.0] - 06/12/2026
