@@ -77,6 +77,8 @@ local function CreateHarness(opts)
         subTreeInfoByID = {},
         configIDsBySpec = { 1001 },
         configInfoByID = { [1001] = { name = "Raid Build" } },
+        activeImportString = nil,
+        activeHeroSubTreeID = nil,
         tlmActiveInfo = nil,
         setSelectionOk = true,
         setSelectionRet = true,
@@ -298,7 +300,7 @@ local function CreateHarness(opts)
         function w:GetStringHeight() return 18 end
         function w:GetStringWidth() return 80 end
         function w:IsTruncated() return self._trunc end
-        function w:SetColorTexture() end
+        function w:SetColorTexture(r, g, b, a) self._colorTex = { r, g, b, a } end
         function w:SetGradient() end
         function w:SetBlendMode() end
         function w:SetTexture() end
@@ -309,8 +311,8 @@ local function CreateHarness(opts)
         function w:SetSnapToPixelGrid() end
         function w:SetTexelSnappingBias() end
         function w:SetBackdrop() end
-        function w:SetBackdropColor() end
-        function w:SetBackdropBorderColor() end
+        function w:SetBackdropColor(r, g, b, a) self._bdBg = { r, g, b, a } end
+        function w:SetBackdropBorderColor(r, g, b, a) self._bdBdr = { r, g, b, a } end
         function w:SetOwner() end
         function w:ClearLines() end
         function w:AddLine() end
@@ -428,7 +430,7 @@ local function CreateHarness(opts)
         GetActiveConfigID = function() return state.activeConfigID end,
         GetLastSelectedSavedConfigID = function() return state.activeConfigID end,
         GetConfigIDsBySpecID = function() return state.configIDsBySpec end,
-        GetActiveHeroTalentSpec = function() return nil end,
+        GetActiveHeroTalentSpec = function() return state.activeHeroSubTreeID end,
         GetHeroTalentSpecsForClassSpec = function() return { 1, 2 }, 71 end,
         SaveConfig = function(id) table.insert(calls.saveConfig, id); return true end,
     }
@@ -437,6 +439,7 @@ local function CreateHarness(opts)
             if cid == state.activeConfigID then return state.configInfo end
             return state.configInfoByID[cid]
         end,
+        GenerateImportString = function() return state.activeImportString end,
         GetTreeNodes = function() return state.treeNodes end,
         GetNodeInfo = function(_, nid) return state.nodeInfoByID[nid] end,
         GetEntryInfo = function(_, eid) return state.entryInfoByID[eid] end,
@@ -805,6 +808,166 @@ RunTest("T5: DynamicMarker Combat-Reload Flare Init, ResetDefaults & Secret Guar
     h.state.throwSecretApi = true
     h.FireEvent("ADDON_ACTION_BLOCKED", sec, sec)
     h.state.throwSecretApi = false
+end)
+
+-- ============================================================================
+-- T6: DynamicTalent Dock & Popover Multi-Row Highlight / Bare-Name Regression
+-- ============================================================================
+RunTest("T6: DynamicTalent Dock Multi-Row Highlight, Hero Tree & Bare-Name Regression", function()
+    local h = CreateHarness({ withSuite = true })
+    h.env.TalentLoadoutManagerAPI = nil
+    h.state.specID = 105 -- Restoration Druid
+    h.state.activeConfigID = 2001
+    h.state.configInfo = { name = "Default", treeIDs = { 3001 } }
+    h.state.configInfoByID = { [2001] = { name = "Default" } }
+    h.state.subTreeInfoByID = {
+        [601] = { name = "Keeper of the Grove" },
+        [602] = { name = "Wildstalker" },
+    }
+    h.state.activeHeroSubTreeID = 601 -- Keeper of the Grove (KG)
+
+    h.LoadModule(TALENT_PATH, "DynamicSuite")
+    h.FireEvent("ADDON_LOADED", "DynamicSuite")
+    h.FireEvent("PLAYER_LOGIN")
+
+    local dt = h.env.DynamicTalent
+    local eDelvesKG = { id = "dt_delves_kg", name = "Default", group = "Delves", heroAcronym = "KG", heroTreeName = "Keeper of the Grove", importString = "STR_DELVES_KG" }
+    local eDelvesWS = { id = "dt_delves_ws", name = "Default", group = "Delves", heroAcronym = "WS", heroTreeName = "Wildstalker", importString = "STR_DELVES_WS" }
+    local eRaidKG   = { id = "dt_raid_kg",   name = "Default", group = "Raid",   heroAcronym = "KG", heroTreeName = "Keeper of the Grove", importString = "STR_RAID_KG" }
+    local eMPlusKG  = { id = "dt_mplus_kg",  name = "Default", group = "M+",     heroAcronym = "KG", heroTreeName = "Keeper of the Grove", importString = "STR_MPLUS_KG" }
+    local eMPlusWS  = { id = "dt_mplus_ws",  name = "Default", group = "M+",     heroAcronym = "WS", heroTreeName = "Wildstalker", importString = "STR_MPLUS_WS" }
+    dt.db.talentStringLibrary[105] = { eDelvesKG, eDelvesWS, eRaidKG, eMPlusKG, eMPlusWS }
+
+    local function CountStates(rows)
+        local activeIDs, modifiedIDs, idleIDs, greenBgCount = {}, {}, {}, 0
+        for _, r in ipairs(rows or {}) do
+            if r:IsShown() then
+                if r._dtRowState == "ACTIVE" then
+                    table.insert(activeIDs, r._dtEntryID)
+                elseif r._dtRowState == "MODIFIED" then
+                    table.insert(modifiedIDs, r._dtEntryID)
+                else
+                    table.insert(idleIDs, r._dtEntryID)
+                end
+                if r._bdBg and r._bdBg[2] and r._bdBg[1] and (r._bdBg[2] > r._bdBg[1] * 2) then
+                    greenBgCount = greenBgCount + 1
+                end
+            end
+        end
+        return activeIDs, modifiedIDs, idleIDs, greenBgCount
+    end
+
+    -- 1. Exact normalized match on [Delves-KG] Default highlights strictly that 1 row
+    h.state.activeImportString = "  STR_DELVES_KG  "
+    dt:InvalidateActiveTalentStringCache()
+    dt:RefreshTalentDock()
+    local dock = h.env.DynamicTalentLoadoutsDock
+    assertTrue(dock ~= nil and dock:IsShown(), "Talent dock must render in native mode")
+    assertEqual(dt:GetActiveTalentLibraryEntry(105), eDelvesKG, "Normalized string matches [Delves-KG] Default")
+    local act1, mod1, idle1, green1 = CountStates(dock.rows)
+    assertEqual(#act1, 1, "Exactly 1 row highlighted ACTIVE on exact match")
+    assertEqual(act1[1], "dt_delves_kg", "Only [Delves-KG] Default is ACTIVE")
+    assertEqual(#mod1, 0, "0 rows MODIFIED on exact match")
+    assertEqual(#idle1, 4, "All 4 other Default builds stay IDLE")
+    assertEqual(green1, 1, "Exactly 1 row has emerald green active background")
+
+    -- 2. Modify 1 talent node while Blizzard active config is named "Default":
+    --    must NEVER highlight multiple rows or any Wildstalker (WS) build
+    h.state.activeImportString = "STR_DELVES_KG_NODE_TWEAK_1"
+    h.FireEvent("TRAIT_CONFIG_UPDATED")
+    assertEqual(dt:GetActiveTalentLibraryEntry(105), nil, "Modified tree must not match any saved build as ACTIVE")
+    assertEqual(dt:GetModifiedTalentLibraryEntry(105), eDelvesKG, "Only last-applied [Delves-KG] Default is MODIFIED")
+    local act2, mod2, idle2, green2 = CountStates(dock.rows)
+    assertEqual(#act2, 0, "0 rows highlighted green ACTIVE after modifying 1 talent node")
+    assertEqual(green2, 0, "0 rows have emerald green background after modifying 1 talent node")
+    assertEqual(#mod2, 1, "Strictly 1 row shows subtle MODIFIED indicator")
+    assertEqual(mod2[1], "dt_delves_kg", "MODIFIED indicator applies strictly to last-applied unique loadout ID")
+    assertEqual(#idle2, 4, "All 4 other Default builds (including WS builds) remain strictly IDLE")
+
+    -- Also verify Blizzard config name "Default Loadout" never triggers bare/substring collision
+    h.state.configInfo = { name = "Default Loadout", treeIDs = { 3001 } }
+    h.state.configInfoByID = { [2001] = { name = "Default Loadout" } }
+    dt:RefreshTalentDock()
+    local act2b, mod2b, idle2b, green2b = CountStates(dock.rows)
+    assertEqual(#act2b, 0, "Blizzard 'Default Loadout' name must not highlight ACTIVE rows")
+    assertEqual(green2b, 0, "0 green rows with Blizzard 'Default Loadout'")
+    assertEqual(#mod2b, 1, "Still strictly 1 MODIFIED row with 'Default Loadout'")
+    assertEqual(#idle2b, 4, "All 4 other builds remain IDLE with 'Default Loadout'")
+
+    -- Verify Top Info Bar Talent Popover also has 0 ACTIVE and 1 MODIFIED (never bare-name collision)
+    dt:ToggleTalentPopover(h.env.UIParent)
+    local pop = h.env.DynamicTalentPopover
+    assertTrue(pop ~= nil and pop:IsShown(), "Talent popover opens cleanly")
+    local pAct, pMod, pIdle, pGreen = CountStates(pop.rows)
+    assertEqual(#pAct, 0, "Popover has 0 ACTIVE rows after modifying 1 talent node")
+    assertEqual(pGreen, 0, "Popover has 0 green rows after modifying 1 talent node")
+    assertEqual(#pMod, 1, "Popover has strictly 1 MODIFIED row")
+    assertEqual(pMod[1], "dt_delves_kg", "Popover MODIFIED row matches last-applied unique ID")
+    assertEqual(#pIdle, 4, "Popover leaves all 4 other Default builds IDLE")
+    dt:HideTalentPopover()
+
+    -- 3. Switching active Hero tree to Wildstalker (602) without an exact match clears KG Modified highlight
+    h.state.activeHeroSubTreeID = 602 -- Wildstalker (WS)
+    h.state.activeImportString = "STR_UNSAVED_WS_CUSTOM"
+    h.FireEvent("TRAIT_CONFIG_UPDATED")
+    assertEqual(dt:GetActiveTalentLibraryEntry(105), nil, "Unsaved WS tree has no ACTIVE match")
+    assertEqual(dt:GetModifiedTalentLibraryEntry(105), nil, "KG build must NOT show MODIFIED while in Wildstalker")
+    local act3, mod3, idle3, green3 = CountStates(dock.rows)
+    assertEqual(#act3, 0, "0 ACTIVE rows on unsaved WS tree")
+    assertEqual(#mod3, 0, "0 MODIFIED rows when active Hero tree does not match")
+    assertEqual(#idle3, 5, "All 5 rows IDLE on unsaved WS tree")
+    assertEqual(green3, 0, "0 green rows on unsaved WS tree")
+
+    -- 4. Wrong-hero-tree guard rejects even a stale liveHash match
+    h.state.activeHeroSubTreeID = 601 -- Keeper of the Grove (KG)
+    eDelvesWS.liveHash = "STR_STALE_KG_COLLISION"
+    h.state.activeImportString = "STR_STALE_KG_COLLISION"
+    h.FireEvent("TRAIT_CONFIG_UPDATED")
+    assertEqual(dt:GetActiveTalentLibraryEntry(105), nil, "WS build must NEVER match ACTIVE while in KG hero tree")
+    eDelvesWS.liveHash = nil
+
+    -- 5. Duplicate identical talent strings prefer last-applied unique loadout ID (never light up both)
+    eRaidKG.importString = "STR_SHARED_KG_BUILD"
+    eMPlusKG.importString = "STR_SHARED_KG_BUILD"
+    dt.db.lastAppliedTalentID[105] = "dt_mplus_kg"
+    h.state.activeImportString = "STR_SHARED_KG_BUILD"
+    h.FireEvent("TRAIT_CONFIG_UPDATED")
+    assertEqual(dt:GetActiveTalentLibraryEntry(105), eMPlusKG, "Duplicate exact string prefers last-applied unique loadout ID")
+    local act5, mod5, idle5 = CountStates(dock.rows)
+    assertEqual(#act5, 1, "Only 1 row highlighted ACTIVE when two builds share the same talent string")
+    assertEqual(act5[1], "dt_mplus_kg", "Highlighted duplicate row is strictly the last-applied loadout ID")
+    assertEqual(#mod5, 0, "0 MODIFIED rows on exact duplicate match")
+    assertEqual(#idle5, 4, "Sibling duplicate build stays IDLE")
+    eRaidKG.importString = "STR_RAID_KG"
+    eMPlusKG.importString = "STR_MPLUS_KG"
+
+    -- 6. Spec swap clears the Modified indicator
+    h.state.activeImportString = "STR_DELVES_KG"
+    dt.db.lastAppliedTalentID[105] = "dt_delves_kg"
+    h.FireEvent("TRAIT_CONFIG_UPDATED")
+    h.state.activeImportString = "STR_DELVES_KG_MOD_BEFORE_SPEC_SWAP"
+    h.FireEvent("TRAIT_CONFIG_UPDATED")
+    assertEqual(dt:GetModifiedTalentLibraryEntry(105), eDelvesKG, "Modified indicator active before spec swap")
+    h.FireEvent("PLAYER_SPECIALIZATION_CHANGED", "player")
+    assertEqual(dt:GetModifiedTalentLibraryEntry(105), nil, "Spec swap clears Modified indicator")
+    local act6, mod6, idle6 = CountStates(dock.rows)
+    assertEqual(#act6, 0, "0 ACTIVE rows after spec swap")
+    assertEqual(#mod6, 0, "0 MODIFIED rows after spec swap")
+    assertEqual(#idle6, 5, "All 5 rows IDLE after spec swap")
+
+    -- 7. Active Reminders DoesRuleMatchEntry & FormatTalentBadge avoid bare-name collisions,
+    --    and all 5 user loadouts stay preserved non-destructively (Invariant #3)
+    local legacyKGRule = { loadoutName = "Default", group = "Delves", heroAcronym = "KG" }
+    assertEqual(dt.DoesRuleMatchEntry(legacyKGRule, eDelvesKG), true, "Legacy KG rule matches [Delves-KG] Default")
+    assertEqual(dt.DoesRuleMatchEntry(legacyKGRule, eDelvesWS), false, "Legacy KG rule must NOT match [Delves-WS] Default")
+    assertEqual(dt.DoesRuleMatchEntry(legacyKGRule, eRaidKG), false, "Legacy Delves rule must NOT match [Raid-KG] Default")
+    local ambigBadge = dt:FormatTalentBadge({ loadoutName = "Default", group = "Delves" })
+    assertEqual(ambigBadge:find("WS", 1, true), nil, "Ambiguous bare-name rule badge must not borrow wrong hero acronym")
+    assertEqual(ambigBadge:find("KG", 1, true), nil, "Ambiguous bare-name rule badge must not guess hero acronym")
+    assertEqual(#dt.db.talentStringLibrary[105], 5, "All 5 saved Default builds remain preserved non-destructively")
+    for _, saved in ipairs(dt.db.talentStringLibrary[105]) do
+        assertEqual(saved.name, "Default", "User loadout names are never altered or renamed")
+    end
 end)
 
 print(string.format("\nSummary: %d passed, %d failed", passed, failed))

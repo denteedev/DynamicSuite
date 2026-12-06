@@ -480,20 +480,32 @@ local function EnsureEntryID(entry, db)
     return entry.id
 end
 
+local function NormalizeTalentString(str)
+    if _IsSecret(str) or type(str) ~= "string" then return nil end
+    local trimmed = SafeTrim(str):gsub("%s+", "")
+    return (trimmed ~= "") and trimmed or nil
+end
+DynamicTalent.NormalizeTalentString = NormalizeTalentString
+
 local function DoesRuleMatchEntry(rule, entry)
     if type(rule) ~= "table" or type(entry) ~= "table" then return false end
     if type(rule.loadoutID) == "string" and rule.loadoutID ~= "" then
         return (type(entry.id) == "string" and entry.id == rule.loadoutID)
     end
-    local rStr = (type(rule.importString) == "string" and rule.importString ~= "") and rule.importString or nil
-    local eStr = (type(entry.importString) == "string" and entry.importString ~= "") and entry.importString or nil
-    local eHash = (type(entry.liveHash) == "string" and entry.liveHash ~= "") and entry.liveHash or nil
+    local rStr = NormalizeTalentString(rule.importString)
+    local eStr = NormalizeTalentString(entry.importString)
+    local eHash = NormalizeTalentString(entry.liveHash)
     if rStr and eStr then
         return (rStr == eStr) or (eHash ~= nil and rStr == eHash)
     end
     local rName = (type(rule.loadoutName) == "string" and rule.loadoutName ~= "") and rule.loadoutName:lower() or nil
     local eName = (type(entry.name) == "string" and entry.name ~= "") and entry.name:lower() or nil
     if rName and eName and rName == eName then
+        local rHero = (type(rule.heroAcronym) == "string" and rule.heroAcronym ~= "") and rule.heroAcronym:upper() or nil
+        local eHero = (type(entry.heroAcronym) == "string" and entry.heroAcronym ~= "") and entry.heroAcronym:upper() or nil
+        if rHero and eHero and rHero ~= eHero then
+            return false
+        end
         if type(rule.group) == "string" and rule.group ~= "" then
             return NormalizeTalentGroupKey(rule.group) == NormalizeTalentGroupKey(entry.group or "Custom")
         end
@@ -872,17 +884,24 @@ end
 
 local function IsEntryAlreadyActive(selfObj, specID, ruleOrName, targetStr, liveStr)
     local activeLib = selfObj:GetActiveTalentLibraryEntry(specID)
+    local normLive = NormalizeTalentString(liveStr)
     if type(ruleOrName) == "table" then
         if activeLib and DoesRuleMatchEntry(ruleOrName, activeLib) then return true end
-        local rStr = ruleOrName.importString
-        if liveStr and type(rStr) == "string" and rStr ~= "" and liveStr == rStr then return true end
+        local normRuleStr = NormalizeTalentString(ruleOrName.importString)
+        if normLive and normRuleStr and normLive == normRuleStr then return true end
         return false
     end
+    local normTarget = NormalizeTalentString(targetStr)
     if activeLib then
-        if targetStr and (activeLib.importString == targetStr or activeLib.liveHash == targetStr) then return true end
-        if ruleOrName and activeLib.name == ruleOrName then return true end
+        if normTarget then
+            local aStr = NormalizeTalentString(activeLib.importString)
+            local aHash = NormalizeTalentString(activeLib.liveHash)
+            if aStr == normTarget or (aHash ~= nil and aHash == normTarget) then return true end
+        elseif ruleOrName and activeLib.name == ruleOrName then
+            return true
+        end
     end
-    if liveStr and targetStr and liveStr == targetStr then return true end
+    if normLive and normTarget and normLive == normTarget then return true end
     return false
 end
 
@@ -1891,11 +1910,15 @@ do
             end
         end
 
-        local liveStr = self:GetActiveTalentString()
-        if liveStr and (importString == liveStr or (liveHashOpt and liveHashOpt == liveStr)) then
+        local normLive = NormalizeTalentString(self:GetActiveTalentString())
+        local normImp = NormalizeTalentString(importString)
+        local normHash = NormalizeTalentString(liveHashOpt)
+        if normLive and (normImp == normLive or (normHash ~= nil and normHash == normLive)) then
             local liveAcr, liveName = self:GetLiveHeroTreeInfo()
             if liveAcr then
-                self._heroTreeCache[importString] = { acr = liveAcr, name = liveName }
+                if normImp == normLive then
+                    self._heroTreeCache[importString] = { acr = liveAcr, name = liveName }
+                end
                 return liveAcr, liveName
             end
         end
@@ -1913,17 +1936,29 @@ do
         if entry._heroStrHash == entry.importString and entry.heroAcronym then
             return entry.heroAcronym, entry.heroTreeName
         end
-        local acr, treeName = self:DetectHeroTreeFromString(entry.importString, entry.liveHash)
+        local hasExistingHero = (type(entry.heroAcronym) == "string" and entry.heroAcronym ~= "")
+        local hashHint = nil
+        if not hasExistingHero then
+            hashHint = entry.liveHash
+        end
+        local acr, treeName = self:DetectHeroTreeFromString(entry.importString, hashHint)
         if acr then
             entry.heroAcronym = acr
             entry.heroTreeName = treeName
             entry._heroStrHash = entry.importString
-        elseif entry._heroStrHash ~= entry.importString then
+            return acr, treeName
+        end
+        local cached = self._heroTreeCache and self._heroTreeCache[entry.importString]
+        if type(cached) == "table" and cached.acr == false then
             entry.heroAcronym = nil
             entry.heroTreeName = nil
-            entry._heroStrHash = nil
+            entry._heroStrHash = entry.importString
+            return nil, nil
         end
-        return acr, treeName
+        if type(entry.heroAcronym) == "string" and entry.heroAcronym ~= "" then
+            return entry.heroAcronym, entry.heroTreeName
+        end
+        return nil, nil
     end
 
     function DynamicTalent:GetLoadoutHeroAcronym(entry)
@@ -1953,10 +1988,19 @@ do
             local byId = self:FindLibraryEntryByID(rule.loadoutID, sid)
             if byId then return byId end
         end
+        local hasStrongKey = (NormalizeTalentString(rule.importString) ~= nil)
+        local matchEntry, matchCount = nil, 0
         for _, it in ipairs(lib) do
             if type(it) == "table" and DoesRuleMatchEntry(rule, it) then
-                return it
+                if hasStrongKey then
+                    return it
+                end
+                matchEntry = it
+                matchCount = matchCount + 1
             end
+        end
+        if matchCount == 1 then
+            return matchEntry
         end
         return nil
     end
@@ -1985,8 +2029,22 @@ do
             end
             if (not hero or hero == "") and (entryOrGroup.loadoutID or entryOrGroup.loadoutName) then
                 local libEntry = self:FindLibraryEntryForRule(entryOrGroup)
-                if not libEntry and entryOrGroup.loadoutName then
-                    libEntry = self:FindLibraryEntryByName(entryOrGroup.loadoutName)
+                if not libEntry and not entryOrGroup.loadoutID and not entryOrGroup.importString and entryOrGroup.loadoutName then
+                    local sid = self:GetActiveSpecID()
+                    local lib = sid and self.db and self.db.talentStringLibrary and self.db.talentStringLibrary[sid]
+                    if type(lib) == "table" then
+                        local low = tostring(entryOrGroup.loadoutName):lower()
+                        local soleMatch, matchCount = nil, 0
+                        for _, it in ipairs(lib) do
+                            if type(it) == "table" and type(it.name) == "string" and it.name:lower() == low then
+                                soleMatch = it
+                                matchCount = matchCount + 1
+                            end
+                        end
+                        if matchCount == 1 then
+                            libEntry = soleMatch
+                        end
+                    end
                 end
                 if libEntry then
                     hero = self:GetLoadoutHeroAcronym(libEntry)
@@ -2079,6 +2137,47 @@ function DynamicTalent:HasLegacyTLMSlot()
     return false
 end
 
+local function GetLastSavedConfigIDSafe(specID)
+    if not specID or not (C_ClassTalents and type(C_ClassTalents.GetLastSelectedSavedConfigID) == "function") then
+        return nil
+    end
+    local ok, cid = pcall(C_ClassTalents.GetLastSelectedSavedConfigID, specID)
+    if ok and not _IsSecret(cid) and type(cid) == "number" and cid > 0 then
+        return cid
+    end
+    return nil
+end
+
+local function DoesEntryMatchLiveString(entry, normLiveStr)
+    if type(entry) ~= "table" or not normLiveStr then return false end
+    local eStr = NormalizeTalentString(entry.importString)
+    if eStr and eStr == normLiveStr then return true end
+    local eHash = NormalizeTalentString(entry.liveHash)
+    if eHash and eHash == normLiveStr then return true end
+    return false
+end
+
+local function DoesEntryMatchLiveHeroTree(selfObj, entry, liveHeroAcr)
+    if type(entry) ~= "table" then return false end
+    if type(liveHeroAcr) ~= "string" or liveHeroAcr == "" then
+        return true
+    end
+    local entryHeroAcr = selfObj:GetLoadoutHeroAcronym(entry)
+    if type(entryHeroAcr) ~= "string" or entryHeroAcr == "" then
+        entryHeroAcr = entry.heroAcronym
+    end
+    if type(entryHeroAcr) == "string" and entryHeroAcr ~= "" then
+        return entryHeroAcr == liveHeroAcr
+    end
+    return true
+end
+
+function DynamicTalent:ClearSessionAppliedLoadout()
+    self._sessionAppliedLoadoutID = nil
+    self._sessionAppliedSpecID = nil
+    self._sessionAppliedConfigID = nil
+end
+
 function DynamicTalent:GetActiveTalentLibraryEntry(specID)
     local sid = specID or self:GetActiveSpecID()
     if not sid or not self.db then return nil end
@@ -2093,50 +2192,69 @@ function DynamicTalent:GetActiveTalentLibraryEntry(specID)
         end
     end
 
-    local liveStr = self:GetActiveTalentString()
-    local lastAppliedID = self.db.lastAppliedTalentID and self.db.lastAppliedTalentID[sid]
-    local lastApplied = self.db.lastAppliedTalentName and self.db.lastAppliedTalentName[sid]
-    local lastLiveStr = self.db.lastAppliedTalentLiveStr and self.db.lastAppliedTalentLiveStr[sid]
+    local normLiveStr = NormalizeTalentString(self:GetActiveTalentString())
+    if not normLiveStr then
+        return nil
+    end
 
+    local liveHeroAcr = self:GetLiveHeroTreeInfo()
+    local lastAppliedID = self.db.lastAppliedTalentID and self.db.lastAppliedTalentID[sid]
+    local normLastLiveStr = NormalizeTalentString(self.db.lastAppliedTalentLiveStr and self.db.lastAppliedTalentLiveStr[sid])
+
+    -- 1. Prefer the last-applied unique loadout ID when exact string and active Hero tree match
     if type(lastAppliedID) == "string" and lastAppliedID ~= "" then
         for _, entry in ipairs(lib) do
-            if entry.id == lastAppliedID then
-                if not liveStr
-                    or entry.importString == liveStr
-                    or (entry.liveHash and entry.liveHash == liveStr)
-                    or (lastLiveStr and lastLiveStr == liveStr) then
+            if type(entry) == "table" and entry.id == lastAppliedID then
+                if DoesEntryMatchLiveHeroTree(self, entry, liveHeroAcr)
+                    and (DoesEntryMatchLiveString(entry, normLiveStr) or (normLastLiveStr ~= nil and normLastLiveStr == normLiveStr)) then
+                    self._sessionAppliedLoadoutID = entry.id
+                    self._sessionAppliedSpecID = sid
+                    self._sessionAppliedConfigID = GetLastSavedConfigIDSafe(sid)
                     return entry
                 end
+                break
             end
         end
     end
 
-    if type(lastApplied) == "string" and lastApplied ~= "" then
-        if liveStr then
-            for _, entry in ipairs(lib) do
-                if entry.name == lastApplied and (entry.importString == liveStr or (entry.liveHash and entry.liveHash == liveStr)) then
-                    return entry
-                end
-            end
-        end
-        for _, entry in ipairs(lib) do
-            if entry.name == lastApplied then
-                if not liveStr or (lastLiveStr and lastLiveStr == liveStr) then
-                    return entry
-                end
-            end
-        end
-    end
-
-    if liveStr then
-        for _, entry in ipairs(lib) do
-            if entry.importString == liveStr or (entry.liveHash and entry.liveHash == liveStr) then
-                return entry
-            end
+    -- 2. Otherwise match strictly by exact normalized talent string and active Hero tree (never bare name)
+    for _, entry in ipairs(lib) do
+        if type(entry) == "table"
+            and DoesEntryMatchLiveString(entry, normLiveStr)
+            and DoesEntryMatchLiveHeroTree(self, entry, liveHeroAcr) then
+            local eid = EnsureEntryID(entry, self.db)
+            self._sessionAppliedLoadoutID = eid
+            self._sessionAppliedSpecID = sid
+            self._sessionAppliedConfigID = GetLastSavedConfigIDSafe(sid)
+            return entry
         end
     end
 
     return nil
+end
+
+function DynamicTalent:GetModifiedTalentLibraryEntry(specID, activeEntryOpt)
+    local sid = specID or self:GetActiveSpecID()
+    if not sid or not self.db then return nil end
+    local activeEntry = activeEntryOpt
+    if activeEntry == nil then
+        activeEntry = self:GetActiveTalentLibraryEntry(sid)
+    end
+    if activeEntry then return nil end
+    if self._sessionAppliedSpecID ~= sid then return nil end
+    local modID = self._sessionAppliedLoadoutID
+    if type(modID) ~= "string" or modID == "" then return nil end
+    local curCfgID = GetLastSavedConfigIDSafe(sid)
+    if self._sessionAppliedConfigID ~= nil and curCfgID ~= nil and curCfgID ~= self._sessionAppliedConfigID then
+        return nil
+    end
+    local entry = self:FindLibraryEntryByID(modID, sid)
+    if not entry then return nil end
+    local liveHeroAcr = self:GetLiveHeroTreeInfo()
+    if not DoesEntryMatchLiveHeroTree(self, entry, liveHeroAcr) then
+        return nil
+    end
+    return entry
 end
 
 local activeEmbeddedRoot = nil
@@ -2195,7 +2313,11 @@ function DynamicTalent:UpdateTalentLibraryEntry(targetEntry, newName, newGroup, 
     targetEntry.importString = cleanStr
     if strChanged then
         local liveStr = self:GetActiveTalentString()
-        targetEntry.liveHash = (liveStr and liveStr == cleanStr) and liveStr or nil
+        local normLive = NormalizeTalentString(liveStr)
+        local normClean = NormalizeTalentString(cleanStr)
+        targetEntry.liveHash = (normLive and normClean and normLive == normClean) and liveStr or nil
+        targetEntry.heroAcronym = nil
+        targetEntry.heroTreeName = nil
         targetEntry._heroStrHash = nil
     end
     self:RefreshLoadoutHeroMeta(targetEntry)
@@ -2207,6 +2329,13 @@ function DynamicTalent:UpdateTalentLibraryEntry(targetEntry, newName, newGroup, 
         self.db.lastAppliedTalentID[specID] = targetID
         self.db.lastAppliedTalentName = self.db.lastAppliedTalentName or {}
         self.db.lastAppliedTalentName[specID] = cleanName
+        if strChanged then
+            self.db.lastAppliedTalentLiveStr = self.db.lastAppliedTalentLiveStr or {}
+            self.db.lastAppliedTalentLiveStr[specID] = targetEntry.liveHash
+            if not targetEntry.liveHash and self._sessionAppliedLoadoutID == targetID then
+                self:ClearSessionAppliedLoadout()
+            end
+        end
     end
     local function UpdateMapRows(tbl)
         if type(tbl) ~= "table" then return end
@@ -2250,6 +2379,8 @@ function DynamicTalent:SaveCurrentTreeOverEntry(targetEntry)
     }
     targetEntry.importString = liveStr
     targetEntry.liveHash = liveStr
+    targetEntry.heroAcronym = nil
+    targetEntry.heroTreeName = nil
     targetEntry._heroStrHash = nil
     self:RefreshLoadoutHeroMeta(targetEntry)
     self.db.lastAppliedTalentID = self.db.lastAppliedTalentID or {}
@@ -2258,6 +2389,9 @@ function DynamicTalent:SaveCurrentTreeOverEntry(targetEntry)
     self.db.lastAppliedTalentName[specID] = targetEntry.name
     self.db.lastAppliedTalentLiveStr = self.db.lastAppliedTalentLiveStr or {}
     self.db.lastAppliedTalentLiveStr[specID] = liveStr
+    self._sessionAppliedLoadoutID = targetID
+    self._sessionAppliedSpecID = specID
+    self._sessionAppliedConfigID = GetLastSavedConfigIDSafe(specID)
 
     local function UpdateTreeRows(tbl)
         if type(tbl) ~= "table" then return end
@@ -2298,6 +2432,10 @@ function DynamicTalent:DeleteTalentLibraryEntry(targetEntry)
     if wasLast then
         if self.db.lastAppliedTalentID then self.db.lastAppliedTalentID[specID] = nil end
         if self.db.lastAppliedTalentName then self.db.lastAppliedTalentName[specID] = nil end
+        if self.db.lastAppliedTalentLiveStr then self.db.lastAppliedTalentLiveStr[specID] = nil end
+    end
+    if self._sessionAppliedLoadoutID == targetID then
+        self:ClearSessionAppliedLoadout()
     end
     local function ClearMapRows(tbl)
         if type(tbl) ~= "table" then return end
@@ -3830,16 +3968,39 @@ function DynamicTalent:ApplyTalentLibraryEntry(entry)
     if type(api) == "table" and type(api.GlobalAPI) == "table" and type(api.CharacterAPI) == "table" then
         local okL, list = pcall(api.GlobalAPI.GetLoadouts, api.GlobalAPI, specID)
         if okL and type(list) == "table" then
+            local normTargetStr = NormalizeTalentString(targetEntry.importString)
+            local matchedLo = nil
             for _, lo in ipairs(list) do
-                if type(lo) == "table" and lo.id and lo.name == targetEntry.name then
-                    pcall(api.CharacterAPI.LoadLoadout, api.CharacterAPI, lo.id, true)
-                    self.db.lastAppliedTalentID = self.db.lastAppliedTalentID or {}
-                    self.db.lastAppliedTalentID[specID] = EnsureEntryID(targetEntry, self.db)
-                    self.db.lastAppliedTalentName = self.db.lastAppliedTalentName or {}
-                    self.db.lastAppliedTalentName[specID] = targetEntry.name
-                    self:SyncTalentBindsUI()
-                    return
+                if type(lo) == "table" and lo.id and normTargetStr and NormalizeTalentString(lo.exportString) == normTargetStr then
+                    matchedLo = lo
+                    break
                 end
+            end
+            if not matchedLo then
+                local nameMatches = {}
+                for _, lo in ipairs(list) do
+                    if type(lo) == "table" and lo.id and lo.name == targetEntry.name then
+                        table.insert(nameMatches, lo)
+                    end
+                end
+                if #nameMatches == 1 then
+                    matchedLo = nameMatches[1]
+                end
+            end
+            if matchedLo then
+                local appliedID = EnsureEntryID(targetEntry, self.db)
+                pcall(api.CharacterAPI.LoadLoadout, api.CharacterAPI, matchedLo.id, true)
+                self.db.lastAppliedTalentID = self.db.lastAppliedTalentID or {}
+                self.db.lastAppliedTalentID[specID] = appliedID
+                self.db.lastAppliedTalentName = self.db.lastAppliedTalentName or {}
+                self.db.lastAppliedTalentName[specID] = targetEntry.name
+                self.db.lastAppliedTalentLiveStr = self.db.lastAppliedTalentLiveStr or {}
+                self.db.lastAppliedTalentLiveStr[specID] = nil
+                self._sessionAppliedLoadoutID = appliedID
+                self._sessionAppliedSpecID = specID
+                self._sessionAppliedConfigID = GetLastSavedConfigIDSafe(specID)
+                self:SyncTalentBindsUI()
+                return
             end
         end
     end
@@ -3919,14 +4080,20 @@ function DynamicTalent:ApplyTalentLibraryEntry(entry)
 
     local okCommit, committed = pcall(C_ClassTalents.CommitConfig, configID)
     if okCommit and not _IsSecret(committed) and committed then
+        local appliedID = EnsureEntryID(targetEntry, self.db)
         self:InvalidateActiveTalentStringCache()
         self._pendingSaveConfigID = configID
         self._pendingAppliedEntry = targetEntry
         self._pendingAppliedSpecID = specID
         self.db.lastAppliedTalentID = self.db.lastAppliedTalentID or {}
-        self.db.lastAppliedTalentID[specID] = EnsureEntryID(targetEntry, self.db)
+        self.db.lastAppliedTalentID[specID] = appliedID
         self.db.lastAppliedTalentName = self.db.lastAppliedTalentName or {}
         self.db.lastAppliedTalentName[specID] = targetEntry.name
+        self.db.lastAppliedTalentLiveStr = self.db.lastAppliedTalentLiveStr or {}
+        self.db.lastAppliedTalentLiveStr[specID] = nil
+        self._sessionAppliedLoadoutID = appliedID
+        self._sessionAppliedSpecID = specID
+        self._sessionAppliedConfigID = GetLastSavedConfigIDSafe(specID)
         Print(string.format("Switching to %s |cFFFFFFFF%s|r...", self:FormatTalentBadge(targetEntry), tostring(targetEntry.name or "Loadout")))
         self:SyncTalentBindsUI()
     end
@@ -4014,6 +4181,7 @@ function DynamicTalent:GetTalentLoadoutBarData()
         end
     end
     local activeLibEntry = self:GetActiveTalentLibraryEntry(specID)
+    local modifiedLibEntry = (not activeLibEntry) and self:GetModifiedTalentLibraryEntry(specID, false) or nil
     local activeGrp = (activeLibEntry and activeLibEntry.group) or nil
 
     local mID, mName = self:GetActiveTalentMismatch()
@@ -4039,6 +4207,11 @@ function DynamicTalent:GetTalentLoadoutBarData()
         end
         return string.format("%s |cFFFFFFFF%s|r", self:FormatTalentBadge(activeLibEntry), display), activeName, activeID, false
     end
+    if modifiedLibEntry then
+        local modName = tostring(modifiedLibEntry.name or activeName or "Loadout")
+        local modDisplay = (#modName > 15) and (modName:sub(1, 14) .. ".") or modName
+        return string.format("%s |cFFFBBF24%s*|r", self:FormatTalentBadge(modifiedLibEntry), modDisplay), modName, activeID, false
+    end
     local liveAcr = self:GetLiveHeroTreeInfo()
     if liveAcr then
         return string.format("|cFF94A3B8Talent|r |cFF64748B[%s]|r |cFF%s%s|r", liveAcr, accentHex, display), activeName, activeID, false
@@ -4060,11 +4233,12 @@ function DynamicTalent:PopulatePrepBarTooltip(tooltip)
     local ar, ag, ab, accentHex = GetActiveAccentRGB()
     local specID = self:GetActiveSpecID()
     local activeLibEntry = self:GetActiveTalentLibraryEntry(specID)
+    local modifiedLibEntry = (not activeLibEntry) and self:GetModifiedTalentLibraryEntry(specID, false) or nil
     local _, activeName = self:GetTalentLoadoutBarData()
     local mID, mName, mLabel = self:GetActiveTalentMismatch()
     local activeDisplay = activeLibEntry
         and string.format("%s %s", self:FormatTalentBadge(activeLibEntry), tostring(activeLibEntry.name or activeName or "Default"))
-        or tostring(activeName or "Default")
+        or (modifiedLibEntry and string.format("%s %s |cFFFBBF24(Modified)|r", self:FormatTalentBadge(modifiedLibEntry), tostring(modifiedLibEntry.name or activeName or "Loadout")) or tostring(activeName or "Default"))
 
     tooltip:AddLine("Talent Loadout Quick-Switcher", ar, ag, ab)
     tooltip:AddDoubleLine("Active Loadout:", activeDisplay, 0.8, 0.84, 0.88, 1, 1, 1)
@@ -4110,6 +4284,7 @@ function DynamicTalent:HandlePrepBarClick(segButton, button)
             if type(mTarget) == "table" then
                 self:ApplyTalentLibraryEntry(mTarget)
             elseif not IsPlayerInCombat() and not IsMythicPlusActive() and C_ClassTalents and C_ClassTalents.LoadConfig then
+                self:ClearSessionAppliedLoadout()
                 pcall(C_ClassTalents.LoadConfig, mTarget, true)
                 self:InvalidateActiveTalentStringCache()
             end
@@ -4246,7 +4421,7 @@ function DynamicTalent:ToggleTalentPopover(anchor)
     local specID = self:GetActiveSpecID()
     local sortedLib = self:GetSortedTalentProfiles(specID, true)
     local activeLibEntry = self:GetActiveTalentLibraryEntry(specID)
-    local _, activeBarName = self:GetTalentLoadoutBarData()
+    local modifiedLibEntry = (not activeLibEntry) and self:GetModifiedTalentLibraryEntry(specID, false) or nil
 
     local rowIdx = 0
     local function EnsureRow()
@@ -4283,29 +4458,54 @@ function DynamicTalent:ToggleTalentPopover(anchor)
 
     for _, entry in ipairs(sortedLib) do
         local btn = EnsureRow()
-        local isAct = (activeLibEntry and activeLibEntry == entry) or (not activeLibEntry and activeBarName and activeBarName == entry.name)
+        local isAct = (activeLibEntry ~= nil and activeLibEntry == entry)
+        local isMod = (not isAct) and (modifiedLibEntry ~= nil and modifiedLibEntry == entry)
+        btn._dtEntryID = entry.id
+        btn._dtRowState = isAct and "ACTIVE" or (isMod and "MODIFIED" or "IDLE")
         local tagText, bInfo = self:GetLoadoutBindBadgeText(entry, specID)
         local heroAcr, heroName = self:GetLoadoutHeroAcronym(entry)
         local badgePrefix = self:FormatTalentBadge(entry, heroAcr)
 
-        btn.dot:SetColorTexture(isAct and 0.063 or 0.40, isAct and 0.725 or 0.46, isAct and 0.506 or 0.56, 1)
-        if tagText then
+        if isAct then
+            btn.dot:SetColorTexture(0.063, 0.725, 0.506, 1)
+        elseif isMod then
+            btn.dot:SetColorTexture(COLORS.Gold[1], COLORS.Gold[2], COLORS.Gold[3], 1)
+        else
+            btn.dot:SetColorTexture(0.40, 0.46, 0.56, 1)
+        end
+        if isMod then
+            local modLabel = tagText and ("* " .. tagText) or "(Modified)"
+            btn.bindTag:SetText("|cFFFBBF24" .. modLabel .. "|r")
+            btn.bindTag:Show()
+            btn.txt:SetPoint("RIGHT", btn.bindTag, "LEFT", -4, 0)
+        elseif tagText then
             btn.bindTag:SetText("|cFFFBBF24" .. tagText .. "|r")
             btn.bindTag:Show()
             btn.txt:SetPoint("RIGHT", btn.bindTag, "LEFT", -4, 0)
         end
         btn.txt:SetText(string.format("%s %s", badgePrefix, tostring(entry.name)))
-        btn.txt:SetTextColor(isAct and 1 or 0.88, isAct and 1 or 0.92, isAct and 1 or 0.96, 1)
+        if isAct then
+            btn.txt:SetTextColor(1, 1, 1, 1)
+        elseif isMod then
+            btn.txt:SetTextColor(0.96, 0.94, 0.86, 1)
+        else
+            btn.txt:SetTextColor(0.88, 0.92, 0.96, 1)
+        end
 
         local idleBg = isAct and { 0.063 * 0.35, 0.725 * 0.35, 0.506 * 0.35, 0.96 } or COLORS.BgElevated
-        local idleBdr = isAct and { 0.063, 0.725, 0.506, 0.95 } or COLORS.BorderSubtle
+        local idleBdr = isAct and { 0.063, 0.725, 0.506, 0.95 }
+            or (isMod and { COLORS.Gold[1], COLORS.Gold[2], COLORS.Gold[3], 0.48 } or COLORS.BorderSubtle)
         SetPixelBackdrop(btn, idleBg, idleBdr, 1)
 
         btn:SetScript("OnEnter", function(s)
             SetPixelBackdrop(s, { ar * 0.24, ag * 0.24, ab * 0.24, 0.98 }, { ar, ag, ab, 0.95 }, 1)
             if GameTooltip then
                 GameTooltip:SetOwner(s, "ANCHOR_RIGHT")
-                GameTooltip:AddLine(string.format("%s %s", badgePrefix, tostring(entry.name or "Loadout")) .. (isAct and "  |cFF34D399(Active)|r" or ""), 1, 1, 1)
+                local stateSuffix = isAct and "  |cFF34D399(Active)|r" or (isMod and "  |cFFFBBF24(Modified)|r" or "")
+                GameTooltip:AddLine(string.format("%s %s", badgePrefix, tostring(entry.name or "Loadout")) .. stateSuffix, 1, 1, 1)
+                if isMod then
+                    GameTooltip:AddLine("|cFFFBBF24Live talents differ from this saved build.|r", 0.984, 0.749, 0.141, true)
+                end
                 if heroName and heroAcr then
                     GameTooltip:AddLine(string.format("|cFF94A3B8Hero Tree:|r |cFFE2E8F0%s (%s)|r", tostring(heroName), tostring(heroAcr)), 1, 1, 1)
                 end
@@ -4357,6 +4557,7 @@ function DynamicTalent:ToggleTalentPopover(anchor)
             btn:SetScript("OnClick", function()
                 p:Hide()
                 if not IsPlayerInCombat() and not IsMythicPlusActive() and C_ClassTalents and C_ClassTalents.LoadConfig then
+                    DynamicTalent:ClearSessionAppliedLoadout()
                     pcall(C_ClassTalents.LoadConfig, item.id, true)
                     DynamicTalent:InvalidateActiveTalentStringCache()
                 end
@@ -4917,7 +5118,7 @@ function DynamicTalent:RefreshTalentDock()
     local specID = self:GetActiveSpecID()
     local sortedLib = self:GetSortedTalentProfiles(specID, true)
     local activeLibEntry = self:GetActiveTalentLibraryEntry(specID)
-    local _, activeBarName = self:GetTalentLoadoutBarData()
+    local modifiedLibEntry = (not activeLibEntry) and self:GetModifiedTalentLibraryEntry(specID, false) or nil
 
     for idx, entry in ipairs(sortedLib) do
         local row = f.rows[idx]
@@ -4950,10 +5151,19 @@ function DynamicTalent:RefreshTalentDock()
         local bInfo = self:GetLoadoutBindings(entry, specID)
         local heroAcr, heroName = self:GetLoadoutHeroAcronym(entry)
         local badgePrefix = self:FormatTalentBadge(entry, heroAcr)
-        local isAct = (activeLibEntry and activeLibEntry == entry) or (not activeLibEntry and activeBarName and activeBarName == entry.name)
+        local isAct = (activeLibEntry ~= nil and activeLibEntry == entry)
+        local isMod = (not isAct) and (modifiedLibEntry ~= nil and modifiedLibEntry == entry)
+        row._dtEntryID = entry.id
+        row._dtRowState = isAct and "ACTIVE" or (isMod and "MODIFIED" or "IDLE")
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", f.content, "TOPLEFT", 0, -((idx - 1) * 25))
-        row.dot:SetColorTexture(isAct and 0.063 or 0.35, isAct and 0.725 or 0.42, isAct and 0.506 or 0.52, 1)
+        if isAct then
+            row.dot:SetColorTexture(0.063, 0.725, 0.506, 1)
+        elseif isMod then
+            row.dot:SetColorTexture(COLORS.Gold[1], COLORS.Gold[2], COLORS.Gold[3], 1)
+        else
+            row.dot:SetColorTexture(0.35, 0.42, 0.52, 1)
+        end
         row.editBtn:Hide()
         SetPixelBackdrop(row.editBtn, { 0.055, 0.063, 0.082, 0.96 }, { 0.25, 0.29, 0.38, 0.95 }, 1)
         row.editBtn.txt:SetTextColor(0.84, 0.88, 0.95, 1)
@@ -4964,9 +5174,13 @@ function DynamicTalent:RefreshTalentDock()
         elseif bInfo.scopeCount == 1 then
             tagText = "(" .. tostring(bInfo.singleShortBadge or bInfo.singleBadge or "Bound") .. ")"
         end
-        row._hasBindTag = (tagText ~= nil)
+        local displayTag = tagText
+        if isMod then
+            displayTag = tagText and ("* " .. tagText) or "(Modified)"
+        end
+        row._hasBindTag = (displayTag ~= nil)
         if row._hasBindTag then
-            row.bindTag:SetText("|cFFFBBF24" .. tagText .. "|r")
+            row.bindTag:SetText("|cFFFBBF24" .. displayTag .. "|r")
             row.bindTag:Show()
         else
             row.bindTag:Hide()
@@ -4985,13 +5199,26 @@ function DynamicTalent:RefreshTalentDock()
         end
         ApplyIdleRowAnchors()
         row.txt:SetText(string.format("%s %s", badgePrefix, tostring(entry.name or "Loadout")))
-        row.txt:SetTextColor(isAct and 1 or 0.86, isAct and 1 or 0.90, isAct and 1 or 0.96, 1)
-        SetPixelBackdrop(row, isAct and { 0.063 * 0.36, 0.725 * 0.36, 0.506 * 0.36, 0.98 } or COLORS.BgElevated, isAct and { 0.063, 0.725, 0.506, 0.98 } or COLORS.BorderSubtle, 1)
+        if isAct then
+            row.txt:SetTextColor(1, 1, 1, 1)
+        elseif isMod then
+            row.txt:SetTextColor(0.96, 0.94, 0.86, 1)
+        else
+            row.txt:SetTextColor(0.86, 0.90, 0.96, 1)
+        end
+        local rowBg = isAct and { 0.063 * 0.36, 0.725 * 0.36, 0.506 * 0.36, 0.98 } or COLORS.BgElevated
+        local rowBdr = isAct and { 0.063, 0.725, 0.506, 0.98 }
+            or (isMod and { COLORS.Gold[1], COLORS.Gold[2], COLORS.Gold[3], 0.48 } or COLORS.BorderSubtle)
+        SetPixelBackdrop(row, rowBg, rowBdr, 1)
 
         local function ShowRowTooltip(anchorTarget)
             if GameTooltip then
                 GameTooltip:SetOwner(anchorTarget, "ANCHOR_RIGHT")
-                GameTooltip:AddLine(string.format("%s %s", badgePrefix, tostring(entry.name or "Loadout")) .. (isAct and "  |cFF34D399(Active)|r" or ""), 1, 1, 1)
+                local stateSuffix = isAct and "  |cFF34D399(Active)|r" or (isMod and "  |cFFFBBF24(Modified)|r" or "")
+                GameTooltip:AddLine(string.format("%s %s", badgePrefix, tostring(entry.name or "Loadout")) .. stateSuffix, 1, 1, 1)
+                if isMod then
+                    GameTooltip:AddLine("|cFFFBBF24Live talents were changed after applying this build. Right-click to save your current tree over it.|r", 0.984, 0.749, 0.141, true)
+                end
                 if heroName and heroAcr then
                     GameTooltip:AddLine(string.format("|cFF94A3B8Hero Tree:|r |cFFE2E8F0%s (%s)|r", tostring(heroName), tostring(heroAcr)), 1, 1, 1)
                 end
@@ -6421,12 +6648,16 @@ function DynamicTalent:ImportTalentString(loadoutName, importString, groupName)
     end
     self:RefreshLoadoutHeroMeta(savedEntry)
     if isLiveMatch then
+        local savedID = EnsureEntryID(savedEntry, self.db)
         self.db.lastAppliedTalentID = self.db.lastAppliedTalentID or {}
-        self.db.lastAppliedTalentID[specID] = EnsureEntryID(savedEntry, self.db)
+        self.db.lastAppliedTalentID[specID] = savedID
         self.db.lastAppliedTalentName = self.db.lastAppliedTalentName or {}
         self.db.lastAppliedTalentName[specID] = cleanName
         self.db.lastAppliedTalentLiveStr = self.db.lastAppliedTalentLiveStr or {}
         self.db.lastAppliedTalentLiveStr[specID] = liveStr
+        self._sessionAppliedLoadoutID = savedID
+        self._sessionAppliedSpecID = specID
+        self._sessionAppliedConfigID = GetLastSavedConfigIDSafe(specID)
     end
     self:InvalidateActiveTalentStringCache()
     Print(string.format("Saved %s |cFFFFFFFF%s|r to Talent Loadouts.", self:FormatTalentBadge(savedEntry), cleanName))
@@ -9727,7 +9958,6 @@ local function PopulateTalentManagerCore(host, isModal)
         if self.UpdateTopLoadoutTriggerBadge then self:UpdateTopLoadoutTriggerBadge() end
         local filterMode = st.reminderFilter or "BUILD"
         local onBuild = (filterMode == "BUILD")
-        local curBuildLow = (type(curBuild) == "table" and type(curBuild.name) == "string" and curBuild.name ~= "") and curBuild.name:lower() or nil
         local r, g, b = GetActiveAccentRGB()
 
         if self.filterBuildBtn then
@@ -11151,10 +11381,17 @@ local function RenderTalentEmbedded(parent)
         local specID = DynamicTalent:GetActiveSpecID()
         local lib = (specID and db.talentStringLibrary and db.talentStringLibrary[specID]) or {}
         local activeEntry = DynamicTalent:GetActiveTalentLibraryEntry(specID)
+        local modifiedEntry = (not activeEntry) and DynamicTalent:GetModifiedTalentLibraryEntry(specID, false) or nil
         local _, activeBarName = DynamicTalent:GetTalentLoadoutBarData()
-        local activeBadge = activeEntry and DynamicTalent:FormatTalentBadge(activeEntry) or string.format("|cFF%s[Live]|r", a.hex)
-        local activeName = tostring((activeEntry and activeEntry.name) or activeBarName or "Default")
-        stripTitle:SetText(string.format("%s |cFFFFFFFF%s|r  |cFF64748B(Active)|r", activeBadge, activeName))
+        if activeEntry then
+            stripTitle:SetText(string.format("%s |cFFFFFFFF%s|r  |cFF64748B(Active)|r", DynamicTalent:FormatTalentBadge(activeEntry), tostring(activeEntry.name or "Loadout")))
+        elseif modifiedEntry then
+            stripTitle:SetText(string.format("%s |cFFFFFFFF%s|r  |cFFFBBF24(Modified)|r", DynamicTalent:FormatTalentBadge(modifiedEntry), tostring(modifiedEntry.name or "Loadout")))
+        else
+            local activeBadge = string.format("|cFF%s[Live]|r", a.hex)
+            local activeName = tostring(activeBarName or "Default")
+            stripTitle:SetText(string.format("%s |cFFFFFFFF%s|r  |cFF64748B(Active)|r", activeBadge, activeName))
+        end
         stripSub:SetText(string.format("%d saved %s (active spec) |cFF475569-|r Docked on Talents", #lib, (#lib == 1 and "build" or "builds")))
     end
     RefreshActionStrip()
@@ -12275,6 +12512,7 @@ evt:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
             stickyRaidBoss = nil
             wipe(silencedTalentMismatches)
             DynamicTalent._heroTreeCache = nil
+            DynamicTalent:ClearSessionAppliedLoadout()
             DynamicTalent:InvalidateActiveTalentStringCache()
             DynamicTalent:RefreshTalentDock()
             DynamicTalent:EnsureHeroMedallionHooks()
@@ -12369,12 +12607,16 @@ evt:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
             if postStr and postStr ~= "" then
                 appliedEntry.liveHash = postStr
                 if appliedSpec and DynamicTalent.db then
+                    local appliedID = EnsureEntryID(appliedEntry, DynamicTalent.db)
                     DynamicTalent.db.lastAppliedTalentID = DynamicTalent.db.lastAppliedTalentID or {}
-                    DynamicTalent.db.lastAppliedTalentID[appliedSpec] = EnsureEntryID(appliedEntry, DynamicTalent.db)
+                    DynamicTalent.db.lastAppliedTalentID[appliedSpec] = appliedID
                     DynamicTalent.db.lastAppliedTalentName = DynamicTalent.db.lastAppliedTalentName or {}
                     DynamicTalent.db.lastAppliedTalentName[appliedSpec] = appliedEntry.name
                     DynamicTalent.db.lastAppliedTalentLiveStr = DynamicTalent.db.lastAppliedTalentLiveStr or {}
                     DynamicTalent.db.lastAppliedTalentLiveStr[appliedSpec] = postStr
+                    DynamicTalent._sessionAppliedLoadoutID = appliedID
+                    DynamicTalent._sessionAppliedSpecID = appliedSpec
+                    DynamicTalent._sessionAppliedConfigID = GetLastSavedConfigIDSafe(appliedSpec)
                 end
             end
         end
