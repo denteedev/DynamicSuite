@@ -2695,6 +2695,12 @@ local function ShowToast(profileKey, deltaCount, isTestPreview)
     if not isTestPreview and (toastOn == false or tMode == "OFF" or mode == "OFF") then
         return
     end
+    if not isTestPreview and _G.DynamicSuite and type(_G.DynamicSuite.IsModuleToastEnabled) == "function" then
+        local okAllowed, allowed = pcall(_G.DynamicSuite.IsModuleToastEnabled, "DynamicLoad")
+        if okAllowed and allowed == false then
+            return
+        end
+    end
     if mode == "EXCEPTIONS_ONLY" and (deltaCount or 0) <= 0 and not isTestPreview then
         return
     end
@@ -2736,7 +2742,7 @@ local function ShowToast(profileKey, deltaCount, isTestPreview)
         pcall(_G.DynamicSuite.RestackAllToasts)
     end
     if not isTestPreview and _G.DynamicSuite and type(_G.DynamicSuite.PlaySharedToastSound) == "function" then
-        pcall(_G.DynamicSuite.PlaySharedToastSound)
+        pcall(_G.DynamicSuite.PlaySharedToastSound, "DynamicLoad")
     end
     if duration and duration > 0 then
         f.holdAnim:SetDuration(duration)
@@ -2747,6 +2753,12 @@ addonTable.ShowToast = ShowToast
 
 local function ShowNewAddonsToast(newAddons)
     if IsInPetBattle() then return end
+    if _G.DynamicSuite and type(_G.DynamicSuite.IsModuleToastEnabled) == "function" then
+        local okAllowed, allowed = pcall(_G.DynamicSuite.IsModuleToastEnabled, "DynamicLoad")
+        if okAllowed and allowed == false then
+            return
+        end
+    end
     local f = CreateToastFrame()
     if f.isDraggingMode or f.isEditingMode then return end
 
@@ -2956,10 +2968,12 @@ function addonTable.ResetToastSettings()
     g.toastActionDuration = 12
     g.toastInfoDuration   = 5
     g.toastDisplayMode    = "DETAILED"
+    g.toastSoundKey       = "BLIZZ_BNET_TOAST"
     if _G.DynamicSuiteDB and _G.DynamicSuiteDB.global then
         _G.DynamicSuiteDB.global.toastActionDuration = 12
         _G.DynamicSuiteDB.global.toastInfoDuration = 5
         _G.DynamicSuiteDB.global.toastDuration = 12
+        _G.DynamicSuiteDB.global.toastSoundKey = "BLIZZ_BNET_TOAST"
     end
     if DynamicLoadDB then
         DynamicLoadDB.toastPos            = CopyTable(g.toastPos)
@@ -2969,6 +2983,7 @@ function addonTable.ResetToastSettings()
         DynamicLoadDB.toastActionDuration = 12
         DynamicLoadDB.toastInfoDuration   = 5
         DynamicLoadDB.toastDisplayMode    = "DETAILED"
+        DynamicLoadDB.toastSoundKey       = "BLIZZ_BNET_TOAST"
         DynamicLoadDB.toastHeaderText     = "DynamicLoad"
         addonTable.ApplyToastPreset("OBSIDIAN_SLATE")
     end
@@ -9730,7 +9745,7 @@ function addonTable.MountDynamicLoadWorkspace(f, workspace)
             addonTable.ShowToast(selectedTabKey, 4, true)
         end
         if _G.DynamicSuite and type(_G.DynamicSuite.PlaySharedToastSound) == "function" then
-            pcall(_G.DynamicSuite.PlaySharedToastSound)
+            pcall(_G.DynamicSuite.PlaySharedToastSound, "DynamicLoad")
         end
         local realToast = _G.DynamicLoadToastFrame
         if realToast and realToast:IsShown() then
@@ -9768,7 +9783,7 @@ function addonTable.MountDynamicLoadWorkspace(f, workspace)
 
     local toastScrollChild = CreateFrame("Frame", nil, toastScroll)
     toastScrollChild:SetWidth(760)
-    toastScrollChild:SetHeight(9 * 58)
+    toastScrollChild:SetHeight(10 * 58)
     toastScroll:SetScrollChild(toastScrollChild)
 
     local toastSbTrack = CreateFrame("Frame", nil, toastPanel)
@@ -10102,7 +10117,7 @@ function addonTable.MountDynamicLoadWorkspace(f, workspace)
     rowToastInfoDur:BindRightControl(infoDurSegPills)
 
     -- Row 8: Toast Alert Sound
-    local rowToastSound = PlaceToastRow(CreateSpaciousOptionRow(toastScrollChild, 8, "Toast Alert Sound", "Play a crisp Battle.net notification chime when a shared suite alert toast appears."), 8)
+    local rowToastSound = PlaceToastRow(CreateSpaciousOptionRow(toastScrollChild, 8, "Toast Alert Sound", "Play your chosen alert chime whenever a shared suite alert toast appears."), 8)
     local soundSegPills = UI.CreateSegmentedPills(rowToastSound, {
         { value = false, label = "Off",     width = 68 },
         { value = true,  label = "Enabled", width = 84 },
@@ -10113,14 +10128,56 @@ function addonTable.MountDynamicLoadWorkspace(f, workspace)
         local enabled = (val == true)
         local gTbl = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal()
         if gTbl then gTbl.toastSoundEnabled = enabled end
+        if _G.DynamicSuiteDB and type(_G.DynamicSuiteDB.global) == "table" then
+            _G.DynamicSuiteDB.global.toastSoundEnabled = enabled
+        end
         if DynamicLoadDB then DynamicLoadDB.toastSoundEnabled = enabled end
         if toastPanel.RefreshControls then toastPanel.RefreshControls() end
+        if addonTable.mainFrame and addonTable.mainFrame.themeView and addonTable.mainFrame.themeView.Refresh then
+            pcall(addonTable.mainFrame.themeView.Refresh)
+        end
     end)
     soundSegPills:SetPoint("RIGHT", rowToastSound, "RIGHT", -14, 0)
     rowToastSound:BindRightControl(soundSegPills)
 
-    -- Row 9: Factory Toast Recovery
-    local rowToastActions = PlaceToastRow(CreateSpaciousOptionRow(toastScrollChild, 9, "Factory Toast Recovery", "Restore Alert Toast visibility, border style, scale, opacity, and coordinates to defaults."), 9)
+    -- Row 9: Toast Alert Chime
+    local rowToastChime = PlaceToastRow(CreateSpaciousOptionRow(toastScrollChild, 9, "Toast Alert Chime", "Choose any bundled, Blizzard, or SharedMedia chime for shared alert toasts and click Play to preview it."), 9)
+    local toastChimePicker = nil
+    if UI and type(UI.CreateSoundPicker) == "function" then
+        toastChimePicker = UI.CreateSoundPicker(rowToastChime, {
+            width        = 200,
+            playWidth    = 56,
+            includeNone  = false,
+            title        = "Toast Alert Chime",
+            soundChannel = "Master",
+            fallbackKey  = "BLIZZ_BNET_TOAST",
+            getValue     = function()
+                local gTbl = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or {}
+                return gTbl.toastSoundKey or (DynamicLoadDB and DynamicLoadDB.toastSoundKey) or "BLIZZ_BNET_TOAST"
+            end,
+            setValue     = function(val)
+                local gTbl = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal()
+                if gTbl then gTbl.toastSoundKey = val end
+                if _G.DynamicSuiteDB and type(_G.DynamicSuiteDB.global) == "table" then
+                    _G.DynamicSuiteDB.global.toastSoundKey = val
+                end
+                if DynamicLoadDB then DynamicLoadDB.toastSoundKey = val end
+                if toastPanel.RefreshControls then toastPanel.RefreshControls() end
+                if addonTable.mainFrame and addonTable.mainFrame.themeView and addonTable.mainFrame.themeView.Refresh then
+                    pcall(addonTable.mainFrame.themeView.Refresh)
+                end
+            end,
+            isMasterEnabled = function()
+                local gTbl = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or {}
+                return gTbl.toastSoundEnabled == true or (DynamicLoadDB and DynamicLoadDB.toastSoundEnabled == true) or false
+            end,
+        })
+        toastChimePicker:SetPoint("RIGHT", rowToastChime, "RIGHT", -14, 0)
+        rowToastChime:BindRightControl(toastChimePicker)
+    end
+
+    -- Row 10: Factory Toast Recovery
+    local rowToastActions = PlaceToastRow(CreateSpaciousOptionRow(toastScrollChild, 10, "Factory Toast Recovery", "Restore Alert Toast visibility, border style, scale, opacity, and coordinates to defaults."), 10)
     local resetToastAllBtn = CreateFlatButton(rowToastActions, 168, 26, "Reset Toast Defaults", false)
     resetToastAllBtn:SetPoint("RIGHT", rowToastActions, "RIGHT", -14, 0)
     resetToastAllBtn:SetScript("OnClick", function()
@@ -10139,6 +10196,7 @@ function addonTable.MountDynamicLoadWorkspace(f, workspace)
         if actionDurSegPills and actionDurSegPills.RefreshValue then actionDurSegPills:RefreshValue() end
         if infoDurSegPills and infoDurSegPills.RefreshValue then infoDurSegPills:RefreshValue() end
         if soundSegPills and soundSegPills.RefreshValue then soundSegPills:RefreshValue() end
+        if toastChimePicker and toastChimePicker.RefreshValue then toastChimePicker:RefreshValue() end
 
         if openHudEditBtn and openHudEditBtn.iconTex then
             openHudEditBtn.iconTex:SetVertexColor(ar, ag, ab, 1.0)
@@ -10159,7 +10217,7 @@ function addonTable.MountDynamicLoadWorkspace(f, workspace)
             addonTable.ShowToast(selectedTabKey, 4, true)
         end
     end
-    for _, tc in ipairs({ rowToastVis, rowToastBorder, rowToastMode, rowToastScale, rowToastAlpha, rowToastActionDur, rowToastInfoDur, rowToastSound, rowToastActions }) do
+    for _, tc in ipairs({ rowToastVis, rowToastBorder, rowToastMode, rowToastScale, rowToastAlpha, rowToastActionDur, rowToastInfoDur, rowToastSound, rowToastChime, rowToastActions }) do
         table.insert(f.themeCards, tc)
     end
     end

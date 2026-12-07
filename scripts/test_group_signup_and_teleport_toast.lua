@@ -1,10 +1,10 @@
 -- ============================================================================
 -- Headless Lua 5.1 Regression Suite:
---   DynamicGroup True 1-Click Sign-Up & Bulletproof Dungeon Teleport Toast
+--   DynamicGroup Zero-Taint Quick Sign-Up & Bulletproof Dungeon Teleport Toast
 -- Covers:
---   T1. True 1-Click Sign-Up: synchronous SignUpButton:Click() on row click,
---       Shift/Alt bypass, manual Blizzard Sign Up button click, oneClickSignUp=false,
---       cursor-snap fallback when SignUpButton is disabled, & combat guard
+--   T1. Zero-Taint Quick Sign-Up: cursor-snapped SignUpButton on row click without
+--       programmatic dialog.SignUpButton:Click(), Shift/Alt bypass, manual Blizzard
+--       Sign Up button click, oneClickSignUp=false, & stale-timer centre restore
 --   T2. 5th-member auto-delist race: pre-delist caching (ApplyToGroup, InviteDialog_Show,
 --       AcceptInvite, applied/invited), GetSearchResultInfo() == nil + secret groupName,
 --       full dungeon name formatting (known & unknown portal), inviteaccepted -> GROUP_ROSTER_UPDATE
@@ -577,9 +577,9 @@ local function CreateHarness(opts)
 end
 
 -- ============================================================================
--- T1 (a): True 1-Click Sign-Up Synchronous Auto-Submit, Modifiers, Manual Click & Cursor-Snap Fallback
+-- T1 (a): Zero-Taint Quick Sign-Up (Cursor Snap, Never Auto-Click SignUpButton), Modifiers & Manual Click
 -- ============================================================================
-RunTest("T1: True 1-Click Sign-Up (Sync Click, Shift/Alt Bypass, Manual Sign Up, oneClick=false & Disabled Fallback)", function()
+RunTest("T1: Zero-Taint Quick Sign-Up (Cursor Snap, Zero Auto-Click, Shift/Alt Bypass, Manual Sign Up & oneClick=false)", function()
     local function VerifyMode(withSuite, addonFolder)
         local h = CreateHarness({ withSuite = withSuite })
         local env = h.env
@@ -602,15 +602,23 @@ RunTest("T1: True 1-Click Sign-Up (Sync Click, Shift/Alt Bypass, Manual Sign Up,
 
         local dlg = env.LFGListApplicationDialog
 
-        -- (1a) Single-click synchronously invokes SignUpButton:Click() inside same hardware event (zero timers needed)
-        local timersBefore = #h.timers
+        -- (1a) Single-click opens dialog, fills role & note, snaps SignUpButton under cursor, and NEVER calls dialog.SignUpButton:Click()
         env.LFGListSearchEntry_OnClick({ resultID = 101 }, "LeftButton")
-        assertEqual(dlg.SignUpButton._clickCount, 1, addonFolder .. ": SignUpButton:Click() invoked synchronously on 1-click")
-        assertEqual(#h.applyCalls, 1, addonFolder .. ": C_LFGList.ApplyToGroup submitted in 1 click")
+        assertEqual(dlg:IsShown(), true, addonFolder .. ": Dialog stays open for user's own hardware confirm click")
+        assertEqual(dlg.SignUpButton._clickCount, 0, addonFolder .. ": Must NEVER invoke programmatic dialog.SignUpButton:Click()")
+        assertEqual(#h.applyCalls, 0, addonFolder .. ": Must NEVER call C_LFGList.ApplyToGroup programmatically")
+        assertEqual(dlg.DamagerButton.CheckButton:GetChecked(), true, addonFolder .. ": Active DAMAGER role auto-selected")
+        assertEqual(dlg.Description.EditBox:GetText(), "chill", addonFolder .. ": Persistent note pre-filled cleanly")
+        local qPt, _, qRelPt = dlg:GetPoint(1)
+        assertEqual(qPt, "CENTER", addonFolder .. ": Quick Sign-Up snaps dialog CENTER")
+        assertEqual(qRelPt, "BOTTOMLEFT", addonFolder .. ": Quick Sign-Up snaps SignUpButton under cursor (BOTTOMLEFT offset)")
+
+        -- Simulating the player's own hardware click on Blizzard's SignUpButton submits cleanly
+        dlg.SignUpButton:Click()
+        assertEqual(dlg.SignUpButton._clickCount, 1, addonFolder .. ": Player's hardware click registers once")
+        assertEqual(#h.applyCalls, 1, addonFolder .. ": Player's hardware click submits C_LFGList.ApplyToGroup")
         assertEqual(h.applyCalls[1].resultID, 101, addonFolder .. ": Applied to exact clicked resultID 101")
-        assertEqual(dlg:IsShown(), false, addonFolder .. ": Dialog closed after synchronous SignUpButton:Click()")
-        assertEqual(dlg.Description.EditBox:GetText(), "chill", addonFolder .. ": Persistent note filled before auto-submit")
-        assertEqual(#h.timers, timersBefore, addonFolder .. ": No C_Timer.After scheduled when synchronous click closed dialog")
+        assertEqual(dlg:IsShown(), false, addonFolder .. ": Dialog closed after player's hardware click")
 
         -- (1b) Holding Shift or Alt on row single-click opens dialog centred WITHOUT auto-clicking Sign Up or cursor-snapping
         h.AdvanceTime(0.5)

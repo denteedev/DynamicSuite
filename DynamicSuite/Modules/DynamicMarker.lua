@@ -418,6 +418,13 @@ local THEME_PRESETS = {
 }
 
 local SURFACE_THEMES = {
+    PITCH_OLED = {
+        name   = "Pitch OLED (Ultra Contrast)",
+        header = { r = 0.000, g = 0.000, b = 0.000, a = 1.00 },
+        rail   = { r = 0.000, g = 0.000, b = 0.000, a = 1.00 },
+        panel  = { r = 0.000, g = 0.000, b = 0.000, a = 0.99 },
+        card   = { r = 0.020, g = 0.024, b = 0.031, a = 0.96 },
+    },
     MIDNIGHT_BLACK = {
         name   = "Midnight Pitch Black",
         header = { r = 0.015, g = 0.018, b = 0.024, a = 1.00 },
@@ -472,6 +479,7 @@ local DB_DEFAULTS = {
     targetBarOrientation = "HORIZONTAL",
     targetBarScale       = 1.00,
     targetBarOpacity     = 0.95,
+    targetBarZones       = { OPEN_WORLD = true, DUNGEONS = true, RAIDS = false, PVP = true, DELVES = true },
     targetBarPoint       = "CENTER",
     targetBarRelPoint    = "CENTER",
     targetBarX           = 0,
@@ -1712,14 +1720,16 @@ end
 
 function DM:ApplyAllStandaloneFonts()
     local fontPath = self:ResolveStandaloneFontPath()
+    local gSuite = self.suiteGlobal or (_G.DynamicSuiteDB and _G.DynamicSuiteDB.global)
     local scale = (self.suiteGlobal and self.suiteGlobal.fontScale) or 1.0
+    local comfortAdd = (gSuite and gSuite.textComfort == true) and 1 or 0
     local defaultOutline = (self.suiteGlobal and self.suiteGlobal.fontOutline) or ""
     for fs in pairs(dmStyledFontStrings) do
         if fs and fs.SetFont and not fs._dmIsDropdownPreview then
             local baseSize = fs._dmFontBaseSize or 12
             local outline = fs._dmFontFlags
             if outline == nil then outline = defaultOutline end
-            local finalSize = math.max(9, math.floor(baseSize * scale + 0.5))
+            local finalSize = math.max(9, math.floor((baseSize + comfortAdd) * scale + 0.5))
             local ok, applied = pcall(fs.SetFont, fs, fontPath, finalSize, outline)
             if not ok or applied == false or not fs:GetFont() then
                 pcall(fs.SetFont, fs, "Fonts\\FRIZQT__.TTF", finalSize, outline)
@@ -1736,12 +1746,14 @@ function DM:StyleFont(fs, size, flags, colorTable)
         dmStyledFontStrings[fs] = true
     end
     local fontPath = (fs._dmCustomFontPath and CanSetDMFontPath(fs._dmCustomFontPath) and fs._dmCustomFontPath) or self:ResolveStandaloneFontPath()
+    local gSuite = self.suiteGlobal or (_G.DynamicSuiteDB and _G.DynamicSuiteDB.global)
     local scale = (self.suiteGlobal and self.suiteGlobal.fontScale) or 1.0
+    local comfortAdd = (gSuite and gSuite.textComfort == true) and 1 or 0
     local outline = flags
     if outline == nil then
         outline = (self.suiteGlobal and self.suiteGlobal.fontOutline) or ""
     end
-    local finalSize = math.max(9, math.floor((size or 12) * scale + 0.5))
+    local finalSize = math.max(9, math.floor(((size or 12) + comfortAdd) * scale + 0.5))
     local ok, applied = pcall(fs.SetFont, fs, fontPath, finalSize, outline)
     if not ok or applied == false or not fs:GetFont() then
         pcall(fs.SetFont, fs, "Fonts\\FRIZQT__.TTF", finalSize, outline)
@@ -2067,7 +2079,7 @@ function DM:CreateDropdown(parent, width, options, getter, setter, onBeforeOpen)
             sbTrack:EnableMouse(true)
             sbTrack.bg = sbTrack:CreateTexture(nil, "ARTWORK")
             sbTrack.bg:SetAllPoints(sbTrack)
-            sbTrack.bg:SetColorTexture(1, 1, 1, 0.06)
+            sbTrack.bg:SetColorTexture(0.035, 0.039, 0.051, 0.90)
             activeDropdownMenu.sbTrack = sbTrack
 
             local sbThumb = CreateFrame("Button", nil, sbTrack)
@@ -2077,7 +2089,7 @@ function DM:CreateDropdown(parent, width, options, getter, setter, onBeforeOpen)
             sbThumb:EnableMouse(true)
             sbThumb.bg = sbThumb:CreateTexture(nil, "OVERLAY")
             sbThumb.bg:SetAllPoints(sbThumb)
-            sbThumb.bg:SetColorTexture(0.38, 0.45, 0.56, 0.85)
+            sbThumb.bg:SetColorTexture(0.45, 0.52, 0.64, 0.68)
             activeDropdownMenu.sbThumb = sbThumb
 
             local borderOverlay = CreateFrame("Frame", nil, activeDropdownMenu, "BackdropTemplate")
@@ -2086,13 +2098,11 @@ function DM:CreateDropdown(parent, width, options, getter, setter, onBeforeOpen)
             activeDropdownMenu.borderOverlay = borderOverlay
 
             local function RefreshMenuThumbColor()
-                if sbThumb.isDragging then
-                    local r2, g2, b2 = DM:GetAccentColor()
-                    sbThumb.bg:SetColorTexture(r2, g2, b2, 0.95)
-                elseif sbThumb:IsMouseOver() then
-                    sbThumb.bg:SetColorTexture(0.52, 0.60, 0.72, 0.95)
+                local r2, g2, b2 = DM:GetAccentColor()
+                if sbThumb.isDragging or (sbThumb.IsMouseOver and sbThumb:IsMouseOver()) then
+                    sbThumb.bg:SetColorTexture(r2, g2, b2, sbThumb.isDragging and 1.0 or 0.95)
                 else
-                    sbThumb.bg:SetColorTexture(0.38, 0.45, 0.56, 0.85)
+                    sbThumb.bg:SetColorTexture(0.45, 0.52, 0.64, 0.68)
                 end
             end
 
@@ -2282,9 +2292,9 @@ function DM:CreateDropdown(parent, width, options, getter, setter, onBeforeOpen)
                     row.HdrLine:Hide()
 
                     row.Check = row:CreateTexture(nil, "OVERLAY")
-                    row.Check:SetSize(12, 12)
-                    row.Check:SetPoint("LEFT", row, "LEFT", 10, 0)
-                    row.Check:SetTexture(ICON_CHECK_PATH)
+                    row.Check:SetSize(6, 6)
+                    row.Check:SetPoint("LEFT", row, "LEFT", 12, 0)
+                    row.Check:SetColorTexture(1, 1, 1, 1)
 
                     row.Text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
                     row.Text._dmIsDropdownPreview = true
@@ -2350,7 +2360,7 @@ function DM:CreateDropdown(parent, width, options, getter, setter, onBeforeOpen)
                     end
 
                     if isSelected then
-                        row.Check:SetVertexColor(ar, ag, ab, 1.0)
+                        row.Check:SetColorTexture(ar, ag, ab, 1.0)
                         row.Check:Show()
                     else
                         row.Check:Hide()
@@ -2804,7 +2814,7 @@ function DM:AttachHorizontalChevronBar(groupRow, subCount, isEnabledGetter, isEx
     local tuneLabel = tuneBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     tuneLabel:SetPoint("CENTER", tuneBar, "CENTER", 8, 0)
     self:StyleFont(tuneLabel, 11, "", COLORS.TextPrimary)
-    tuneLabel:SetText(string.format("Sub-Settings (%d)", subCount or 1))
+    tuneLabel:SetText(string.format("Customise (%d)", subCount or 1))
     tuneBar.Label = tuneLabel
 
     local tuneChevron = tuneBar:CreateTexture(nil, "ARTWORK")
@@ -3034,22 +3044,51 @@ function DM:CreateSliderControl(parent, minVal, maxVal, stepVal, getter, setter,
     slider:SetScript("OnValueChanged", function(_, value)
         if updating then return end
         local stepped = SnapValue(value)
-        if formatFn then
-            valText:SetText(formatFn(stepped))
-        else
-            valText:SetText(string.format("%d%%", math.floor(stepped * 100 + 0.5)))
-        end
+        local fStr = formatFn and formatFn(stepped) or string.format("%d%%", math.floor(stepped * 100 + 0.5))
+        valText:SetText(fStr)
         UpdateFillAndThumb(value)
         if stepped ~= lastCommittedValue then
             lastCommittedValue = stepped
             setter(stepped)
         end
+        if isDragging and holder.worldPeekLabel then
+            local sui = _G.DynamicSuite and _G.DynamicSuite.UI
+            if sui and sui.UpdateWorldPeek then
+                sui.UpdateWorldPeek(tostring(holder.worldPeekLabel) .. ": " .. fStr)
+            end
+        end
     end)
+
+    local function BeginHolderPeek()
+        if not holder.worldPeekLabel then return end
+        local gS = DM.suiteGlobal or (_G.DynamicSuiteDB and _G.DynamicSuiteDB.global)
+        if gS and gS.worldPeekEnabled == false then return end
+        local sui = _G.DynamicSuite and _G.DynamicSuite.UI
+        if sui and sui.BeginWorldPeek then
+            sui.BeginWorldPeek(holder.worldPeekLabel)
+        elseif DM.shellFrame and DM.shellFrame:IsShown() then
+            if holder._savedShellAlpha == nil then
+                holder._savedShellAlpha = DM.shellFrame:GetAlpha() or 0.98
+            end
+            DM.shellFrame:SetAlpha(0.15)
+        end
+    end
+    local function EndHolderPeek()
+        if not holder.worldPeekLabel then return end
+        local sui = _G.DynamicSuite and _G.DynamicSuite.UI
+        if sui and sui.EndWorldPeek then
+            sui.EndWorldPeek()
+        elseif DM.shellFrame and holder._savedShellAlpha ~= nil then
+            DM.shellFrame:SetAlpha(holder._savedShellAlpha)
+            holder._savedShellAlpha = nil
+        end
+    end
 
     local function UpdateSliderFromCursor()
         if isDragging and IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
             isDragging = false
             slider:SetScript("OnUpdate", nil)
+            EndHolderPeek()
             holder:RefreshValue()
             return
         end
@@ -3065,6 +3104,7 @@ function DM:CreateSliderControl(parent, minVal, maxVal, stepVal, getter, setter,
     slider:SetScript("OnMouseDown", function(self, button)
         if button == "LeftButton" then
             isDragging = true
+            BeginHolderPeek()
             UpdateSliderFromCursor()
             self:SetScript("OnUpdate", UpdateSliderFromCursor)
         end
@@ -3072,11 +3112,13 @@ function DM:CreateSliderControl(parent, minVal, maxVal, stepVal, getter, setter,
     slider:SetScript("OnMouseUp", function(self)
         isDragging = false
         self:SetScript("OnUpdate", nil)
+        EndHolderPeek()
         holder:RefreshValue()
     end)
     slider:SetScript("OnHide", function(self)
         isDragging = false
         self:SetScript("OnUpdate", nil)
+        EndHolderPeek()
     end)
     slider:SetScript("OnEnter", function(self)
         UpdateFillAndThumb()
@@ -3147,7 +3189,7 @@ function DM:CreateObsidianScrollPage(parent, topAnchor, contentHeight)
     track:EnableMouse(true)
     track.bg = track:CreateTexture(nil, "BACKGROUND")
     track.bg:SetAllPoints(track)
-    track.bg:SetColorTexture(1, 1, 1, 0.05)
+    track.bg:SetColorTexture(0.035, 0.039, 0.051, 0.90)
     track:Hide()
 
     local thumb = CreateFrame("Button", nil, track)
@@ -3157,16 +3199,14 @@ function DM:CreateObsidianScrollPage(parent, topAnchor, contentHeight)
     thumb:EnableMouse(true)
     thumb.bg = thumb:CreateTexture(nil, "ARTWORK")
     thumb.bg:SetAllPoints(thumb)
-    thumb.bg:SetColorTexture(0.38, 0.45, 0.56, 0.85)
+    thumb.bg:SetColorTexture(0.45, 0.52, 0.64, 0.68)
 
     local function RefreshPageThumbColor()
-        if thumb.isDragging then
-            local ar, ag, ab = DM:GetAccentColor()
-            thumb.bg:SetColorTexture(ar, ag, ab, 0.95)
-        elseif thumb:IsMouseOver() then
-            thumb.bg:SetColorTexture(0.52, 0.60, 0.72, 0.95)
+        local ar, ag, ab = DM:GetAccentColor()
+        if thumb.isDragging or (thumb.IsMouseOver and thumb:IsMouseOver()) then
+            thumb.bg:SetColorTexture(ar, ag, ab, thumb.isDragging and 1.0 or 0.95)
         else
-            thumb.bg:SetColorTexture(0.38, 0.45, 0.56, 0.85)
+            thumb.bg:SetColorTexture(0.45, 0.52, 0.64, 0.68)
         end
     end
 
@@ -4653,12 +4693,38 @@ function DM:GetGroupVisibilityStateDriver()
     return "[petbattle] hide; [group] show; hide"
 end
 
+function DM:GetCurrentZoneCategory()
+    if type(GetInstanceInfo) ~= "function" then return "OPEN_WORLD" end
+    local _, instType, difficultyID = GetInstanceInfo()
+    if instType == "pvp" or instType == "arena" then
+        return "PVP"
+    elseif instType == "raid" then
+        return "RAIDS"
+    elseif instType == "scenario" or difficultyID == 208 or (C_PartyInfo and C_PartyInfo.IsDelveInProgress and C_PartyInfo.IsDelveInProgress()) then
+        return "DELVES"
+    elseif instType == "party" then
+        return "DUNGEONS"
+    end
+    return "OPEN_WORLD"
+end
+
+function DM:IsTargetBarZoneAllowed(zoneKey)
+    if not self.db then return true end
+    local zones = self.db.targetBarZones
+    if type(zones) ~= "table" then return true end
+    local key = zoneKey or self:GetCurrentZoneCategory()
+    return zones[key] ~= false
+end
+
 function DM:ShouldShowBar(visibilitySetting, barFrame)
     if IsInPetBattle() then
         return false
     end
     if self.isEditMode or (barFrame and barFrame._dsEditModeActive) then
         return true
+    end
+    if barFrame and barFrame == self.targetBar and not self:IsTargetBarZoneAllowed() then
+        return false
     end
     local mode = self:NormalizeBarVisibility(visibilitySetting)
     if mode == "off" then
@@ -4726,6 +4792,14 @@ function DM:UpdateTargetBarVisibility()
             if bar.editMover then bar.editMover:Hide() end
             if bar._dsDragShield then bar._dsDragShield:Hide() end
         end
+        return
+    end
+
+    if not self:IsTargetBarZoneAllowed() then
+        if UnregisterStateDriver then
+            pcall(UnregisterStateDriver, bar, "visibility")
+        end
+        bar:Hide()
         return
     end
 
@@ -8793,18 +8867,32 @@ function DM:BuildWorkspace(parentContainer)
     local p1Sec2 = self:CreateSectionBox(p1, nil, 356)
     p1Sec2:SetPoint("TOPLEFT", p1Sec1, "BOTTOMLEFT", 0, -14)
     p1Sec2:SetPoint("TOPRIGHT", p1Sec1, "BOTTOMRIGHT", 0, -14)
-    local p1Hdr2 = self:CreateSectionHeader(p1Sec2, -10, "ON-SCREEN FOCUS ICON BAR HUD", "Visibility, layout, border, scale, and opacity for the Focus Icon Bar.")
+    local p1Hdr2 = self:CreateSectionHeader(p1Sec2, -10, "ON-SCREEN FOCUS ICON BAR HUD", "Choose when the Focus Icon bar appears by zone or group, plus size and look.")
     local p1HudBtn = self:CreateEditHudButton(p1Hdr2, function()
         self:ToggleHudEditMode("TargetBar")
     end)
     if self.isEditMode and p1HudBtn.SetLabel then p1HudBtn:SetLabel("Lock HUD") end
     p1HudBtn:SetPoint("RIGHT", p1Hdr2, "RIGHT", 0, 2)
+
+    local p1PrevBtn = self:CreateButton(p1Hdr2, "Preview Bar Above Window", 168, 22, function()
+        DM:ToggleTopBarPreview("TARGET")
+    end, false)
+    p1PrevBtn:SetPoint("RIGHT", p1HudBtn, "LEFT", -6, 0)
+    self._p1PrevBtn = p1PrevBtn
+
+    local p1TitleRightAnchor = p1PrevBtn
+    local sui = _G.DynamicSuite and _G.DynamicSuite.UI
+    if sui and sui.CreateSectionHelpBadge then
+        local zBadge = sui.CreateSectionHelpBadge(p1Hdr2, "marker_zones")
+        zBadge:SetPoint("RIGHT", p1PrevBtn, "LEFT", -6, 0)
+        p1TitleRightAnchor = zBadge
+    end
     if p1Hdr2.title then
-        p1Hdr2.title:SetPoint("RIGHT", p1HudBtn, "LEFT", -10, 0)
+        p1Hdr2.title:SetPoint("RIGHT", p1TitleRightAnchor, "LEFT", -8, 0)
         p1Hdr2.title:SetWordWrap(false)
     end
     if p1Hdr2.subtitle then
-        p1Hdr2.subtitle:SetPoint("RIGHT", p1HudBtn, "LEFT", -10, 0)
+        p1Hdr2.subtitle:SetPoint("RIGHT", p1TitleRightAnchor, "LEFT", -8, 0)
     end
     table.insert(self.hudEditToggleButtons, p1HudBtn)
 
@@ -8948,7 +9036,7 @@ function DM:BuildWorkspace(parentContainer)
     pillsTargetVis:SetPoint("TOPRIGHT", r4, "TOPRIGHT", -14, -16)
     r4:BindControl(pillsTargetVis)
 
-    local tuneTargetBtn = self:AttachHorizontalChevronBar(r4, 4,
+    local tuneTargetBtn = self:AttachHorizontalChevronBar(r4, 5,
         function() return self:NormalizeBarVisibility(self.db.targetBarVisibility) ~= "off" end,
         function() return self.db.tuneTargetBarExpanded ~= false end,
         function()
@@ -8998,6 +9086,7 @@ function DM:BuildWorkspace(parentContainer)
             self.db.targetBarScale = v
             self:RefreshTargetBar()
         end)
+    slTargetScale.worldPeekLabel = "Focus Icon Bar Size"
     slTargetScale:SetPoint("RIGHT", r5, "RIGHT", -14, 0)
     r5:BindControl(slTargetScale)
 
@@ -9010,8 +9099,100 @@ function DM:BuildWorkspace(parentContainer)
             self.db.targetBarOpacity = v
             self:RefreshTargetBar()
         end)
+    slTargetAlpha.worldPeekLabel = "Focus Icon Bar Opacity"
     slTargetAlpha:SetPoint("RIGHT", r6, "RIGHT", -14, 0)
     r6:BindControl(slTargetAlpha)
+
+    local r4SubZones = self:CreateSpaciousRow(r4, -314, 54,
+        "Auto-Hide Focus Icons by Zone",
+        "Keep Focus Icons shown only in ticked places (Raids unticked keeps boss screens clean).", true)
+    local zoneChecks = {}
+    do
+        local zoneDefs = {
+            { key = "DELVES",     label = "Delves" },
+            { key = "PVP",        label = "PvP" },
+            { key = "RAIDS",      label = "Raids" },
+            { key = "DUNGEONS",   label = "Dungeons" },
+            { key = "OPEN_WORLD", label = "Open World" },
+        }
+        if r4SubZones.Title then
+            r4SubZones.Title:ClearAllPoints()
+            r4SubZones.Title:SetPoint("TOPLEFT", r4SubZones, "TOPLEFT", 28, -9)
+            r4SubZones.Title:SetPoint("RIGHT", r4SubZones, "RIGHT", -358, 0)
+        end
+        if r4SubZones.Desc then
+            r4SubZones.Desc:ClearAllPoints()
+            r4SubZones.Desc:SetPoint("TOPLEFT", r4SubZones.Title, "BOTTOMLEFT", 0, -2)
+            r4SubZones.Desc:SetPoint("RIGHT", r4SubZones, "RIGHT", -358, 0)
+        end
+        local anchorPrev = nil
+        for i, zDef in ipairs(zoneDefs) do
+            local zb = CreateFrame("Button", nil, r4SubZones, "BackdropTemplate")
+            zb:SetHeight(24)
+            local lbl = zb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            self:StyleFont(lbl, 10.5, "", COLORS.TextPrimary)
+            lbl:SetText(zDef.label)
+            local lw = (lbl.GetUnboundedStringWidth and lbl:GetUnboundedStringWidth()) or (#zDef.label * 6.5)
+            local bw = math.max(54, math.ceil(lw + 26))
+            zb:SetWidth(bw)
+            if i == 1 then
+                zb:SetPoint("RIGHT", r4SubZones, "RIGHT", -14, 0)
+            else
+                zb:SetPoint("RIGHT", anchorPrev, "LEFT", -4, 0)
+            end
+            anchorPrev = zb
+            zb.zoneKey = zDef.key
+            local box = CreateFrame("Frame", nil, zb, "BackdropTemplate")
+            box:SetSize(12, 12)
+            box:SetPoint("LEFT", zb, "LEFT", 6, 0)
+            local pip = box:CreateTexture(nil, "OVERLAY")
+            pip:SetSize(6, 6)
+            pip:SetPoint("CENTER", box, "CENTER", 0, 0)
+            zb.box = box
+            zb.pip = pip
+            lbl:ClearAllPoints()
+            lbl:SetPoint("LEFT", box, "RIGHT", 5, 0)
+            lbl:SetPoint("RIGHT", zb, "RIGHT", -5, 0)
+            lbl:SetJustifyH("LEFT")
+            zb.lbl = lbl
+            zb:SetScript("OnClick", function()
+                self.db.targetBarZones = type(self.db.targetBarZones) == "table" and self.db.targetBarZones or { OPEN_WORLD = true, DUNGEONS = true, RAIDS = false, PVP = true, DELVES = true }
+                self.db.targetBarZones[zDef.key] = not (self.db.targetBarZones[zDef.key] ~= false)
+                self:UpdateTargetBarVisibility()
+                self:RefreshTargetBar()
+                self:RefreshAll()
+                if self._topPreviewKind == "TARGET" then
+                    self:ShowTopBarPreview("TARGET", self._topPreviewSimZone)
+                end
+            end)
+            zb:SetScript("OnEnter", function(sBtn)
+                local ar, ag, ab = self:GetAccentColor()
+                self:ApplyBackdrop(sBtn, COLORS.BgHover, { r = ar, g = ag, b = ab, a = 0.85 }, 1)
+            end)
+            zb:SetScript("OnLeave", function()
+                if zb.RefreshState then zb:RefreshState() end
+            end)
+            zb.RefreshState = function()
+                local ar, ag, ab = self:GetAccentColor()
+                local zones = self.db and self.db.targetBarZones
+                local isOn = (type(zones) ~= "table") or (zones[zDef.key] ~= false)
+                if isOn then
+                    self:ApplyBackdrop(zb, { r = ar * 0.16, g = ag * 0.16, b = ab * 0.16, a = 0.96 }, { r = ar, g = ag, b = ab, a = 0.72 }, 1)
+                    self:ApplyBackdrop(box, { r = 0.035, g = 0.039, b = 0.051, a = 1 }, { r = ar, g = ag, b = ab, a = 0.95 }, 1)
+                    pip:SetColorTexture(ar, ag, ab, 1.0)
+                    pip:Show()
+                    lbl:SetTextColor(1, 1, 1, 1)
+                else
+                    self:ApplyBackdrop(zb, COLORS.BgElevated, COLORS.BorderDim, 1)
+                    self:ApplyBackdrop(box, { r = 0.035, g = 0.039, b = 0.051, a = 1 }, COLORS.BorderDim, 1)
+                    pip:Hide()
+                    lbl:SetTextColor(0.62, 0.68, 0.78, 0.95)
+                end
+            end
+            zoneChecks[i] = zb
+        end
+        r4SubZones:BindControl(zoneChecks[1])
+    end
 
     table.insert(self.refreshables, function()
         local sel = self.db.focusIcon or 8
@@ -9037,6 +9218,9 @@ function DM:BuildWorkspace(parentContainer)
         pillsTargetBorder:RefreshValue()
         slTargetScale:RefreshValue()
         slTargetAlpha:RefreshValue()
+        for _, zb in ipairs(zoneChecks) do
+            if zb.RefreshState then zb:RefreshState() end
+        end
 
         local chatOn = (self.db.chatAnnounce ~= "MUTED")
         local showChatDrawer = chatOn and (self.db.tuneChatExpanded ~= false)
@@ -9064,7 +9248,7 @@ function DM:BuildWorkspace(parentContainer)
         r4:BindControl(pillsTargetVis)
 
         local yCursor = -82
-        local targetSubRows = { r4SubOrient, r4SubBorder, r5, r6 }
+        local targetSubRows = { r4SubOrient, r4SubBorder, r5, r6, r4SubZones }
         for _, sr in ipairs(targetSubRows) do
             sr:SetShown(showTargetDrawer)
             if showTargetDrawer then
@@ -9079,7 +9263,7 @@ function DM:BuildWorkspace(parentContainer)
 
         local r4H = 58
         if showTargetDrawer then
-            r4H = 318
+            r4H = 376
         elseif targetBarOn then
             r4H = 84
         end
@@ -9140,12 +9324,25 @@ function DM:BuildWorkspace(parentContainer)
     end)
     if self.isEditMode and p2HudBtn.SetLabel then p2HudBtn:SetLabel("Lock HUD") end
     p2HudBtn:SetPoint("RIGHT", p2Hdr2, "RIGHT", 0, 2)
+
+    local p2PrevBtn = self:CreateButton(p2Hdr2, "Preview Flares Above Window", 180, 22, function()
+        DM:ToggleTopBarPreview("FLARE")
+    end, false)
+    p2PrevBtn:SetPoint("RIGHT", p2HudBtn, "LEFT", -6, 0)
+    self._p2PrevBtn = p2PrevBtn
+
+    local p2TitleRightAnchor = p2PrevBtn
+    if sui and sui.CreateSectionHelpBadge then
+        local pBadge = sui.CreateSectionHelpBadge(p2Hdr2, "marker_preview")
+        pBadge:SetPoint("RIGHT", p2PrevBtn, "LEFT", -6, 0)
+        p2TitleRightAnchor = pBadge
+    end
     if p2Hdr2.title then
-        p2Hdr2.title:SetPoint("RIGHT", p2HudBtn, "LEFT", -10, 0)
+        p2Hdr2.title:SetPoint("RIGHT", p2TitleRightAnchor, "LEFT", -8, 0)
         p2Hdr2.title:SetWordWrap(false)
     end
     if p2Hdr2.subtitle then
-        p2Hdr2.subtitle:SetPoint("RIGHT", p2HudBtn, "LEFT", -10, 0)
+        p2Hdr2.subtitle:SetPoint("RIGHT", p2TitleRightAnchor, "LEFT", -8, 0)
     end
     table.insert(self.hudEditToggleButtons, p2HudBtn)
 
@@ -9438,6 +9635,7 @@ function DM:BuildWorkspace(parentContainer)
             self.db.flareBarScale = v
             self:RefreshFlareBar()
         end)
+    slFlareScale.worldPeekLabel = "World Flare Bar Size"
     slFlareScale:SetPoint("RIGHT", fRow5, "RIGHT", -14, 0)
     fRow5:BindControl(slFlareScale)
 
@@ -9450,6 +9648,7 @@ function DM:BuildWorkspace(parentContainer)
             self.db.flareBarOpacity = v
             self:RefreshFlareBar()
         end)
+    slFlareAlpha.worldPeekLabel = "World Flare Bar Opacity"
     slFlareAlpha:SetPoint("RIGHT", fRow6, "RIGHT", -14, 0)
     fRow6:BindControl(slFlareAlpha)
 
@@ -10651,8 +10850,8 @@ function DM:ShowStudioModal(mode)
 
     m:SetSize(560, 368)
     if mode == "THEME" then
-        m:SetSize(560, 408)
-        m.Title:SetText("Theme & Font Studio (Account-Wide)")
+        m:SetSize(560, 520)
+        m.Title:SetText("Theme, Window & Readability Studio (Account-Wide)")
         self:StyleFont(m.Title, 14, "", COLORS.TextPrimary)
         local orderedKeys = { "GOLD", "CLASS", "CYAN", "CRIMSON", "OBSIDIAN" }
         local y = -6
@@ -10701,12 +10900,12 @@ function DM:ShowStudioModal(mode)
             end
         end
 
-        local surfOrder = { "OBSIDIAN_DARK", "SLATE_STEEL", "MIDNIGHT_BLACK", "SMOKED_GLASS" }
+        local surfOrder = { "PITCH_OLED", "MIDNIGHT_BLACK", "OBSIDIAN_DARK", "SLATE_STEEL", "SMOKED_GLASS" }
         local sy = -6
         for _, sKey in ipairs(surfOrder) do
             local sPreset = SURFACE_THEMES[sKey]
             if sPreset then
-                local sb = self:CreateButton(m.Body, "Surface: " .. sPreset.name, 250, 28, function()
+                local sb = self:CreateButton(m.Body, "Surface: " .. sPreset.name, 250, 26, function()
                     self.suiteGlobal.surfaceTheme = sKey
                     RefreshThemeModalButtons()
                     self:RefreshAll()
@@ -10715,16 +10914,103 @@ function DM:ShowStudioModal(mode)
                 sb:SetFrameLevel(303)
                 table.insert(surfBtns, { key = sKey, btn = sb })
                 table.insert(m.Body._modeWidgets, sb)
-                sy = sy - 34
+                sy = sy - 30
             end
         end
+
+        local comfortBtn
+        comfortBtn = self:CreateButton(m.Body, "Readability (+1pt): " .. ((self.suiteGlobal.textComfort == true) and "On" or "Off"), 220, 26, function()
+            self.suiteGlobal.textComfort = not (self.suiteGlobal.textComfort == true)
+            comfortBtn:SetLabel("Readability (+1pt): " .. (self.suiteGlobal.textComfort and "On" or "Off"))
+            comfortBtn.isAccent = (self.suiteGlobal.textComfort == true)
+            if comfortBtn.RefreshStyle then comfortBtn.RefreshStyle(false) end
+            self:ApplyAllStandaloneFonts()
+            self:RefreshAll()
+        end, self.suiteGlobal.textComfort == true)
+        comfortBtn:SetPoint("TOPLEFT", m.Body, "TOPLEFT", 0, -184)
+        comfortBtn:SetFrameLevel(303)
+        table.insert(m.Body._modeWidgets, comfortBtn)
+
+        local peekBtn
+        local function IsStandalonePeekOn()
+            return self.suiteGlobal.worldPeekEnabled ~= false
+        end
+        peekBtn = self:CreateButton(m.Body, "Slider World-Peek: " .. (IsStandalonePeekOn() and "On" or "Off"), 220, 26, function()
+            self.suiteGlobal.worldPeekEnabled = not IsStandalonePeekOn()
+            local isOn = IsStandalonePeekOn()
+            peekBtn:SetLabel("Slider World-Peek: " .. (isOn and "On" or "Off"))
+            peekBtn.isAccent = isOn
+            if peekBtn.RefreshStyle then peekBtn.RefreshStyle(false) end
+        end, IsStandalonePeekOn())
+        peekBtn:SetPoint("TOPLEFT", m.Body, "TOPLEFT", 0, -216)
+        peekBtn:SetFrameLevel(303)
+        table.insert(m.Body._modeWidgets, peekBtn)
+
+        local opaLbl = m.Body:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        opaLbl:SetPoint("TOPLEFT", m.Body, "TOPLEFT", 0, -252)
+        self:StyleFont(opaLbl, 10.5, "", COLORS.TextSilver)
+        opaLbl:SetText("Hub Window Opacity")
+        table.insert(m.Body._modeWidgets, opaLbl)
+
+        local winOpaSl = self:CreateSliderControl(m.Body, 0.50, 1.00, 0.05,
+            function() return (self.db and self.db.standaloneWindowAlpha) or 0.98 end,
+            function(val)
+                val = math.max(0.50, math.min(1.00, val or 0.98))
+                if self.db then self.db.standaloneWindowAlpha = val end
+                if self.shellFrame then self.shellFrame:SetAlpha(val) end
+            end)
+        winOpaSl:SetWidth(220)
+        winOpaSl:SetPoint("TOPLEFT", opaLbl, "BOTTOMLEFT", 0, -4)
+        winOpaSl:SetFrameLevel(303)
+        table.insert(m.Body._modeWidgets, winOpaSl)
+
+        local scaleLblM = m.Body:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        scaleLblM:SetPoint("TOPLEFT", m.Body, "TOPLEFT", 0, -304)
+        self:StyleFont(scaleLblM, 10.5, "", COLORS.TextSilver)
+        scaleLblM:SetText("Hub Window Scale")
+        table.insert(m.Body._modeWidgets, scaleLblM)
+
+        local winScaleSl = self:CreateSliderControl(m.Body, 0.80, 1.20, 0.05,
+            function() return (self.db and self.db.standaloneWindowScale) or 1.00 end,
+            function(val)
+                val = math.max(0.80, math.min(1.20, math.floor((val or 1.0) * 20 + 0.5) / 20))
+                if self.db then self.db.standaloneWindowScale = val end
+                if self.shellFrame then self.shellFrame:SetScale(val) end
+            end)
+        winScaleSl:SetWidth(220)
+        winScaleSl:SetPoint("TOPLEFT", scaleLblM, "BOTTOMLEFT", 0, -4)
+        winScaleSl:SetFrameLevel(303)
+        table.insert(m.Body._modeWidgets, winScaleSl)
+
+        local studioResetBtn
+        studioResetBtn = self:CreateButton(m.Body, "Reset DynamicMarker Defaults", 220, 26, function()
+            if studioResetBtn._armed then
+                studioResetBtn._armed = false
+                self:ResetDefaults()
+                studioResetBtn:SetLabel("Reset DynamicMarker Defaults")
+                winOpaSl:RefreshValue()
+                winScaleSl:RefreshValue()
+            else
+                studioResetBtn._armed = true
+                studioResetBtn:SetLabel("|cFFFF4444Click Again to Confirm|r")
+                C_Timer.After(3.0, function()
+                    if studioResetBtn and studioResetBtn._armed then
+                        studioResetBtn._armed = false
+                        studioResetBtn:SetLabel("Reset DynamicMarker Defaults")
+                    end
+                end)
+            end
+        end, false)
+        studioResetBtn:SetPoint("TOPLEFT", m.Body, "TOPLEFT", 0, -358)
+        studioResetBtn:SetFrameLevel(303)
+        table.insert(m.Body._modeWidgets, studioResetBtn)
 
         local fSmall = self:CreateButton(m.Body, "Font Scale: 95%", 140, 28, function()
             self.suiteGlobal.fontScale = 0.95
             self:ApplyAllStandaloneFonts()
             self:RefreshAll()
         end)
-        fSmall:SetPoint("TOPLEFT", m.Body, "TOPLEFT", 250, -154)
+        fSmall:SetPoint("TOPLEFT", m.Body, "TOPLEFT", 250, -162)
         fSmall:SetFrameLevel(303)
         table.insert(m.Body._modeWidgets, fSmall)
 
@@ -10733,7 +11019,7 @@ function DM:ShowStudioModal(mode)
             self:ApplyAllStandaloneFonts()
             self:RefreshAll()
         end)
-        fNorm:SetPoint("TOPLEFT", m.Body, "TOPLEFT", 250, -188)
+        fNorm:SetPoint("TOPLEFT", m.Body, "TOPLEFT", 250, -196)
         fNorm:SetFrameLevel(303)
         table.insert(m.Body._modeWidgets, fNorm)
 
@@ -10742,12 +11028,12 @@ function DM:ShowStudioModal(mode)
             self:ApplyAllStandaloneFonts()
             self:RefreshAll()
         end)
-        fLarge:SetPoint("TOPLEFT", m.Body, "TOPLEFT", 250, -222)
+        fLarge:SetPoint("TOPLEFT", m.Body, "TOPLEFT", 250, -230)
         fLarge:SetFrameLevel(303)
         table.insert(m.Body._modeWidgets, fLarge)
 
         fontLbl = m.Body:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        fontLbl:SetPoint("TOPLEFT", m.Body, "TOPLEFT", 250, -260)
+        fontLbl:SetPoint("TOPLEFT", m.Body, "TOPLEFT", 250, -268)
         self:StyleFont(fontLbl, 11, "", COLORS.TextSilver)
         fontLbl:SetText("Font Family (Built-in, Blizzard & SharedMedia)")
         table.insert(m.Body._modeWidgets, fontLbl)
@@ -11299,7 +11585,7 @@ function DM:ShowStudioModal(mode)
             track:EnableMouse(true)
             track.bg = track:CreateTexture(nil, "BACKGROUND")
             track.bg:SetAllPoints(track)
-            track.bg:SetColorTexture(1, 1, 1, 0.06)
+            track.bg:SetColorTexture(0.035, 0.039, 0.051, 0.90)
             track:Hide()
 
             local thumb = CreateFrame("Button", nil, track)
@@ -11309,16 +11595,14 @@ function DM:ShowStudioModal(mode)
             thumb:EnableMouse(true)
             thumb.bg = thumb:CreateTexture(nil, "ARTWORK")
             thumb.bg:SetAllPoints(thumb)
-            thumb.bg:SetColorTexture(0.38, 0.45, 0.56, 0.85)
+            thumb.bg:SetColorTexture(0.45, 0.52, 0.64, 0.68)
 
             local function RefreshClThumbColor()
-                if thumb.isDragging then
-                    local ar, ag, ab = self:GetAccentColor()
-                    thumb.bg:SetColorTexture(ar, ag, ab, 0.95)
-                elseif thumb:IsMouseOver() then
-                    thumb.bg:SetColorTexture(0.52, 0.60, 0.72, 0.95)
+                local ar, ag, ab = self:GetAccentColor()
+                if thumb.isDragging or (thumb.IsMouseOver and thumb:IsMouseOver()) then
+                    thumb.bg:SetColorTexture(ar, ag, ab, thumb.isDragging and 1.0 or 0.95)
                 else
-                    thumb.bg:SetColorTexture(0.38, 0.45, 0.56, 0.85)
+                    thumb.bg:SetColorTexture(0.45, 0.52, 0.64, 0.68)
                 end
             end
 
@@ -11709,14 +11993,186 @@ function DM:ResetDefaults()
     end
 end
 
+function DM:HideTopBarPreview()
+    self._topPreviewKind = nil
+    local sui = _G.DynamicSuite and _G.DynamicSuite.UI
+    if sui and sui.DetachTopLivePreview then
+        sui.DetachTopLivePreview("DynamicMarkerTopPreview")
+    end
+    if self._standalonePreviewFrame then
+        self._standalonePreviewFrame:Hide()
+    end
+end
+
+function DM:ToggleTopBarPreview(barKind)
+    if self._topPreviewKind == barKind then
+        self:HideTopBarPreview()
+        return
+    end
+    self:ShowTopBarPreview(barKind, self._topPreviewSimZone)
+end
+
+function DM:ShowTopBarPreview(barKind, simZoneKey)
+    self._topPreviewKind = barKind or "TARGET"
+    local isFlare = (self._topPreviewKind == "FLARE")
+    local curZone = simZoneKey or self:GetCurrentZoneCategory()
+    self._topPreviewSimZone = curZone
+    local ar, ag, ab = self:GetAccentColor()
+    local allowed = isFlare and true or self:IsTargetBarZoneAllowed(curZone)
+
+    local function PopulatePreview(host)
+        if not host then return end
+        host._dmWidgets = host._dmWidgets or {}
+        for _, w in ipairs(host._dmWidgets) do
+            if w and w.Hide then w:Hide() end
+        end
+
+        local titleText = isFlare
+            and "World Flares Live Preview (1:1 Scale)"
+            or string.format("Focus Icons Live Preview (%s)", curZone:gsub("_", " "))
+        if not host.titleFS then
+            host.titleFS = host:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            host.titleFS:SetPoint("TOPLEFT", host, "TOPLEFT", 12, -8)
+        end
+        DM:StyleFont(host.titleFS, 10.5, "", { r = ar, g = ag, b = ab, a = 1 })
+        host.titleFS:SetText(titleText)
+
+        if not host.closeBtn then
+            host.closeBtn = DM:CreateButton(host, "Close", 54, 20, function()
+                DM:HideTopBarPreview()
+            end, false)
+            host.closeBtn:SetPoint("TOPRIGHT", host, "TOPRIGHT", -10, -6)
+        end
+        host.closeBtn:Show()
+
+        if not host.barHolder then
+            host.barHolder = CreateFrame("Frame", nil, host, "BackdropTemplate")
+            host.barHolder:SetPoint("BOTTOM", host, "BOTTOM", 0, 8)
+            host.barHolder.cells = {}
+            for i = 1, 8 do
+                local cell = CreateFrame("Frame", nil, host.barHolder, "BackdropTemplate")
+                cell:SetSize(22, 22)
+                cell.icon = cell:CreateTexture(nil, "ARTWORK")
+                cell.icon:SetSize(18, 18)
+                cell.icon:SetPoint("CENTER")
+                cell.icon:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcons")
+                host.barHolder.cells[i] = cell
+            end
+        end
+        local bh = host.barHolder
+        local barScale = isFlare and (DM.db and DM.db.flareBarScale or 1.0) or (DM.db and DM.db.targetBarScale or 1.0)
+        local barAlpha = isFlare and (DM.db and DM.db.flareBarOpacity or 0.95) or (DM.db and DM.db.targetBarOpacity or 0.95)
+        bh:SetScale(math.max(0.65, math.min(1.25, barScale)))
+        bh:SetAlpha(allowed and barAlpha or 0.30)
+        DM:ApplyBackdrop(bh, { r = 0.03, g = 0.04, b = 0.06, a = 0.94 }, { r = ar, g = ag, b = ab, a = 0.75 }, 1)
+
+        local shownCount = 0
+        for i = 1, 8 do
+            local cell = bh.cells[i]
+            local id = isFlare and ((DM.db and DM.db.flareOrder and DM.db.flareOrder[i]) or i)
+                or ((DM.db and DM.db.iconOrder and DM.db.iconOrder[i]) or i)
+            local rInfo = isFlare and RAID_ICONS[WORLD_FLARES[id].raidIcon] or RAID_ICONS[id]
+            local enabled = (not isFlare) or (not DM.db or not DM.db.flareEnabled or DM.db.flareEnabled[id])
+            if enabled then
+                shownCount = shownCount + 1
+                cell.icon:SetTexCoord(unpack(rInfo.coords))
+                cell:ClearAllPoints()
+                cell:SetPoint("LEFT", bh, "LEFT", 6 + ((shownCount - 1) * 24), 0)
+                DM:ApplyBackdrop(cell, COLORS.BgElevated, { r = ar, g = ag, b = ab, a = 0.35 }, 1)
+                cell:Show()
+            else
+                cell:Hide()
+            end
+        end
+        bh:SetSize(math.max(40, (math.max(1, shownCount) * 24) + 10), 30)
+        bh:ClearAllPoints()
+        bh:SetPoint("BOTTOMLEFT", host, "BOTTOMLEFT", 12, 8)
+        bh:Show()
+
+        if not host.statusFS then
+            host.statusFS = host:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        end
+        host.statusFS:ClearAllPoints()
+        host.statusFS:SetPoint("RIGHT", host, "RIGHT", -12, -12)
+        if not isFlare then
+            DM:StyleFont(host.statusFS, 10, "", allowed and COLORS.Green or COLORS.Amber)
+            host.statusFS:SetText(allowed and ("Shown in " .. curZone:gsub("_", " ")) or ("Hidden in " .. curZone:gsub("_", " ") .. " (Zone Filter)"))
+            local zList = { "OPEN_WORLD", "DUNGEONS", "RAIDS", "PVP", "DELVES" }
+            host.simBtns = host.simBtns or {}
+            local xPrev = nil
+            for idx, zk in ipairs(zList) do
+                local sb = host.simBtns[idx]
+                if not sb then
+                    sb = DM:CreateButton(host, zk == "OPEN_WORLD" and "World" or zk:sub(1, 1) .. zk:sub(2):lower(), 62, 18, function()
+                        DM:ShowTopBarPreview("TARGET", zk)
+                    end, curZone == zk)
+                    host.simBtns[idx] = sb
+                end
+                sb.isAccent = (curZone == zk)
+                if sb.RefreshStyle then sb.RefreshStyle(false) end
+                sb:ClearAllPoints()
+                if idx == 1 then
+                    sb:SetPoint("RIGHT", host.closeBtn, "LEFT", -8, 0)
+                else
+                    sb:SetPoint("RIGHT", xPrev, "LEFT", -4, 0)
+                end
+                xPrev = sb
+                sb:Show()
+            end
+        else
+            DM:StyleFont(host.statusFS, 10, "", COLORS.TextSilver)
+            host.statusFS:SetText(string.format("Scale %.0f%%  |  Opacity %.0f%%", barScale * 100, barAlpha * 100))
+            if host.simBtns then
+                for _, sb in ipairs(host.simBtns) do sb:Hide() end
+            end
+        end
+        host.statusFS:Show()
+    end
+
+    local sui = _G.DynamicSuite and _G.DynamicSuite.UI
+    if sui and sui.AttachTopLivePreview and not (self.shellFrame and self.shellFrame:IsShown()) then
+        sui.AttachTopLivePreview("DynamicMarkerTopPreview", {
+            title = isFlare and "World Flares 1:1 Preview" or "Focus Icons 1:1 Preview",
+            height = 70,
+            build = function(body)
+                PopulatePreview(body)
+            end,
+        })
+        return
+    end
+
+    local hostAnchor = (self.shellFrame and self.shellFrame:IsShown() and self.shellFrame) or UIParent
+    if not self._standalonePreviewFrame then
+        local sp = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+        sp:SetHeight(72)
+        sp:SetFrameStrata("DIALOG")
+        sp:SetFrameLevel(260)
+        sp:SetClampedToScreen(true)
+        self._standalonePreviewFrame = sp
+    end
+    local sp = self._standalonePreviewFrame
+    sp:ClearAllPoints()
+    if hostAnchor == UIParent then
+        sp:SetSize(560, 72)
+        sp:SetPoint("TOP", UIParent, "TOP", 0, -24)
+    else
+        sp:SetWidth(math.max(480, (hostAnchor:GetWidth() or 680) - 24))
+        sp:SetPoint("BOTTOM", hostAnchor, "TOP", 0, 8)
+    end
+    local surf = GetStandaloneSurfaceColors(self)
+    DM:ApplyBackdrop(sp, { r = surf.panel.r, g = surf.panel.g, b = surf.panel.b, a = 0.98 }, { r = ar, g = ag, b = ab, a = 0.85 }, 1)
+    PopulatePreview(sp)
+    sp:Show()
+end
+
 function DM:EnsureStandaloneShell()
     if self.shellFrame then return self.shellFrame end
 
     local winCfg = self.suiteGlobal.window
     local surf = GetStandaloneSurfaceColors(self)
-    local RAIL_W = 204
+    local RAIL_W = 180
     local HDR_H  = 46
-    local DOCK_H = 38
+    local DOCK_H = 26
     local cardBg = { r = surf.card.r, g = surf.card.g, b = surf.card.b, a = 0.96 }
     local cardBd = { r = 0.175, g = 0.200, b = 0.258, a = 0.95 }
     local cardHoverBg = { r = 0.145, g = 0.168, b = 0.215, a = 1.00 }
@@ -11771,6 +12227,7 @@ function DM:EnsureStandaloneShell()
     f:HookScript("OnHide", function()
         self:CloseDropdownMenu()
         self:CloseStudioModal()
+        self:HideTopBarPreview()
     end)
     function f:Minimize()
         DM:CloseDropdownMenu()
@@ -11853,9 +12310,13 @@ function DM:EnsureStandaloneShell()
     local closeBtn = self:CreateButton(header, "X", 28, 24, function() f:Hide() end)
     closeBtn:SetPoint("RIGHT", header, "RIGHT", -12, 0)
 
-    local scopePill = self:CreateButton(header, "|T" .. ICON_CHECK_PATH .. ":10:10:0:0|t All Characters", 128, 24, function()
+    local scopePill = self:CreateButton(header, "  All Characters", 126, 24, function()
         print("|cFF38BDF8DynamicSuite|r: Account-Wide settings sync is active across all characters.")
     end)
+    scopePill.dot = scopePill:CreateTexture(nil, "OVERLAY")
+    scopePill.dot:SetSize(6, 6)
+    scopePill.dot:SetPoint("LEFT", scopePill, "LEFT", 10, 0)
+    scopePill.dot:SetColorTexture(0.20, 0.83, 0.60, 1.0)
     scopePill:SetPoint("RIGHT", closeBtn, "LEFT", -8, 0)
 
     local quickGuideBtn = self:CreateButton(header, "?", 26, 24, function()
@@ -12108,7 +12569,7 @@ function DM:EnsureStandaloneShell()
         },
         {
             key = "EDIT_MODE",
-            label = "Edit Mode (HUDs)",
+            label = "HUD Edit",
             sub = "Drag Icon & Flare Bars",
             slash = "/dm hud",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_grid.tga",
@@ -12206,7 +12667,7 @@ function DM:EnsureStandaloneShell()
         table.insert(rail.studioBtns, sBtn)
     end
 
-    -- Bottom Utility Row in Left Rail: [Changelog] (90px) + [Support] (88px)
+    -- Bottom Utility Row in Left Rail: [Changelog] (84px) + [Support] (80px)
     local function CreateRailUtilBtn(labelText, btnWidth, iconFile, iconPadLeft, anchorPt, xOff, onClick)
         local uBtn = CreateFrame("Button", nil, rail, "BackdropTemplate")
         uBtn:SetSize(btnWidth, 22)
@@ -12214,18 +12675,18 @@ function DM:EnsureStandaloneShell()
         self:ApplyBackdrop(uBtn, cardBg, cardBd, 1)
 
         local uIcon = uBtn:CreateTexture(nil, "OVERLAY")
-        uIcon:SetSize(12, 12)
+        uIcon:SetSize(11, 11)
         uIcon:SetPoint("LEFT", uBtn, "LEFT", iconPadLeft, 0)
         uIcon:SetTexture("Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\" .. iconFile)
         uIcon:SetVertexColor(0.76, 0.80, 0.88, 0.98)
         uBtn.iconTex = uIcon
 
         local uLbl = uBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        uLbl:SetPoint("LEFT", uIcon, "RIGHT", 4, 0)
-        uLbl:SetPoint("RIGHT", uBtn, "RIGHT", -4, 0)
+        uLbl:SetPoint("LEFT", uIcon, "RIGHT", 3, 0)
+        uLbl:SetPoint("RIGHT", uBtn, "RIGHT", -3, 0)
         uLbl:SetJustifyH("CENTER")
         uLbl:SetWordWrap(false)
-        self:StyleFont(uLbl, 10, "", { r = 0.88, g = 0.91, b = 0.96, a = 1 })
+        self:StyleFont(uLbl, 9.5, "", { r = 0.88, g = 0.91, b = 0.96, a = 1 })
         uLbl:SetText(labelText)
         uBtn.Text = uLbl
 
@@ -12247,11 +12708,17 @@ function DM:EnsureStandaloneShell()
     end
 
     rail.utilBtns = {
-        CreateRailUtilBtn("Changelog", 90, "icon_changelog.tga", 6,  "BOTTOMLEFT",  10,  function() self:ShowStudioModal("CHANGELOG") end),
-        CreateRailUtilBtn("Support",   88, "icon_support.tga",   10, "BOTTOMRIGHT", -10, function() self:ShowStudioModal("SUPPORT") end),
+        CreateRailUtilBtn("Changelog", 84, "icon_changelog.tga", 5,  "BOTTOMLEFT",  6,  function() self:ShowStudioModal("CHANGELOG") end),
+        CreateRailUtilBtn("Support",   80, "icon_support.tga",   6,  "BOTTOMRIGHT", -6, function() self:ShowStudioModal("SUPPORT") end),
     }
 
+    local footerHint = footer:CreateFontString(nil, "OVERLAY")
+    footerHint:SetPoint("LEFT", footer, "LEFT", 14, 0)
+    self:StyleFont(footerHint, 10, "", { r = 0.58, g = 0.64, b = 0.72, a = 0.90 })
+    footerHint:SetText("Active Module: DynamicMarker   |cFF475569|||r   Slash: /dm")
+
     local resetBtn = CreateFrame("Button", nil, footer, "BackdropTemplate")
+    resetBtn:Hide()
     resetBtn:SetSize(182, 24)
     resetBtn:SetPoint("LEFT", footer, "LEFT", 14, 0)
     self:ApplyBackdrop(resetBtn, cardBg, cardBd, 1)
@@ -12304,13 +12771,13 @@ function DM:EnsureStandaloneShell()
     f:SetAlpha(savedAlpha)
 
     local reloadUIBtn = CreateFrame("Button", nil, footer, "BackdropTemplate")
-    reloadUIBtn:SetSize(78, 24)
+    reloadUIBtn:SetSize(74, 18)
     reloadUIBtn:SetPoint("RIGHT", footer, "RIGHT", -32, 0)
     self:ApplyBackdrop(reloadUIBtn, cardBg, cardBd, 1)
     reloadUIBtn.Text = reloadUIBtn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     reloadUIBtn.Text:SetPoint("CENTER")
     reloadUIBtn.Text:SetWordWrap(false)
-    self:StyleFont(reloadUIBtn.Text, 11, "", { r = 0.88, g = 0.91, b = 0.96, a = 1 })
+    self:StyleFont(reloadUIBtn.Text, 10.5, "", { r = 0.88, g = 0.91, b = 0.96, a = 1 })
     reloadUIBtn.Text:SetText("Reload UI")
     reloadUIBtn:SetScript("OnEnter", function(s)
         local ar, ag, ab = self:GetAccentColor()
@@ -12331,266 +12798,23 @@ function DM:EnsureStandaloneShell()
 
     local SCALE_MIN, SCALE_MAX, SCALE_STEP, SCALE_W = 0.80, 1.20, 0.05, 64
     local scaleValText = footer:CreateFontString(nil, "OVERLAY")
-    scaleValText:SetPoint("RIGHT", reloadUIBtn, "LEFT", -16, 0)
-    scaleValText:SetWidth(38)
-    scaleValText:SetJustifyH("LEFT")
-    self:StyleFont(scaleValText, 10, "", { r = 1, g = 1, b = 1, a = 0.85 })
-
+    scaleValText:Hide()
     local scaleHit = CreateFrame("Frame", nil, footer)
-    scaleHit:SetSize(SCALE_W + 8, 20)
-    scaleHit:SetPoint("RIGHT", scaleValText, "LEFT", -8, 0)
-    scaleHit:EnableMouse(true)
-    scaleHit:EnableMouseWheel(true)
-
+    scaleHit:Hide()
     local scaleTrack = scaleHit:CreateTexture(nil, "ARTWORK", nil, 1)
-    scaleTrack:SetSize(SCALE_W, 4)
-    scaleTrack:SetPoint("CENTER", scaleHit, "CENTER", 0, 0)
-    scaleTrack:SetColorTexture(0.035, 0.039, 0.051, 0.98)
-
-    local scaleHairline = scaleHit:CreateTexture(nil, "BACKGROUND", nil, 0)
-    scaleHairline:SetPoint("TOPLEFT", scaleTrack, "TOPLEFT", -1, 1)
-    scaleHairline:SetPoint("BOTTOMRIGHT", scaleTrack, "BOTTOMRIGHT", 1, -1)
-    scaleHairline:SetColorTexture(1, 1, 1, 0.14)
-
     local scaleFill = scaleHit:CreateTexture(nil, "ARTWORK", nil, 2)
-    scaleFill:SetPoint("TOPLEFT", scaleTrack, "TOPLEFT", 0, 0)
-    scaleFill:SetPoint("BOTTOMLEFT", scaleTrack, "BOTTOMLEFT", 0, 0)
-    scaleFill:SetWidth(1)
-    scaleFill:SetColorTexture(initR, initG, initB, 0.85)
     f.ScaleFill = scaleFill
-
     local scaleThumb = scaleHit:CreateTexture(nil, "OVERLAY", nil, 4)
-    scaleThumb:SetSize(6, 14)
-    scaleThumb:SetColorTexture(0.97, 0.98, 1.00, 1.0)
-    if scaleThumb.SetSnapToPixelGrid then
-        scaleThumb:SetSnapToPixelGrid(false)
-        scaleThumb:SetTexelSnappingBias(0)
-    end
-    local scaleDragging = false
-    local function SyncScaleThumbColor()
-        if scaleDragging or (scaleHit.IsMouseOver and scaleHit:IsMouseOver()) then
-            local ar, ag, ab = self:GetAccentColor()
-            scaleThumb:SetColorTexture(ar, ag, ab, 1.0)
-        else
-            scaleThumb:SetColorTexture(0.97, 0.98, 1.00, 1.0)
-        end
-    end
-
     local scaleLbl = footer:CreateFontString(nil, "OVERLAY")
-    scaleLbl:SetPoint("RIGHT", scaleHit, "LEFT", -4, 0)
-    self:StyleFont(scaleLbl, 10, "", { r = 0.58, g = 0.64, b = 0.72, a = 0.85 })
-    scaleLbl:SetText("Scale")
-
+    scaleLbl:Hide()
     local pendingScale = savedScale
-
-    local function UpdateScaleVisual(val)
-        val = math.max(SCALE_MIN, math.min(SCALE_MAX, val or 1.0))
-        local pct = (val - SCALE_MIN) / (SCALE_MAX - SCALE_MIN)
-        local xOff = pct * SCALE_W
-        scaleFill:SetWidth(math.max(1, xOff))
-        scaleThumb:ClearAllPoints()
-        scaleThumb:SetPoint("CENTER", scaleTrack, "LEFT", xOff, 0)
-        scaleValText:SetText(string.format("%d%%", math.floor(val * 100 + 0.5)))
-        SyncScaleThumbColor()
-    end
-    UpdateScaleVisual(savedScale)
-
-    local function CommitWindowScale(val)
-        val = math.floor((val or 1.0) * 20 + 0.5) / 20
-        val = math.max(SCALE_MIN, math.min(SCALE_MAX, val))
-        pendingScale = val
-        UpdateScaleVisual(val)
-        if self.db then self.db.standaloneWindowScale = val end
-        local oldScale = f:GetScale() or 1.0
-        if math.abs(val - oldScale) >= 0.0005 then
-            local cx, cy = f:GetCenter()
-            f:SetScale(val)
-            if cx and cy then
-                local ratio = oldScale / val
-                f:ClearAllPoints()
-                f:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx * ratio, cy * ratio)
-            end
-        end
-    end
-
-    scaleHit:SetScript("OnEnter", function(s)
-        SyncScaleThumbColor()
-        if GameTooltip then
-            local r, g, b = self:GetAccentColor()
-            local hex = string.format("%02X%02X%02X", math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
-            GameTooltip:SetOwner(s, "ANCHOR_TOP")
-            GameTooltip:SetText("Window Scale", 1, 1, 1)
-            GameTooltip:AddLine(string.format("|cFF%sLeft-Drag / Wheel:|r |cFFE2E8F0Adjust window scale (80%%-120%%)|r", hex))
-            GameTooltip:AddLine(string.format("|cFF%sRight-Click:|r |cFFE2E8F0Reset to 100%%|r", hex))
-            GameTooltip:Show()
-        end
-    end)
-    scaleHit:SetScript("OnLeave", function(s)
-        SyncScaleThumbColor()
-        if GameTooltip and GameTooltip:IsOwned(s) then GameTooltip:Hide() end
-    end)
-    scaleHit:SetScript("OnMouseDown", function(s, button)
-        if button == "LeftButton" then
-            scaleDragging = true
-            SyncScaleThumbColor()
-            s:SetScript("OnUpdate", function(up)
-                if not IsMouseButtonDown("LeftButton") then
-                    scaleDragging = false
-                    up:SetScript("OnUpdate", nil)
-                    CommitWindowScale(pendingScale)
-                    return
-                end
-                local eff = scaleTrack:GetEffectiveScale()
-                local cx = GetCursorPosition() / eff
-                local left = scaleTrack:GetLeft()
-                if left then
-                    local pct = math.max(0, math.min(1, (cx - left) / SCALE_W))
-                    local raw = SCALE_MIN + pct * (SCALE_MAX - SCALE_MIN)
-                    local snapped = math.floor(raw * 20 + 0.5) / 20
-                    snapped = math.max(SCALE_MIN, math.min(SCALE_MAX, snapped))
-                    if math.abs(snapped - pendingScale) >= 0.001 then
-                        pendingScale = snapped
-                        UpdateScaleVisual(pendingScale)
-                    end
-                end
-            end)
-        elseif button == "RightButton" then
-            CommitWindowScale(1.0)
-        end
-    end)
-    scaleHit:SetScript("OnMouseUp", function(s, button)
-        if button == "LeftButton" then
-            scaleDragging = false
-            s:SetScript("OnUpdate", nil)
-            CommitWindowScale(pendingScale)
-        end
-    end)
-    scaleHit:SetScript("OnHide", function(s)
-        scaleDragging = false
-        s:SetScript("OnUpdate", nil)
-        SyncScaleThumbColor()
-    end)
-    scaleHit:SetScript("OnMouseWheel", function(_, delta)
-        CommitWindowScale(pendingScale + (delta > 0 and SCALE_STEP or -SCALE_STEP))
-    end)
-
-    local OPA_MIN, OPA_MAX, OPA_W = 0.50, 1.00, 64
     local opaHit = CreateFrame("Frame", nil, footer)
-    opaHit:SetSize(OPA_W + 8, 20)
-    opaHit:SetPoint("RIGHT", scaleLbl, "LEFT", -12, 0)
-    opaHit:EnableMouse(true)
-    opaHit:EnableMouseWheel(true)
-
-    local opaTrack = opaHit:CreateTexture(nil, "ARTWORK", nil, 1)
-    opaTrack:SetSize(OPA_W, 4)
-    opaTrack:SetPoint("CENTER", opaHit, "CENTER", 0, 0)
-    opaTrack:SetColorTexture(0.035, 0.039, 0.051, 0.98)
-
-    local opaHairline = opaHit:CreateTexture(nil, "BACKGROUND", nil, 0)
-    opaHairline:SetPoint("TOPLEFT", opaTrack, "TOPLEFT", -1, 1)
-    opaHairline:SetPoint("BOTTOMRIGHT", opaTrack, "BOTTOMRIGHT", 1, -1)
-    opaHairline:SetColorTexture(1, 1, 1, 0.14)
-
+    opaHit:Hide()
     local opaFill = opaHit:CreateTexture(nil, "ARTWORK", nil, 2)
-    opaFill:SetPoint("TOPLEFT", opaTrack, "TOPLEFT", 0, 0)
-    opaFill:SetPoint("BOTTOMLEFT", opaTrack, "BOTTOMLEFT", 0, 0)
-    opaFill:SetWidth(1)
-    opaFill:SetColorTexture(initR, initG, initB, 0.85)
     f.OpaFill = opaFill
-
     local opaThumb = opaHit:CreateTexture(nil, "OVERLAY", nil, 4)
-    opaThumb:SetSize(6, 14)
-    opaThumb:SetColorTexture(0.97, 0.98, 1.00, 1.0)
-    if opaThumb.SetSnapToPixelGrid then
-        opaThumb:SetSnapToPixelGrid(false)
-        opaThumb:SetTexelSnappingBias(0)
-    end
-    local opaDragging = false
-    local function SyncOpaThumbColor()
-        if opaDragging or (opaHit.IsMouseOver and opaHit:IsMouseOver()) then
-            local ar, ag, ab = self:GetAccentColor()
-            opaThumb:SetColorTexture(ar, ag, ab, 1.0)
-        else
-            opaThumb:SetColorTexture(0.97, 0.98, 1.00, 1.0)
-        end
-    end
-
     local opaLabel = footer:CreateFontString(nil, "OVERLAY")
-    opaLabel:SetPoint("RIGHT", opaHit, "LEFT", -4, 0)
-    self:StyleFont(opaLabel, 10, "", { r = 0.58, g = 0.64, b = 0.72, a = 0.85 })
-    opaLabel:SetText("Opacity")
-
-    local function ApplyWindowOpacity(val)
-        val = math.max(OPA_MIN, math.min(OPA_MAX, val or 0.98))
-        f:SetAlpha(val)
-        if self.db then self.db.standaloneWindowAlpha = val end
-        local pct = (val - OPA_MIN) / (OPA_MAX - OPA_MIN)
-        local xOff = pct * OPA_W
-        opaFill:SetWidth(math.max(1, xOff))
-        opaThumb:ClearAllPoints()
-        opaThumb:SetPoint("CENTER", opaTrack, "LEFT", xOff, 0)
-        SyncOpaThumbColor()
-    end
-    ApplyWindowOpacity(savedAlpha)
-
-    opaHit:SetScript("OnEnter", function(s)
-        SyncOpaThumbColor()
-        if GameTooltip then
-            local r, g, b = self:GetAccentColor()
-            local hex = string.format("%02X%02X%02X", math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
-            GameTooltip:SetOwner(s, "ANCHOR_TOP")
-            GameTooltip:SetText("Window Opacity", 1, 1, 1)
-            GameTooltip:AddLine(string.format("|cFF%sLeft-Drag / Wheel:|r |cFFE2E8F0Adjust window opacity (50%%-100%%)|r", hex))
-            GameTooltip:AddLine(string.format("|cFF%sRight-Click:|r |cFFE2E8F0Reset to 98%%|r", hex))
-            GameTooltip:Show()
-        end
-    end)
-    opaHit:SetScript("OnLeave", function(s)
-        SyncOpaThumbColor()
-        if GameTooltip and GameTooltip:IsOwned(s) then GameTooltip:Hide() end
-    end)
-    opaHit:SetScript("OnMouseDown", function(s, button)
-        if button == "LeftButton" then
-            opaDragging = true
-            SyncOpaThumbColor()
-            s:SetScript("OnUpdate", function(up)
-                if not IsMouseButtonDown("LeftButton") then
-                    opaDragging = false
-                    up:SetScript("OnUpdate", nil)
-                    SyncOpaThumbColor()
-                    return
-                end
-                local eff = opaTrack:GetEffectiveScale()
-                local cx = GetCursorPosition() / eff
-                local left = opaTrack:GetLeft()
-                if left then
-                    local pct = math.max(0, math.min(1, (cx - left) / OPA_W))
-                    local raw = OPA_MIN + pct * (OPA_MAX - OPA_MIN)
-                    local snapped = math.floor(raw * 50 + 0.5) / 50
-                    if math.abs(snapped - (up._lastOpa or -1)) >= 0.001 then
-                        up._lastOpa = snapped
-                        ApplyWindowOpacity(snapped)
-                    end
-                end
-            end)
-        elseif button == "RightButton" then
-            ApplyWindowOpacity(0.98)
-        end
-    end)
-    opaHit:SetScript("OnMouseUp", function(s)
-        opaDragging = false
-        s:SetScript("OnUpdate", nil)
-        SyncOpaThumbColor()
-    end)
-    opaHit:SetScript("OnHide", function(s)
-        opaDragging = false
-        s:SetScript("OnUpdate", nil)
-        SyncOpaThumbColor()
-    end)
-    opaHit:SetScript("OnMouseWheel", function(_, delta)
-        local cur = (self.db and self.db.standaloneWindowAlpha) or 0.98
-        ApplyWindowOpacity(cur + (delta > 0 and 0.05 or -0.05))
-    end)
+    opaLabel:Hide()
 
     -- Zero-FPS-Drop Bottom-Right Resize Grip
     local grip = CreateFrame("Button", nil, f)
@@ -13817,6 +14041,8 @@ evtFrame:RegisterEvent("PLAYER_ENTERING_WORLD")
 evtFrame:RegisterEvent("PLAYER_REGEN_DISABLED")
 evtFrame:RegisterEvent("PLAYER_REGEN_ENABLED")
 evtFrame:RegisterEvent("GROUP_ROSTER_UPDATE")
+evtFrame:RegisterEvent("ZONE_CHANGED_NEW_AREA")
+evtFrame:RegisterEvent("PLAYER_DIFFICULTY_CHANGED")
 evtFrame:RegisterEvent("READY_CHECK")
 evtFrame:RegisterEvent("PLAYER_SPECIALIZATION_CHANGED")
 evtFrame:RegisterEvent("TRAIT_CONFIG_UPDATED")
@@ -14029,7 +14255,7 @@ evtFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
             end)
         end
 
-    elseif event == "GROUP_ROSTER_UPDATE" then
+    elseif event == "GROUP_ROSTER_UPDATE" or event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_DIFFICULTY_CHANGED" then
         DM:UpdateTargetBarVisibility()
         DM:UpdateFlareBarVisibility()
         DM:RefreshTargetBar()

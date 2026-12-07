@@ -696,6 +696,20 @@ local DEFAULT_SUITE_GLOBAL = {
     toastActionDuration = 12,
     toastInfoDuration   = 5,
     toastSoundEnabled   = false,
+    toastSoundKey       = "BLIZZ_BNET_TOAST",
+    toastModuleEnabled  = {
+        DynamicLoad   = true,
+        DynamicTalent = true,
+        DynamicPrep   = true,
+        DynamicGroup  = true,
+        DynamicChat   = true,
+    },
+    toastModuleSounds   = {},
+    textComfort         = false,
+    worldPeekEnabled    = true,
+    showHelpBadges      = true,
+    railCollapsed       = false,
+    workspaceSearchScope = "ALL",
     hudSnapMode      = "MAGNET",
     minimizedBarPos  = { point = "CENTER", relPoint = "CENTER", x = 0, y = 0 },
     editModeModalPos = { point = "CENTER", relPoint = "CENTER", x = 0, y = 0 },
@@ -826,7 +840,7 @@ local function EnsureSuiteGlobal()
         _G.DynamicSuiteDB.global = CopyTable(DEFAULT_SUITE_GLOBAL)
         -- Seamless migration from legacy DynamicLoadDB theme/window keys if present
         if type(_G.DynamicLoadDB) == "table" then
-            for _, k in ipairs({ "windowWidth", "windowHeight", "windowScale", "windowAlpha", "surfaceTheme", "accentKey", "customAccent", "fontKey", "fontFamily", "pillFillAlpha", "recentColors", "toastPos", "toastDisplayMode", "toastScale", "toastAlpha", "toastDuration", "toastActionDuration", "toastInfoDuration", "toastSoundEnabled", "moduleOrder" }) do
+            for _, k in ipairs({ "windowWidth", "windowHeight", "windowScale", "windowAlpha", "surfaceTheme", "accentKey", "customAccent", "fontKey", "fontFamily", "pillFillAlpha", "recentColors", "toastPos", "toastDisplayMode", "toastScale", "toastAlpha", "toastDuration", "toastActionDuration", "toastInfoDuration", "toastSoundEnabled", "toastSoundKey" }) do
                 if _G.DynamicLoadDB[k] ~= nil then
                     if type(_G.DynamicLoadDB[k]) == "table" then
                         _G.DynamicSuiteDB.global[k] = CopyTable(_G.DynamicLoadDB[k])
@@ -1002,6 +1016,8 @@ function DynamicSuite.GetSharedToastStyle(toastKind)
     local duration = (kind == "INFO") and infoDur or actionDur
 
     local soundEnabled = (g and g.toastSoundEnabled == true) or (dl and dl.toastSoundEnabled == true) or false
+    local rawSoundKey = (g and (g.toastSoundKey or g.toastSound)) or (dl and (dl.toastSoundKey or dl.toastSound)) or "BLIZZ_BNET_TOAST"
+    local soundKey = (DynamicSuite.NormalizeSoundKey and DynamicSuite.NormalizeSoundKey(rawSoundKey)) or rawSoundKey
     local globalDB = (_G.DynamicSuiteDB and type(_G.DynamicSuiteDB.global) == "table") and _G.DynamicSuiteDB.global or nil
     local pos = (g and type(g.toastPos) == "table" and g.toastPos)
         or (g and type(g.hudPositions) == "table" and type(g.hudPositions.TOAST) == "table" and g.hudPositions.TOAST)
@@ -1020,6 +1036,7 @@ function DynamicSuite.GetSharedToastStyle(toastKind)
         infoDuration   = infoDur,
         toastKind      = kind,
         soundEnabled   = soundEnabled,
+        soundKey       = soundKey,
         pos            = pos,
         bgR            = bgR,
         bgG            = bgG,
@@ -1031,19 +1048,102 @@ function DynamicSuite.GetSharedToastStyle(toastKind)
 end
 addonTable.GetSharedToastStyle = DynamicSuite.GetSharedToastStyle
 
-function DynamicSuite.PlaySharedToastSound()
+function DynamicSuite.IsModuleToastEnabled(moduleKey)
+    local st = DynamicSuite.GetSharedToastStyle()
+    if st and st.enabled == false then
+        return false
+    end
+    if type(moduleKey) == "string" and moduleKey ~= "" then
+        local g = EnsureSuiteGlobal()
+        if g and type(g.toastModuleEnabled) == "table" and g.toastModuleEnabled[moduleKey] == false then
+            return false
+        end
+    end
+    return true
+end
+addonTable.IsModuleToastEnabled = DynamicSuite.IsModuleToastEnabled
+
+function DynamicSuite.PlaySuiteSound(arg1, arg2, arg3)
+    local soundKey, outChannel, fallbackKey
+    if arg1 == DynamicSuite then
+        soundKey, outChannel, fallbackKey = arg2, arg3, nil
+    else
+        soundKey, outChannel, fallbackKey = arg1, arg2, arg3
+    end
+    if not soundKey or soundKey == "" or soundKey == "NONE" then
+        return false, nil
+    end
+    local outChan = outChannel or "Master"
+    if outChan ~= "Master" and outChan ~= "SFX" and outChan ~= "Dialog" then
+        outChan = "Master"
+    end
+    local choice = DynamicSuite.ResolveSoundChoice and select(1, DynamicSuite:ResolveSoundChoice(soundKey, fallbackKey or "BLIZZ_BNET_TOAST")) or nil
+    if not choice then
+        return false, nil
+    end
+
+    local unmutedFid = nil
+    if choice.fileDataID and (choice.fileDataID == 567482 or choice.fileDataID == 567421) and type(_G.UnmuteSoundFile) == "function" then
+        unmutedFid = choice.fileDataID
+        pcall(_G.UnmuteSoundFile, unmutedFid)
+    end
+
+    local played = false
+    if type(choice.soundKit) == "number" then
+        if type(_G.PlaySound) == "function" then
+            local okK, willPlay = pcall(_G.PlaySound, choice.soundKit, outChan)
+            played = (okK and willPlay ~= false)
+        end
+        if not played and type(choice.fileDataID) == "number" and type(_G.PlaySoundFile) == "function" then
+            local okF, willPlay = pcall(_G.PlaySoundFile, choice.fileDataID, outChan)
+            played = (okF and willPlay ~= false)
+        end
+    elseif type(choice.fileDataID) == "number" or type(choice.path) == "number" then
+        local fid = choice.fileDataID or choice.path
+        if type(_G.PlaySoundFile) == "function" then
+            local okF, willPlay = pcall(_G.PlaySoundFile, fid, outChan)
+            played = (okF and willPlay ~= false)
+        end
+    elseif type(choice.path) == "string" and choice.path ~= "" then
+        if type(_G.PlaySoundFile) == "function" then
+            local okF, willPlay = pcall(_G.PlaySoundFile, choice.path, outChan)
+            played = (okF and willPlay ~= false)
+        end
+    end
+
+    if unmutedFid and _G.C_Timer and type(_G.C_Timer.After) == "function" then
+        _G.C_Timer.After(0.25, function()
+            if _G.DynamicChat and type(_G.DynamicChat.ApplyWhisperDefaultSoundMuteState) == "function" then
+                pcall(_G.DynamicChat.ApplyWhisperDefaultSoundMuteState, _G.DynamicChat)
+            end
+        end)
+    end
+
+    return played, choice
+end
+addonTable.PlaySuiteSound = DynamicSuite.PlaySuiteSound
+
+function DynamicSuite.PlaySharedToastSound(moduleKey, soundOverrideKey)
     local st = DynamicSuite.GetSharedToastStyle()
     if not st.soundEnabled then return end
     local now = (type(_G.GetTime) == "function") and _G.GetTime() or 0
     if (now - lastSharedToastSoundAt) < 0.5 then return end
     lastSharedToastSoundAt = now
-    if type(_G.PlaySound) == "function" then
-        local sk = _G.SOUNDKIT
-        local kitID = (sk and sk.UI_BNET_TOAST) or 18019
-        pcall(_G.PlaySound, kitID, "Master")
-    end
+    local g = EnsureSuiteGlobal()
+    local chosenKey = (type(soundOverrideKey) == "string" and soundOverrideKey ~= "" and soundOverrideKey)
+        or (g and type(g.toastModuleSounds) == "table" and moduleKey and g.toastModuleSounds[moduleKey])
+        or st.soundKey
+        or "BLIZZ_BNET_TOAST"
+    DynamicSuite.PlaySuiteSound(chosenKey, "Master", "BLIZZ_BNET_TOAST")
 end
 addonTable.PlaySharedToastSound = DynamicSuite.PlaySharedToastSound
+
+function DynamicSuite.PreviewToastSound(soundKey)
+    local st = DynamicSuite.GetSharedToastStyle()
+    local chosen = (type(soundKey) == "string" and soundKey ~= "" and soundKey) or (st and st.soundKey) or "BLIZZ_BNET_TOAST"
+    DynamicSuite.PlaySuiteSound(chosen, "Master", "BLIZZ_BNET_TOAST")
+end
+addonTable.PreviewToastSound = DynamicSuite.PreviewToastSound
 
 function DynamicSuite.FormatTooltipCommand(cmdText, actionText, cmdHex)
     local hex = (type(cmdHex) == "string" and cmdHex:gsub("^|cFF", ""):gsub("^|c", ""):gsub("^#", "")) or "34D399"
@@ -2789,6 +2889,16 @@ function DynamicSuite.ShowSharedToast(frame, showOpts)
     if _G.InCombatLockdown and _G.InCombatLockdown() then return false end
 
     showOpts = type(showOpts) == "table" and showOpts or {}
+    local isPreview = (showOpts.isPreview == true)
+    if not isPreview then
+        local preSt = DynamicSuite.GetSharedToastStyle(showOpts.toastKind or frame._dsToastKind)
+        if preSt and preSt.enabled == false then
+            return false
+        end
+        if showOpts.moduleKey and not DynamicSuite.IsModuleToastEnabled(showOpts.moduleKey) then
+            return false
+        end
+    end
     if showOpts.title ~= nil and frame.title then
         frame.title:SetText(showOpts.title)
     end
@@ -2817,7 +2927,7 @@ function DynamicSuite.ShowSharedToast(frame, showOpts)
     DynamicSuite.RestackAllToasts()
 
     if showOpts.playSound == true then
-        DynamicSuite.PlaySharedToastSound()
+        DynamicSuite.PlaySharedToastSound(showOpts.moduleKey, showOpts.soundKey)
     end
 
     local useFade
@@ -6352,6 +6462,7 @@ end
 --------------------------------------------------------------------------------
 -- Shared Media Discovery Hub (LibSharedMedia-3.0, DBM, BigWigs, WeakAuras, ElvUI)
 --------------------------------------------------------------------------------
+do
 local function IsSafeMediaVal(v)
     if v == nil then return false end
     if issecretvalue and issecretvalue(v) then return false end
@@ -6398,11 +6509,40 @@ local function BuildBlizzardSoundsTable()
     }
 end
 
+local LEGACY_SOUND_KEY_ALIASES = {
+    ["DS:READY_CHIME"]        = "DC_CHIME_FOURTH",
+    ["ds:ready_chime"]        = "DC_CHIME_FOURTH",
+    ["READY_CHIME"]           = "DC_CHIME_FOURTH",
+    ["ready_chime"]           = "DC_CHIME_FOURTH",
+    ["BLIZZ:TELL_MESSAGE"]    = "BLIZZ_BNET_TOAST",
+    ["blizz:tell_message"]    = "BLIZZ_BNET_TOAST",
+    ["BLIZZ:BNET_TOAST"]      = "BLIZZ_BNET_TOAST",
+    ["blizz:bnet_toast"]      = "BLIZZ_BNET_TOAST",
+    ["DC_MENTION_WARM"]       = "DC_CHIME_CASCADE",
+    ["dc_mention_warm"]       = "DC_CHIME_CASCADE",
+    ["BLIZZARD_RAID_WARNING"] = "BLIZZ_RAID_WARNING",
+    ["blizzard_raid_warning"] = "BLIZZ_RAID_WARNING",
+    ["DS_BLOOM"]              = "DC_CHIME_BLOOM",
+    ["ds_bloom"]              = "DC_CHIME_BLOOM",
+    ["ds_bloom.ogg"]          = "DC_CHIME_BLOOM",
+}
+
+function DynamicSuite.NormalizeSoundKey(arg1, arg2)
+    local key = (arg1 == DynamicSuite) and arg2 or arg1
+    if type(key) ~= "string" or key == "" then
+        return key
+    end
+    return LEGACY_SOUND_KEY_ALIASES[key] or LEGACY_SOUND_KEY_ALIASES[key:lower()] or key
+end
+addonTable.NormalizeSoundKey = DynamicSuite.NormalizeSoundKey
+
 local mediaRegistry = {
     scannedOnce = false,
-    sounds = { builtin = {}, blizzard = {}, external = {}, byKey = {} },
+    sounds = { builtin = {}, custom = {}, blizzard = {}, external = {}, byKey = {} },
     fonts  = { external = {}, byKey = {} },
 }
+DynamicSuite.SoundRegistry = mediaRegistry.sounds
+addonTable.SoundRegistry   = mediaRegistry.sounds
 
 local function GetLSMInstance()
     if type(_G.LibStub) == "function" or (type(_G.LibStub) == "table") then
@@ -6664,34 +6804,97 @@ local function BuildSuiteChimesTable()
     return out
 end
 
+local function IsValidCustomSoundAudioPath(path)
+    if type(path) ~= "string" or not IsSafeMediaVal(path) or path == "" then
+        return false
+    end
+    local low = path:lower()
+    if low:match("%.wav$") ~= nil then
+        return false
+    end
+    return (low:match("%.ogg$") ~= nil) or (low:match("%.mp3$") ~= nil)
+end
+
+local function CollectCustomUserSounds()
+    local out = {}
+    local seen = {}
+    local dcDB = _G.DynamicChatDB
+    local list = (type(dcDB) == "table" and type(dcDB.customSounds) == "table") and dcDB.customSounds or nil
+    if not list then return out end
+    for _, entry in ipairs(list) do
+        if type(entry) == "table" and IsSafeMediaVal(entry.id) and type(entry.id) == "string" and entry.id ~= ""
+            and IsValidCustomSoundAudioPath(entry.path) and not seen[entry.id] then
+            seen[entry.id] = true
+            local lbl = (IsSafeMediaVal(entry.label) and type(entry.label) == "string" and entry.label ~= "") and entry.label or entry.id
+            out[#out + 1] = {
+                value  = entry.id,
+                id     = entry.id,
+                name   = lbl,
+                label  = lbl,
+                path   = entry.path,
+                source = "Custom",
+                group  = "CUSTOM",
+            }
+        end
+    end
+    return out
+end
+
+local function RebuildSoundLookupIndex(sReg)
+    local byKey = {}
+    for _, cDef in ipairs(sReg.builtin) do
+        byKey[cDef.value] = cDef
+    end
+    for _, cuDef in ipairs(sReg.custom) do
+        byKey[cuDef.value] = cuDef
+    end
+    for _, bDef in ipairs(sReg.blizzard) do
+        byKey[bDef.value] = bDef
+    end
+    for _, ext in ipairs(sReg.external) do
+        byKey[ext.value] = ext
+        if ext.name and not byKey[ext.name] then
+            byKey[ext.name] = ext
+        end
+    end
+    sReg.byKey = byKey
+end
+
+local function SyncCustomSoundsInRegistry(sReg)
+    if type(sReg) ~= "table" then return end
+    if type(sReg.builtin) ~= "table" or #sReg.builtin == 0 then
+        sReg.builtin = BuildSuiteChimesTable()
+    end
+    if type(sReg.blizzard) ~= "table" or #sReg.blizzard == 0 then
+        sReg.blizzard = BuildBlizzardSoundsTable()
+    end
+    if type(sReg.external) ~= "table" then
+        sReg.external = {}
+    end
+    sReg.custom = CollectCustomUserSounds()
+    RebuildSoundLookupIndex(sReg)
+end
+
+SyncCustomSoundsInRegistry(mediaRegistry.sounds)
+
 function DynamicSuite:ScanExternalMedia(force)
     if mediaRegistry.scannedOnce and not force then
+        SyncCustomSoundsInRegistry(mediaRegistry.sounds)
         return mediaRegistry
     end
 
-    -- Sounds (never register .wav files with LibSharedMedia-3.0; Blizzard built-ins + external LSM/DBM/EXBOSS/BigWigs/WeakAuras/ElvUI)
-    local sReg = { builtin = {}, blizzard = {}, external = {}, byKey = {} }
+    -- Sounds (never register .wav files with LibSharedMedia-3.0; 10 bundled chimes + custom + Blizzard built-ins + external LSM/DBM/EXBOSS/BigWigs/WeakAuras/ElvUI)
+    local sReg = mediaRegistry.sounds
     local skipSoundNames = {}
     local skipSoundPaths = {}
 
-    for _, cDef in ipairs(BuildSuiteChimesTable()) do
-        table.insert(sReg.builtin, cDef)
-        sReg.byKey[cDef.value] = cDef
-    end
-
-    for _, bDef in ipairs(BuildBlizzardSoundsTable()) do
-        table.insert(sReg.blizzard, bDef)
-        sReg.byKey[bDef.value] = bDef
-    end
-
+    sReg.builtin  = BuildSuiteChimesTable()
+    sReg.blizzard = BuildBlizzardSoundsTable()
+    sReg.custom   = CollectCustomUserSounds()
     sReg.external = ScanMediaKind("sound", skipSoundNames, skipSoundPaths)
-    for _, ext in ipairs(sReg.external) do
-        sReg.byKey[ext.value] = ext
-        if ext.name and not sReg.byKey[ext.name] then
-            sReg.byKey[ext.name] = ext
-        end
-    end
-    mediaRegistry.sounds = sReg
+    RebuildSoundLookupIndex(sReg)
+    DynamicSuite.SoundRegistry = sReg
+    addonTable.SoundRegistry   = sReg
 
     -- Fonts
     local fReg = { external = {}, byKey = {} }
@@ -6718,9 +6921,106 @@ end
 function DynamicSuite:GetSharedSounds(force)
     if force or not mediaRegistry.scannedOnce then
         self:ScanExternalMedia(force)
+    else
+        SyncCustomSoundsInRegistry(mediaRegistry.sounds)
     end
     return mediaRegistry.sounds
 end
+
+function DynamicSuite.GetAvailableSounds(arg1, arg2)
+    local opts = (arg1 == DynamicSuite) and arg2 or arg1
+    opts = (type(opts) == "table") and opts or {}
+    local doForce = (opts.force ~= false)
+    local sReg = DynamicSuite:GetSharedSounds(doForce)
+    local list = {}
+
+    if opts.includeNone == true then
+        list[#list + 1] = {
+            value  = "NONE",
+            label  = opts.noneLabel or "None (Muted)",
+            group  = "NONE",
+            source = "Muted",
+        }
+    end
+
+    list[#list + 1] = { isHeader = true, label = "DYNAMICSUITE CHIMES", group = "BUILTIN" }
+    for _, cDef in ipairs(sReg.builtin or {}) do
+        list[#list + 1] = {
+            value  = cDef.value,
+            name   = cDef.name,
+            label  = cDef.label,
+            path   = cDef.path,
+            source = cDef.source or "DynamicSuite",
+            group  = "BUILTIN",
+        }
+    end
+
+    if type(sReg.custom) == "table" and #sReg.custom > 0 then
+        list[#list + 1] = { isHeader = true, label = "CUSTOM SOUNDS", group = "CUSTOM" }
+        for _, cuDef in ipairs(sReg.custom) do
+            list[#list + 1] = {
+                value  = cuDef.value,
+                name   = cuDef.name,
+                label  = cuDef.label,
+                path   = cuDef.path,
+                source = cuDef.source or "Custom",
+                group  = "CUSTOM",
+            }
+        end
+    end
+
+    list[#list + 1] = { isHeader = true, label = "BLIZZARD SOUNDS", group = "BLIZZARD" }
+    for _, bDef in ipairs(sReg.blizzard or {}) do
+        list[#list + 1] = {
+            value      = bDef.value,
+            label      = bDef.label,
+            soundKit   = bDef.soundKit,
+            fileDataID = bDef.fileDataID,
+            source     = bDef.source or "Blizzard",
+            group      = "BLIZZARD",
+        }
+    end
+
+    if type(sReg.external) == "table" and #sReg.external > 0 then
+        list[#list + 1] = { isHeader = true, label = "SHARED MEDIA", group = "EXTERNAL" }
+        for _, ext in ipairs(sReg.external) do
+            list[#list + 1] = {
+                value      = ext.value,
+                name       = ext.name,
+                label      = ext.label or ext.name or ext.value,
+                path       = ext.path,
+                fileDataID = ext.fileDataID,
+                source     = ext.source or "SharedMedia",
+                group      = "EXTERNAL",
+            }
+        end
+    end
+
+    return list
+end
+addonTable.GetAvailableSounds = DynamicSuite.GetAvailableSounds
+
+function DynamicSuite.GetSoundLabel(arg1, arg2, arg3)
+    local soundKey, fallbackKey
+    if arg1 == DynamicSuite then
+        soundKey, fallbackKey = arg2, arg3
+    else
+        soundKey, fallbackKey = arg1, arg2
+    end
+    if soundKey == "NONE" then
+        return "None (Muted)"
+    end
+    local choice, isFb = DynamicSuite:ResolveSoundChoice(soundKey, fallbackKey or "BLIZZ_BNET_TOAST")
+    if choice then
+        local lbl = choice.label or choice.name or tostring(soundKey)
+        if isFb then
+            return lbl .. " (Fallback)"
+        end
+        return lbl
+    end
+    return "Blizzard Battle.net"
+end
+addonTable.GetSoundLabel = DynamicSuite.GetSoundLabel
 
 function DynamicSuite:GetSharedFonts(force)
     if force or not mediaRegistry.scannedOnce then
@@ -6733,21 +7033,27 @@ function DynamicSuite:ResolveSoundChoice(soundKey, fallbackKey)
     if not soundKey or soundKey == "" or soundKey == "NONE" then
         return nil, false
     end
+    local normKey = DynamicSuite.NormalizeSoundKey(soundKey)
+    SyncCustomSoundsInRegistry(mediaRegistry.sounds)
+    local hit = mediaRegistry.sounds.byKey[normKey]
+    if hit then
+        return hit, false
+    end
     local sReg = self:GetSharedSounds(false)
-    local hit = sReg.byKey[soundKey]
+    hit = sReg.byKey[normKey]
     if not hit then
         -- Try one fresh scan in case an addon loaded on demand
         sReg = self:GetSharedSounds(true)
-        hit = sReg.byKey[soundKey]
+        hit = sReg.byKey[normKey]
     end
-    if not hit and type(soundKey) == "string" then
-        local stripped = soundKey:gsub("^LSM:", ""):gsub("^DBM:", ""):gsub("^BW:", ""):gsub("^WA:", ""):gsub("^ELV:", ""):gsub("^EXBOSS:", "")
+    if not hit and type(normKey) == "string" then
+        local stripped = normKey:gsub("^LSM:", ""):gsub("^DBM:", ""):gsub("^BW:", ""):gsub("^WA:", ""):gsub("^ELV:", ""):gsub("^EXBOSS:", "")
         hit = sReg.byKey[stripped]
     end
-    if not hit and LooksLikeMediaPath(soundKey) then
+    if not hit and LooksLikeMediaPath(normKey) then
         -- Check whether the direct path is from a known loaded external source or still registered
         for _, ext in ipairs(sReg.external) do
-            if ext.path == soundKey then
+            if ext.path == normKey then
                 hit = ext
                 break
             end
@@ -6756,8 +7062,9 @@ function DynamicSuite:ResolveSoundChoice(soundKey, fallbackKey)
     if hit then
         return hit, false
     end
-    -- Safe Fallback to Blizzard Raid Warning when a saved external sound is unavailable
-    local fb = sReg.byKey[fallbackKey or "BLIZZ_RAID_WARNING"] or sReg.blizzard[1]
+    -- Safe Fallback to Blizzard Raid Warning (or caller fallback) when a saved external sound is unavailable
+    local normFb = DynamicSuite.NormalizeSoundKey(fallbackKey or "BLIZZ_RAID_WARNING")
+    local fb = sReg.byKey[normFb] or sReg.blizzard[1]
     return fb, true
 end
 
@@ -6780,6 +7087,7 @@ addonTable.GetSharedSounds   = function(force) return DynamicSuite:GetSharedSoun
 addonTable.GetSharedFonts    = function(force) return DynamicSuite:GetSharedFonts(force) end
 addonTable.ResolveSoundChoice = function(key, fb) return DynamicSuite:ResolveSoundChoice(key, fb) end
 addonTable.ResolveFontChoice  = function(key) return DynamicSuite:ResolveFontChoice(key) end
+end
 
 --------------------------------------------------------------------------------
 -- Extensible Module Registration & Suite Reset Engine
@@ -7894,8 +8202,8 @@ local BUILTIN_SEARCH_SEED = {
       keywords = "auto-skip gossip quest turn-in accept dialogue npc talk delve interact" },
     { moduleKey = "prep", category = "BAGS_QOL", tabIndex = 3, tabLabel = "World & Survival QoL",
       title = "Hide Talking Head & Skip Cutscenes",
-      desc = "Automatically skip movies and cinematics and suppress the Talking Head popup. Hold Shift to watch a cutscene without skipping.",
-      keywords = "hide talking head skip seen cutscenes movies cinematics video popup mute" },
+      desc = "Suppress Talking Head popups and choose Seen Only (watches new story movies once, skips repeats, and leaves unseen open-world in-engine cutscenes untouched) or Skip All, with a Clear Seen History reset. Hold Shift to watch without skipping.",
+      keywords = "hide talking head skip seen only skip all cutscenes movies cinematics video popup mute clear seen history" },
     { moduleKey = "prep", category = "COMBAT", tabIndex = 3, tabLabel = "World & Survival QoL",
       title = "Smart Auto-Accept Resurrection",
       desc = "Automatically accept resurrections out of combat (or all non-hearthstone combat battle-rezzes).",
@@ -7941,16 +8249,16 @@ local BUILTIN_SEARCH_SEED = {
     -- DYNAMICTALENT ("talent") - Talent Loadouts, Raid/M+/PvP/Zone Binds & Group Order
     -- ========================================================================
     { moduleKey = "talent", category = "COMBAT", tabIndex = 1, tabLabel = "Settings & Binds",
-      title = "Talent Loadouts & Binds", highlightTitle = "Open Loadout Manager", openManager = true,
-      desc = "Manage per-spec talent strings, Hero Talent badges, and Raid/M+/PvP/Zone swap rules in the Pop-Out Manager.",
+      title = "Talent Loadouts & Binds", highlightTitle = "Edit & Binds", openManager = true,
+      desc = "Manage per-spec talent strings, Hero Talent badges, and Raid/M+/PvP/Zone swap rules in the unified Loadouts & Edit & Binds dock.",
       keywords = "talent loadout bind boss raid mythic+ lfr normal heroic mythic delves outdoor import wcl northern sky blizzard string hero /dt" },
     { moduleKey = "talent", category = "COMBAT", tabIndex = 1, tabLabel = "Settings & Binds",
-      title = "Talent Export String", highlightTitle = "Open Loadout Manager", openManager = true,
-      desc = "Paste Warcraft Logs, Northern Sky, or Blizzard strings, or capture your active talent tree.",
+      title = "Talent Export String", highlightTitle = "Edit & Binds", openManager = true,
+      desc = "Paste Warcraft Logs, Northern Sky, or Blizzard strings, or capture your active talent tree in the Edit & Binds dock.",
       keywords = "talent string export import paste copy wcl warcraft logs northern sky ns blizzard /dt" },
     { moduleKey = "talent", category = "COMBAT", tabIndex = 1, tabLabel = "Settings & Binds",
-      title = "PvP Talent Binds", highlightTitle = "Open Loadout Manager", subMode = "PVP", openManager = true,
-      desc = "Bind builds to All PvP, Arena, Battlegrounds, or War Mode.",
+      title = "PvP Talent Binds", highlightTitle = "Edit & Binds", subMode = "PVP", openManager = true,
+      desc = "Bind builds to All PvP, Arena, Battlegrounds, or War Mode inside the Edit & Binds dock.",
       keywords = "pvp arena battlegrounds bg blitz solo shuffle war mode outdoor pvp talent binds /dt" },
     { moduleKey = "talent", category = "COMBAT", tabIndex = 1, tabLabel = "Settings & Binds",
       title = "Enable DynamicTalent Module", highlightTitle = "Enable DynamicTalent Module",
@@ -8065,9 +8373,9 @@ local BUILTIN_SEARCH_SEED = {
       desc = "Automatically slot your Mythic+ Keystone from your bags the moment you open the Challenger's Pedestal.",
       keywords = "auto-insert mythic+ keystone slot pedestal font of power m+ key" },
     { moduleKey = "group", category = "GROUP_CHAT", tabIndex = 3, tabLabel = "Party & Keystone Automation",
-      title = "Instant One-Click Sign-Up",
-      desc = "Skip the role-confirmation dialog when clicking a Premade LFG group (hold Shift/Alt to type a note).",
-      keywords = "instant one-click sign-up dialog skip lfg apply" },
+      title = "Quick Sign-Up (Cursor Snap)",
+      desc = "Opens the Premade Group Sign-Up box on click, fills your role and note, and snaps the Sign Up button under your cursor for a clean confirm click (hold Shift or Alt to edit manually).",
+      keywords = "quick sign-up cursor snap instant one-click 1-click dialog lfg apply" },
     { moduleKey = "group", category = "GROUP_CHAT", tabIndex = 3, tabLabel = "Party & Keystone Automation",
       title = "Auto-Select Active Specialisation Role on Sign-Up",
       desc = "Automatically tick Tank, Healer, or Damage in the LFG Sign-Up dialog based on your current spec.",
@@ -13274,7 +13582,9 @@ do
                 "syncThemeToHuds", "layoutSyncScope", "toastEnabled", "toastMode",
                 "toastBorderStyle", "toastDisplayMode", "toastScale", "toastAlpha",
                 "toastOpacity", "toastActionDuration", "toastInfoDuration",
-                "toastSoundEnabled", "hudSnapMode", "moduleOrder", "disabledModules",
+                "toastSoundEnabled", "toastSoundKey", "toastModuleEnabled", "toastModuleSounds",
+                "textComfort", "worldPeekEnabled", "showHelpBadges", "railCollapsed",
+                "hudSnapMode", "disabledModules",
                 "showGameMenuSuiteBtn", "showGameMenuHudBtn", "replaceBlizzardAddonList",
                 "showFeatureSpotlights", "desktopWindows",
             },
@@ -13304,6 +13614,19 @@ do
                 toastActionDuration = 12,
                 toastInfoDuration = 5,
                 toastSoundEnabled = false,
+                toastSoundKey = "BLIZZ_BNET_TOAST",
+                toastModuleEnabled = {
+                    DynamicLoad = true,
+                    DynamicTalent = true,
+                    DynamicPrep = true,
+                    DynamicGroup = true,
+                    DynamicChat = true,
+                },
+                toastModuleSounds = {},
+                textComfort = false,
+                worldPeekEnabled = true,
+                showHelpBadges = true,
+                railCollapsed = false,
                 hudSnapMode = "MAGNET",
                 disabledModules = {},
                 showGameMenuSuiteBtn = true,
@@ -13336,7 +13659,7 @@ do
             dbVar = "DynamicMarkerDB",
             allowKeys = {
                 "focusIcon", "iconOrder", "groupScope", "chatAnnounce", "chatChannel",
-                "targetBarVisibility", "targetBarOrientation", "targetBarScale", "targetBarOpacity",
+                "targetBarVisibility", "targetBarOrientation", "targetBarScale", "targetBarOpacity", "targetBarZones",
                 "flareCycleKey", "flareClearKey", "flareOrder", "flareEnabled",
                 "flareBarVisibility", "flareBarOrientation", "flareBarScale", "flareBarOpacity",
                 "hudBorderStyle", "focusClearModifier", "focusTargetMode",
@@ -13357,6 +13680,7 @@ do
                 targetBarOrientation = "HORIZONTAL",
                 targetBarScale = 1.00,
                 targetBarOpacity = 0.95,
+                targetBarZones = { OPEN_WORLD = true, DUNGEONS = true, RAIDS = false, PVP = true, DELVES = true },
                 targetBarPoint = "CENTER",
                 targetBarRelPoint = "CENTER",
                 targetBarX = 0,
@@ -13458,7 +13782,7 @@ do
                 "barCompactMode", "barFadeMode", "activeBarPreset", "paperdollAuditEnabled",
                 "segmentOrder", "segments", "omniFolio", "autoQuestGossip",
                 "autoConfirmInstanceGossip", "autoSinglePlayerChoice", "oneClickCatalyst",
-                "autoAcceptSummon", "cinematicMode", "autoRezMode", "autoReleaseMode",
+                "autoAcceptSummon", "cinematicMode", "cutsceneSkipMode", "autoRezMode", "autoReleaseMode",
                 "healMacroOrder", "autoHealMacroEnabled", "mageFoodRestockEnabled",
                 "mageFoodRestockScope", "mageFoodMinThreshold", "mageFoodLeaveTarget",
                 "drinkMacroMode", "drinkMacroAllowBuffFood", "drinkMacroRecupFallback",
@@ -13497,6 +13821,7 @@ do
                 oneClickCatalyst = true,
                 autoAcceptSummon = false,
                 cinematicMode = "BOTH",
+                cutsceneSkipMode = "SEEN_ONLY",
                 autoRezMode = "OUT_OF_COMBAT",
                 autoReleaseMode = "WIPE_AND_CTRL",
                 healMacroOrder = "STONE_FIRST",
@@ -13673,7 +13998,7 @@ do
                 "enabled", "replaceQuests", "replaceGossip", "enableNumberHotkeys",
                 "enableSpaceConfirm", "shiftBypassNative", "hideInCombat", "frameScale",
                 "backdropAlpha", "fontSize", "borderStyle", "showTypeBadge",
-                "showRewardTooltips", "playCompleteChime",
+                "showRewardTooltips", "playCompleteChime", "completeChimeSound",
             },
             hudKeys = { "pos" },
             reloadKeys = {},
@@ -13692,6 +14017,7 @@ do
                 showTypeBadge = true,
                 showRewardTooltips = true,
                 playCompleteChime = true,
+                completeChimeSound = "DC_CHIME_BLOOM",
                 pos = { point = "CENTER", relPoint = "CENTER", x = 0, y = -90 },
             },
         },
@@ -13775,7 +14101,7 @@ do
                 "rememberRecent", "recentLimit", "historyLimit", "openInterval",
                 "keepFreeBagSlots", "protectUnreadText", "collectGoldWhenBagsFull",
                 "ahIncludeAllNonCodGold", "deleteEmptyLetters", "deleteEmptySystemMail",
-                "printBatchSummary", "playFinishSound", "altClickAttach",
+                "printBatchSummary", "playFinishSound", "finishSoundKey", "altClickAttach",
                 "autoFillSubject", "clearAfterSend", "autoOpenBagsAtMail",
                 "showQuickAttachBar", "showQuickGoldBar", "showPendingAltBadge",
                 "restoreLastRecipient", "shiftClickInboxLoot", "warnExpiringMail",
@@ -13802,6 +14128,7 @@ do
                 deleteEmptySystemMail = false,
                 printBatchSummary = true,
                 playFinishSound = true,
+                finishSoundKey = "DC_CHIME_SPARK",
                 altClickAttach = true,
                 autoFillSubject = true,
                 clearAfterSend = true,
@@ -14391,7 +14718,7 @@ do
         if appliedSet.suite then
             local g = EnsureSuiteGlobal()
             if type(_G.DynamicLoadDB) == "table" then
-                for _, k in ipairs({ "surfaceTheme", "accentKey", "customAccent", "fontKey", "fontFamily", "pillFillAlpha", "recentColors", "moduleOrder", "layoutSyncScope", "toastScale", "toastAlpha", "toastOpacity", "toastActionDuration", "toastInfoDuration", "toastSoundEnabled", "toastDisplayMode" }) do
+                for _, k in ipairs({ "surfaceTheme", "accentKey", "customAccent", "fontKey", "fontFamily", "pillFillAlpha", "recentColors", "layoutSyncScope", "toastScale", "toastAlpha", "toastOpacity", "toastActionDuration", "toastInfoDuration", "toastSoundEnabled", "toastSoundKey", "toastModuleEnabled", "toastModuleSounds", "textComfort", "worldPeekEnabled", "showHelpBadges", "toastDisplayMode" }) do
                     if g[k] ~= nil then
                         _G.DynamicLoadDB[k] = DeepCopyClean(g[k])
                     end
@@ -15387,7 +15714,15 @@ addonTable.HasConfiguredExternalMedia = function()
             or k:find("^WA:") ~= nil or k:find("^ELV:") ~= nil or k:find("^EXBOSS:") ~= nil
             or k:find("^EUI_") ~= nil
     end
-    return IsExtKey(g.fontFamily) or IsExtKey(g.toastSound)
+    if IsExtKey(g.fontFamily) or IsExtKey(g.toastSound) or IsExtKey(g.toastSoundKey) then return true end
+    if type(_G.DynamicDialogueDB) == "table" and IsExtKey(_G.DynamicDialogueDB.completeChimeSound) then return true end
+    if type(_G.DynamicMailDB) == "table" and IsExtKey(_G.DynamicMailDB.finishSoundKey) then return true end
+    if type(g.toastModuleSounds) == "table" then
+        for _, sk in pairs(g.toastModuleSounds) do
+            if IsExtKey(sk) then return true end
+        end
+    end
+    return false
 end
 
 suiteEventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)

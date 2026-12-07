@@ -474,7 +474,13 @@ function SoundMgr.ResolveCustomSound(key)
 end
 
 function SoundMgr.IsValidSavedSoundKey(val)
+    if _G.DynamicSuite and type(_G.DynamicSuite.NormalizeSoundKey) == "function" and type(val) == "string" then
+        val = _G.DynamicSuite.NormalizeSoundKey(val)
+    end
     if val == "NONE" or IsBuiltInBlizzardSoundKey(val) or IsBuiltInSuiteChimeKey(val) then
+        return true
+    end
+    if val == "DS:READY_CHIME" or val == "READY_CHIME" or val == "BLIZZ:TELL_MESSAGE" then
         return true
     end
     if SoundMgr.ResolveCustomSound(val) ~= nil then
@@ -10059,6 +10065,11 @@ local function ResolveChannelSound(soundKey)
     if not soundKey or soundKey == "" or soundKey == "NONE" then
         return nil, false
     end
+    local suite = _G.DynamicSuite
+    if suite and type(suite.ResolveSoundChoice) == "function" then
+        local hit, isFb = suite:ResolveSoundChoice(soundKey, "BLIZZ_RAID_WARNING")
+        if hit then return hit, isFb end
+    end
     if type(soundKey) == "string" and (soundKey:match("^ds_") or soundKey:match("^ex_") or soundKey:lower():match("%.wav$")) then
         local fb = BLIZZARD_SOUND_BY_KEY["BLIZZARD_RAID_WARNING"] or BLIZZARD_SOUND_BY_KEY["BLIZZ_RAID_WARNING"] or BuildBlizzardChatSoundList()[1]
         return fb, true
@@ -10072,11 +10083,6 @@ local function ResolveChannelSound(soundKey)
     end
     if IsBuiltInBlizzardSoundKey(soundKey) then
         return BLIZZARD_SOUND_BY_KEY[soundKey], false
-    end
-    local suite = _G.DynamicSuite
-    if suite and type(suite.ResolveSoundChoice) == "function" then
-        local hit, isFb = suite:ResolveSoundChoice(soundKey, "BLIZZ_RAID_WARNING")
-        if hit then return hit, isFb end
     end
     local reg = DynamicChat:ScanExternalSounds(false)
     local hit = reg.byKey and reg.byKey[soundKey]
@@ -10096,6 +10102,10 @@ local function ResolveChannelSound(soundKey)
 end
 
 local function GetSoundOptionsForChannel(_)
+    local suite = _G.DynamicSuite
+    if suite and type(suite.GetAvailableSounds) == "function" then
+        return suite.GetAvailableSounds({ includeNone = true, force = true })
+    end
     local opts = {
         { value = "NONE", label = "None (Muted)" },
     }
@@ -10234,13 +10244,19 @@ function DynamicChat:PlaySoundOptionKey(soundKey, channelKey, isPreview)
         return false
     end
 
+    if not isPreview then
+        self:ApplyWhisperDefaultSoundMuteState()
+    end
+
+    local suite = _G.DynamicSuite
+    if suite and type(suite.PlaySuiteSound) == "function" then
+        local played = suite.PlaySuiteSound(soundKey, outChan, "BLIZZ_RAID_WARNING")
+        return played == true
+    end
+
     local soundDef = ResolveChannelSound(soundKey)
     if not soundDef then
         return false
-    end
-
-    if not isPreview then
-        self:ApplyWhisperDefaultSoundMuteState()
     end
 
     -- Temporarily unmute native Blizzard whisper FID only when explicitly playing Blizzard Whisper / BNet Toast
@@ -10369,6 +10385,10 @@ do
     function SoundMgr.ShowMentionAlertToast(kindLabel, senderName, snippet)
         if not _G.UIParent then return end
         if InCombatLockdown and InCombatLockdown() then return end
+        if _G.DynamicSuite and type(_G.DynamicSuite.IsModuleToastEnabled) == "function" then
+            local okEn, isEn = pcall(_G.DynamicSuite.IsModuleToastEnabled, "DynamicChat")
+            if okEn and isEn == false then return end
+        end
         if not mentionToastFrame then
             local f = CreateFrame("Button", "DynamicChatMentionToast", _G.UIParent, "BackdropTemplate")
             f:SetSize(410, 74)
@@ -10469,10 +10489,8 @@ do
             mentionToastFrame = f
         end
 
-        DynamicChat:ApplyMentionToastVisuals()
         local who = (IsSafeAccessibleValue(senderName) and type(senderName) == "string" and senderName ~= "") and senderName or "Player"
         local safeKind = (IsSafeAccessibleValue(kindLabel) and type(kindLabel) == "string" and kindLabel ~= "") and kindLabel or "Mention"
-        mentionToastFrame.title:SetText("|cFFCBD5E1Dynamic|r|cFFFFFFFFChat|r  |cFF475569|||r  " .. ColorWithAccent(safeKind) .. "  |cFFF8FAFCfrom " .. who .. "|r")
         local cleanSnap = ""
         if IsSafeAccessibleValue(snippet) and type(snippet) == "string" and snippet ~= "" then
             cleanSnap = snippet:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
@@ -10480,7 +10498,27 @@ do
         if #cleanSnap > 68 then
             cleanSnap = cleanSnap:sub(1, 65) .. "..."
         end
-        mentionToastFrame.body:SetText(cleanSnap ~= "" and cleanSnap or "Matched your name or alert keyword in chat.")
+        local bodyText = (cleanSnap ~= "") and cleanSnap or "Matched your name or alert keyword in chat."
+        local titleLine = "|cFFCBD5E1Dynamic|r|cFFFFFFFFChat|r  |cFF475569|||r  " .. ColorWithAccent(safeKind) .. "  |cFFF8FAFCfrom " .. who .. "|r"
+
+        if _G.DynamicSuite and type(_G.DynamicSuite.ShowSharedToast) == "function" then
+            local okShared, resShared = pcall(_G.DynamicSuite.ShowSharedToast, mentionToastFrame, {
+                toastKind = "INFO",
+                moduleKey = "DynamicChat",
+                title = titleLine,
+                subtext = bodyText,
+                icon = ICON_MAIN,
+                autoFade = true,
+                playSound = true,
+            })
+            if okShared and resShared then
+                return
+            end
+        end
+
+        DynamicChat:ApplyMentionToastVisuals()
+        mentionToastFrame.title:SetText(titleLine)
+        mentionToastFrame.body:SetText(bodyText)
         mentionToastFrame.animGroup:Stop()
         mentionToastFrame:SetAlpha(1.0)
         mentionToastFrame:Show()
@@ -10492,7 +10530,7 @@ do
             mentionToastFrame:SetPoint(stPos.point or "TOP", _G.UIParent, stPos.relPoint or stPos.point or "TOP", tonumber(stPos.x) or 0, tonumber(stPos.y) or -140)
         end
         if _G.DynamicSuite and type(_G.DynamicSuite.PlaySharedToastSound) == "function" then
-            pcall(_G.DynamicSuite.PlaySharedToastSound)
+            pcall(_G.DynamicSuite.PlaySharedToastSound, "DynamicChat")
         end
         local dur = tonumber(GetChatSharedToastStyle().duration)
         if dur == nil then dur = 5 end
@@ -10851,6 +10889,10 @@ local function CloseActiveDropdown()
     if railPopoverClickCatcher and railPopoverClickCatcher:IsShown() then
         railPopoverClickCatcher:Hide()
     end
+    local ui = _G.DynamicSuite and _G.DynamicSuite.UI
+    if ui and type(ui.CloseSoundPickerPopover) == "function" then
+        pcall(ui.CloseSoundPickerPopover)
+    end
 end
 DynamicChat.CloseActiveDropdown = CloseActiveDropdown
 
@@ -10880,7 +10922,7 @@ local function CreateObsidianScrollArea(parent)
     track:SetPoint("TOPRIGHT", scrollFrame, "TOPRIGHT", 10, -2)
     track:SetPoint("BOTTOMRIGHT", scrollFrame, "BOTTOMRIGHT", 10, 2)
     track:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
-    track:SetBackdropColor(1, 1, 1, 0.05)
+    track:SetBackdropColor(0.035, 0.039, 0.051, 0.90)
     track:EnableMouse(true)
 
     local thumb = CreateFrame("Button", nil, track, "BackdropTemplate")
@@ -11229,7 +11271,7 @@ local function CreateGroupDrawerCard(parent, drawerKey, titleText, descText, isP
     lbl:SetPoint("CENTER", chevBar, "CENTER", 8, 0)
     lbl:SetJustifyH("CENTER")
     lbl:SetWordWrap(false)
-    lbl:SetText("Sub-Settings (0)")
+    lbl:SetText("Customise (0)")
     chevBar.label = lbl
 
     local chev = chevBar:CreateTexture(nil, "ARTWORK")
@@ -11270,7 +11312,7 @@ local function CreateGroupDrawerCard(parent, drawerKey, titleText, descText, isP
         if _G.GameTooltip and #(card.subCards or {}) > 0 then
             _G.GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
             _G.GameTooltip:ClearLines()
-            _G.GameTooltip:AddLine(titleText or "Sub-Settings", 1, 1, 1)
+            _G.GameTooltip:AddLine(titleText or "Customise", 1, 1, 1)
             _G.GameTooltip:AddLine(FormatTooltipCmd("Left-Click:", "Expand or Collapse Group.", "34D399"), 0.886, 0.910, 0.941)
             _G.GameTooltip:Show()
         end
@@ -11313,7 +11355,7 @@ local function CreateGroupDrawerCard(parent, drawerKey, titleText, descText, isP
         end
 
         chevBar:Show()
-        lbl:SetText(string.format("Sub-Settings (%d)", #visibleSubs))
+        lbl:SetText(string.format("Customise (%d)", #visibleSubs))
         local isOpen = (db.drawerExpanded[drawerKey] == true)
         RefreshBarVisual(chevBar:IsMouseOver())
 
@@ -11672,7 +11714,7 @@ local function EnsureSoundDropdownPopover()
     track:SetPoint("TOPRIGHT", menu, "TOPRIGHT", -3, -34)
     track:SetPoint("BOTTOMRIGHT", menu, "BOTTOMRIGHT", -3, 5)
     track:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
-    track:SetBackdropColor(1, 1, 1, 0.06)
+    track:SetBackdropColor(0.035, 0.039, 0.051, 0.90)
     track:EnableMouse(true)
 
     local thumb = CreateFrame("Button", nil, track, "BackdropTemplate")
@@ -11838,6 +11880,21 @@ end
 
 local function OpenSoundDropdownMenu(ownerBtn, channelKey)
     RegisterDynamicChatPopupClosers()
+    local ui = _G.DynamicSuite and _G.DynamicSuite.UI
+    if ui and type(ui.OpenSoundPickerPopover) == "function" then
+        ui.OpenSoundPickerPopover(ownerBtn, {
+            includeNone = true,
+            fallbackKey = "BLIZZ_RAID_WARNING",
+            getValue    = function() return GetSoundSlotValue(channelKey) end,
+            setValue    = function(val)
+                SetSoundSlotValue(channelKey, val)
+                DynamicChat:ClearActivePreset()
+            end,
+            getOptions  = function() return GetSoundOptionsForChannel(channelKey) end,
+            onPreview   = function(val) DynamicChat:PlaySoundOptionKey(val, channelKey, true) end,
+        })
+        return
+    end
     local menu = EnsureSoundDropdownPopover()
     if activeDropdownMenu == menu and menu:IsShown() and menu.ownerBtn == ownerBtn then
         CloseActiveDropdown()
@@ -11956,9 +12013,9 @@ local function OpenSoundDropdownMenu(ownerBtn, channelKey)
                     selBtn:RegisterForClicks("LeftButtonUp")
 
                     local checkTex = selBtn:CreateTexture(nil, "ARTWORK")
-                    checkTex:SetSize(10, 10)
-                    checkTex:SetPoint("LEFT", selBtn, "LEFT", 7, 0)
-                    checkTex:SetTexture(ICON_CHECK)
+                    checkTex:SetSize(6, 6)
+                    checkTex:SetPoint("LEFT", selBtn, "LEFT", 9, 0)
+                    checkTex:SetColorTexture(1, 1, 1, 1)
                     DisableTexPixelSnap(checkTex)
                     row.checkTex = checkTex
 
@@ -12620,7 +12677,7 @@ do
             track:SetPoint("TOPRIGHT", m, "TOPRIGHT", -5, -38)
             track:SetPoint("BOTTOMRIGHT", m, "BOTTOMRIGHT", -5, 8)
             track:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
-            track:SetBackdropColor(1, 1, 1, 0.06)
+            track:SetBackdropColor(0.035, 0.039, 0.051, 0.90)
             track:EnableMouse(true)
             m.track = track
 
@@ -14723,7 +14780,7 @@ local function RenderChatEmbedded(arg1, arg2)
         local sec3_custom = CreateSectionBox(
             page3,
             "CUSTOM SOUND FILES",
-            "Register your own .ogg or .mp3 audio files for use in any chat or mention sound dropdown.",
+            "Register your own .ogg or .mp3 audio files for use in any DynamicSuite or chat sound picker.",
             root
         )
 
@@ -14854,6 +14911,10 @@ local function RenderChatEmbedded(arg1, arg2)
             csPathBox.editBox:ClearFocus()
             RefreshCustomSoundRows()
             DynamicChat:RefreshConfigUI()
+            local mf = _G.DynamicSuiteMainFrame
+            if mf and mf.themeView and mf.themeView.Refresh then
+                pcall(mf.themeView.Refresh)
+            end
             PrintMsg("Added custom sound: " .. lbl)
         end)
 
@@ -14878,6 +14939,10 @@ local function RenderChatEmbedded(arg1, arg2)
                 EnsureDB()
                 RefreshCustomSoundRows()
                 DynamicChat:RefreshConfigUI()
+                local mf = _G.DynamicSuiteMainFrame
+                if mf and mf.themeView and mf.themeView.Refresh then
+                    pcall(mf.themeView.Refresh)
+                end
             end)
             delBtn:SetPoint("RIGHT", rowCard, "RIGHT", -14, 0)
             local playBtn = CreateAccentActionButton(rowCard, 50, 22, "Play", function()

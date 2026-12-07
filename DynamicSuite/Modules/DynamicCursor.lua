@@ -2036,32 +2036,54 @@ do
             local pct = math.max(0, math.min(1, (cx - left) / w))
             local val = ClampStep(minV + pct * (maxV - minV))
             setFn(val)
+            if wrap.worldPeekLabel and _G.DynamicSuite and _G.DynamicSuite.UI and _G.DynamicSuite.UI.UpdateWorldPeek then
+                _G.DynamicSuite.UI.UpdateWorldPeek(tostring(wrap.worldPeekLabel) .. ": " .. fmtFn(val))
+            end
             wrap:RefreshValue()
         end
 
-        hit:SetScript("OnMouseDown", function(_, btn)
-            if btn == "LeftButton" then
-                dragging = true
-                ApplyCursorX()
-            end
-        end)
-        hit:SetScript("OnMouseUp", function()
-            dragging = false
-            wrap:RefreshValue()
-        end)
-        hit:SetScript("OnEnter", function() wrap:RefreshValue() end)
-        hit:SetScript("OnLeave", function() wrap:RefreshValue() end)
-        hit:SetScript("OnUpdate", function()
+        local function SliderDragUpdate()
             if dragging then
                 if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
                     dragging = false
+                    hit:SetScript("OnUpdate", nil)
+                    if wrap.worldPeekLabel and _G.DynamicSuite and _G.DynamicSuite.UI and _G.DynamicSuite.UI.EndWorldPeek then
+                        _G.DynamicSuite.UI.EndWorldPeek()
+                    end
                     wrap:RefreshValue()
                     return
                 end
                 ApplyCursorX()
             end
+        end
+
+        hit:SetScript("OnMouseDown", function(_, btn)
+            if btn == "LeftButton" then
+                dragging = true
+                if wrap.worldPeekLabel and _G.DynamicSuite and _G.DynamicSuite.UI and _G.DynamicSuite.UI.BeginWorldPeek then
+                    _G.DynamicSuite.UI.BeginWorldPeek(wrap.worldPeekLabel)
+                end
+                ApplyCursorX()
+                hit:SetScript("OnUpdate", SliderDragUpdate)
+            end
         end)
-        hit:SetScript("OnHide", function() dragging = false end)
+        hit:SetScript("OnMouseUp", function()
+            dragging = false
+            hit:SetScript("OnUpdate", nil)
+            if wrap.worldPeekLabel and _G.DynamicSuite and _G.DynamicSuite.UI and _G.DynamicSuite.UI.EndWorldPeek then
+                _G.DynamicSuite.UI.EndWorldPeek()
+            end
+            wrap:RefreshValue()
+        end)
+        hit:SetScript("OnEnter", function() wrap:RefreshValue() end)
+        hit:SetScript("OnLeave", function() wrap:RefreshValue() end)
+        hit:SetScript("OnHide", function()
+            dragging = false
+            hit:SetScript("OnUpdate", nil)
+            if wrap.worldPeekLabel and _G.DynamicSuite and _G.DynamicSuite.UI and _G.DynamicSuite.UI.EndWorldPeek then
+                _G.DynamicSuite.UI.EndWorldPeek()
+            end
+        end)
         hit:SetScript("OnMouseWheel", function(_, delta)
             local val = ClampStep((tonumber(getFn()) or minV) + delta * (stepV or 1))
             setFn(val)
@@ -2097,6 +2119,14 @@ do
             b.offBar:SetColorTexture(0.973, 0.443, 0.443, 1)
             b.offBar:Hide()
             b.opt = opt
+            b:SetScript("OnEnter", function(selfBtn)
+                local ar, ag, ab = GetSuiteAccent()
+                SetBackdropSolid(selfBtn, { 0.11, 0.13, 0.17, 0.98 }, { ar, ag, ab, 0.72 }, 1)
+                selfBtn.lbl:SetTextColor(1, 1, 1, 1)
+            end)
+            b:SetScript("OnLeave", function()
+                holder:RefreshValue()
+            end)
             b:SetScript("OnClick", function()
                 setFn(opt.value)
                 holder:RefreshValue()
@@ -2107,6 +2137,7 @@ do
         function holder:RefreshValue()
             local cur = getFn()
             local ar, ag, ab = GetSuiteAccent()
+            local fillAlpha = (_G.DynamicSuiteDB and _G.DynamicSuiteDB.global and _G.DynamicSuiteDB.global.pillFillAlpha) or 0.42
             for _, b in ipairs(btns) do
                 local sel = (b.opt.value == cur)
                 local up = tostring(b.opt.label or ""):upper()
@@ -2116,7 +2147,7 @@ do
                     b.lbl:SetTextColor(0.886, 0.910, 0.941, 1)
                     b.offBar:Show()
                 elseif sel then
-                    SetBackdropSolid(b, { ar * 0.42, ag * 0.42, ab * 0.42, 0.98 }, { ar, ag, ab, 0.95 }, 1)
+                    SetBackdropSolid(b, { ar * fillAlpha, ag * fillAlpha, ab * fillAlpha, 0.98 }, { ar, ag, ab, 0.95 }, 1)
                     b.lbl:SetTextColor(1, 1, 1, 1)
                     b.offBar:Hide()
                 else
@@ -2479,7 +2510,7 @@ do
         local chevLabel = chevBar:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         SetSafeFont(chevLabel, 11, "")
         chevLabel:SetPoint("CENTER", chevBar, "CENTER", 8, 0)
-        chevLabel:SetText("Sub-Settings (0)")
+        chevLabel:SetText("Customise (0)")
         chevBar.label = chevLabel
 
         local chevTex = chevBar:CreateTexture(nil, "ARTWORK")
@@ -2493,7 +2524,7 @@ do
             local db = EnsureDB()
             db.drawerExpanded = db.drawerExpanded or {}
             if db.drawerExpanded[drawerKey] == nil then
-                return true
+                return false
             end
             return db.drawerExpanded[drawerKey] == true
         end
@@ -2567,7 +2598,7 @@ do
             end
 
             local expanded = IsExpanded()
-            chevLabel:SetText(string.format("Sub-Settings (%d)", #visRows))
+            chevLabel:SetText(string.format("Customise (%d)", #visRows))
             chevBar:Show()
             RefreshChevBarVisual(chevBar:IsMouseOver())
 
@@ -2977,6 +3008,7 @@ do
             local s = CreateTrue4pxSlider(r, 256, minV, maxV, stepV, fmtFn, getFn, function(v)
                 setFn(v); SyncAllEngines()
             end)
+            s.worldPeekLabel = title
             r:BindRight(s)
             sec.rows[#sec.rows + 1] = r
             refreshables[#refreshables + 1] = s
@@ -3101,6 +3133,10 @@ do
         -- TAB 1: Ring & Trail
         -- ====================================================================
         local secPresets = AddSection(1, "QUICK PRESETS", "Apply a ready-made setup in one click, or fine-tune every option below.")
+        if _G.DynamicSuite and _G.DynamicSuite.UI and _G.DynamicSuite.UI.CreateSectionHelpBadge then
+            local cBadge = _G.DynamicSuite.UI.CreateSectionHelpBadge(secPresets, "cursor_ring")
+            cBadge:SetPoint("TOPRIGHT", secPresets, "TOPRIGHT", -14, -12)
+        end
         local presetCard = CreateFrame("Frame", nil, secPresets, "BackdropTemplate")
         presetCard:SetHeight(46)
         SetBackdropSolid(presetCard, { 0.055, 0.063, 0.082, 0.96 }, { 0.145, 0.165, 0.212, 0.95 }, 1)
@@ -3258,7 +3294,7 @@ do
            function() return EnsureDB().ringClickPulseCustomHex or "38BDF8" end, function(h) EnsureDB().ringClickPulseCustomHex = h end,
            "Click-Pulse Custom Colour", GetBaseRingRGB)
 
-        local secTrail = AddSection(1, "POOLED CURSOR TRAIL", "Draws a smooth, lightweight fading trail behind your mouse movement.")
+        local secTrail = AddSection(1, "CURSOR TRAIL", "Draws a smooth, lightweight fading trail behind your mouse movement.")
         local grpTrail = AddGroupCard(secTrail, "trailCore", "Enable Cursor Trail", "Draws a smooth fading trail behind mouse movement (Off by default).",
             function() return EnsureDB().trailEnabled == true end, function(v) EnsureDB().trailEnabled = v end)
         AddDropdown(grpTrail, "Trail Style", "Choose between 4 trail particle styles.", 220, {

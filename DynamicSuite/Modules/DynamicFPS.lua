@@ -2110,7 +2110,7 @@ local function CreateSubDrawerButton(groupCard, getOpenFn, toggleOpenFn, subCoun
     label:SetPoint("CENTER", bar, "CENTER", 8, 0)
     label:SetJustifyH("CENTER")
     label:SetWordWrap(false)
-    label:SetText(string.format("Sub-Settings (%d)", count))
+    label:SetText(string.format("Customise (%d)", count))
     bar.label = label
 
     local chevTex = bar:CreateTexture(nil, "ARTWORK")
@@ -2132,7 +2132,7 @@ local function CreateSubDrawerButton(groupCard, getOpenFn, toggleOpenFn, subCoun
         local count = _SafeNum(self.subCount, _SafeNum(subCount, 1))
         self:SetShown(isEnabled)
         SetStyledFont(self.label, 11, "")
-        self.label:SetText(string.format("Sub-Settings (%d)", count))
+        self.label:SetText(string.format("Customise (%d)", count))
         self.chevTex:SetTexture(isOpen and ICON_CHEVRON_UP or ICON_CHEVRON_DOWN)
         if self.chevTex.SetSnapToPixelGrid then self.chevTex:SetSnapToPixelGrid(false) end
         if self.chevTex.SetTexelSnappingBias then self.chevTex:SetTexelSnappingBias(0) end
@@ -2522,9 +2522,9 @@ local function CreateObsidianDropdown(parent, width, options, getValueFn, setVal
                 row.bg:SetAllPoints()
 
                 row.checkIcon = row:CreateTexture(nil, "OVERLAY")
-                row.checkIcon:SetSize(12, 12)
-                row.checkIcon:SetPoint("LEFT", row, "LEFT", 8, 0)
-                row.checkIcon:SetTexture(ICON_CHECK)
+                row.checkIcon:SetSize(6, 6)
+                row.checkIcon:SetPoint("LEFT", row, "LEFT", 10, 0)
+                row.checkIcon:SetColorTexture(1, 1, 1, 1)
 
                 row.lbl = row:CreateFontString(nil, "OVERLAY")
                 row.lbl:SetPoint("LEFT", row, "LEFT", 26, 0)
@@ -3354,6 +3354,9 @@ local function BuildZonePageView(scrollChild, RegisterRefresh, GetSelectedZoneKe
     zSec1:SetPoint("TOPLEFT", zoneToolbar, "BOTTOMLEFT", 0, -10)
     zSec1:SetPoint("TOPRIGHT", zoneToolbar, "BOTTOMRIGHT", 0, -10)
     local zHdr1 = CreateSectionHeader(zSec1, -10, "CORE SHADER, SHADOW & SPELL QUALITY", "Mirrors WoW's in-game graphics menu. Lowering SSAO, Depth, and Compute Effects saves GPU power with zero gameplay loss.")
+    if _G.DynamicSuite and _G.DynamicSuite.UI and type(_G.DynamicSuite.UI.CreateSectionHelpBadge) == "function" then
+        pcall(_G.DynamicSuite.UI.CreateSectionHelpBadge, zSec1, "fps_perf")
+    end
 
     local pillsShadow, pillsLiquid, pillsParticle, pillsSSAO, pillsDepth, pillsCompute, pillsOutline, pillsTexRes, pillsSpellDensity
     do
@@ -3797,11 +3800,9 @@ local function RenderFPSEmbedded(parent)
     local dragStartScroll = 0
 
     local function RefreshThumbColor()
-        if isDraggingThumb then
+        if isDraggingThumb or scrollThumb:IsMouseOver() then
             local cr, cg, cb = GetSuiteAccentColor()
             scrollThumb.tex:SetColorTexture(cr, cg, cb, 0.95)
-        elseif scrollThumb:IsMouseOver() then
-            scrollThumb.tex:SetColorTexture(0.52, 0.60, 0.72, 0.95)
         else
             scrollThumb.tex:SetColorTexture(0.38, 0.45, 0.56, 0.85)
         end

@@ -970,6 +970,235 @@ RunTest("T6: DynamicTalent Dock Multi-Row Highlight, Hero Tree & Bare-Name Regre
     end
 end)
 
+-- ============================================================================
+-- T13: ApplyTalentLibraryEntry Midnight Tiered/Apex, SubTreeSelection, Choice,
+--      Free Baseline Nodes & Diagnostic Obsolete-Node Rollback
+-- ============================================================================
+RunTest("T13: DynamicTalent Midnight Tiered/Apex, SubTreeSelection, Choice, Free & Diagnostic Rollback", function()
+    local h = CreateHarness()
+    h.LoadModule(TALENT_PATH, "DynamicSuite")
+    local dt = h.env.DynamicTalent
+    dt:InitDB()
+
+    h.env.Enum = h.env.Enum or {}
+    h.env.Enum.TraitNodeType = { Single = 0, Tiered = 1, Selection = 2, SubTreeSelection = 3 }
+    h.env.UnitCastingInfo = function() return nil end
+    h.env.UnitChannelInfo = function() return nil end
+
+    -- Track PlayerSpellsFrame untouched (Invariant #6)
+    local psf = h.env.PlayerSpellsFrame
+    local psfBeforeW = psf and psf:GetWidth() or 1180
+    local psfBeforeH = psf and psf:GetHeight() or 660
+
+    -- Seed saved user loadouts & binds (Invariant #3)
+    dt.db.talentStringLibrary[62] = {
+        { id = "dt_midnight_default", name = "Default", group = "Raid", importString = "MIDNIGHT_VALID_BUILD" },
+        { id = "dt_midnight_obsolete", name = "Obsolete", group = "Delves", importString = "MIDNIGHT_OBSOLETE_BUILD" },
+    }
+    dt.db.bossRules = { [2902] = { loadoutID = "dt_midnight_default", loadoutName = "Default" } }
+
+    local commitCalls = 0
+    local rollbackCalls = 0
+    local resetCalls = 0
+    local lockedViolations = {}
+    local purchaseCalls = {}
+    local selectCalls = {}
+
+    local nodes = {
+        -- Root spec node (unlocked immediately)
+        [1001] = { type = 0, maxRanks = 1, ranksPurchased = 0, currentRank = 0, activeRank = 0, meetsEdgeRequirements = true, canPurchaseRank = true, entryIDs = { 10011 } },
+        -- Hero Talent SubTreeSelection: 0-cost SetSelection (canPurchaseRank=false, CanPurchaseRank=false, ranksPurchased stays 0)
+        -- Starts on Tree A (7001), switches to Tree B (7002), gated behind root 1001 to verify retry from remaining
+        [7000] = { type = 3, maxRanks = 1, ranksPurchased = 0, currentRank = 0, activeRank = 0, requiresNodeID = 1001, canPurchaseRank = false, activeEntry = { entryID = 7001, rank = 0 }, entryIDs = { 7001, 7002 } },
+        -- Free/granted baseline Hero keystone (activeRank=1, ranksPurchased=0, canPurchaseRank=false)
+        [7100] = { type = 0, maxRanks = 1, ranksPurchased = 0, currentRank = 1, activeRank = 1, isBaselineGranted = true, meetsEdgeRequirements = true, canPurchaseRank = false, entryIDs = { 71001 } },
+        -- Choice node gated behind root 1001
+        [8000] = { type = 2, maxRanks = 1, ranksPurchased = 0, currentRank = 0, activeRank = 0, requiresNodeID = 1001, entryIDs = { 8001, 8002 } },
+        -- Midnight Apex Tiered node (type=1, maxRanks=4, 3 tier entries: 9001=1pt, 9002=2pts, 9003=1pt)
+        -- CanPurchaseRank returns FALSE for 9001 once rank >= 1 (reproducing the exact Retail 12.1.5/12.1.7 bug!)
+        [9000] = { type = 1, maxRanks = 4, ranksPurchased = 0, currentRank = 0, activeRank = 0, requiresNodeID = 1001, isTieredApex = true, entryIDs = { 9001, 9002, 9003 }, nextEntry = { entryID = 9001, rank = 0 } },
+        -- Partial-rank node (maxRanks=2, build wants 1/2)
+        [9500] = { type = 0, maxRanks = 2, ranksPurchased = 0, currentRank = 0, activeRank = 0, requiresNodeID = 1001, entryIDs = { 95001 } },
+        -- Genuinely obsolete/locked node for Scenario B
+        [9999] = { type = 0, maxRanks = 1, ranksPurchased = 0, currentRank = 0, activeRank = 0, meetsEdgeRequirements = false, canPurchaseRank = false, entryIDs = { 99991 } },
+    }
+
+    local function RefreshLocks()
+        for _, nd in pairs(nodes) do
+            if type(nd.requiresNodeID) == "number" then
+                local req = nodes[nd.requiresNodeID]
+                local met = req and ((req.ranksPurchased or 0) > 0 or (req.activeRank or 0) > 0)
+                nd.meetsEdgeRequirements = met and true or false
+                if nd.type ~= 3 and not nd.isBaselineGranted then
+                    nd.canPurchaseRank = met and true or false
+                end
+            end
+            if nd.isTieredApex then
+                local r = nd.ranksPurchased or 0
+                if r == 0 then
+                    nd.activeEntry = nil
+                    nd.nextEntry = { entryID = 9001, rank = 0 }
+                elseif r == 1 then
+                    nd.activeEntry = { entryID = 9001, rank = 1 }
+                    nd.nextEntry = { entryID = 9002, rank = 0 }
+                elseif r == 2 then
+                    nd.activeEntry = { entryID = 9002, rank = 1 }
+                    nd.nextEntry = { entryID = 9002, rank = 1 }
+                elseif r == 3 then
+                    nd.activeEntry = { entryID = 9002, rank = 2 }
+                    nd.nextEntry = { entryID = 9003, rank = 0 }
+                else
+                    nd.activeEntry = { entryID = 9003, rank = 1 }
+                    nd.nextEntry = nil
+                end
+            end
+        end
+    end
+    RefreshLocks()
+
+    h.env.C_Traits.RollbackConfig = function()
+        rollbackCalls = rollbackCalls + 1
+        return true
+    end
+    h.env.C_Traits.ResetTree = function()
+        resetCalls = resetCalls + 1
+        for _, nd in pairs(nodes) do
+            if not nd.isBaselineGranted and nd.type ~= 3 then
+                nd.ranksPurchased = 0
+                nd.currentRank = 0
+                nd.activeRank = 0
+                nd.activeEntry = nil
+            end
+        end
+        RefreshLocks()
+        return true
+    end
+    h.env.C_Traits.GetNodeInfo = function(_, nodeID)
+        RefreshLocks()
+        return nodes[nodeID]
+    end
+    h.env.C_Traits.GetEntryInfo = function(_, entryID)
+        if entryID == 99991 then return { definitionID = 99992 } end
+        return nil
+    end
+    h.env.C_Traits.GetDefinitionInfo = function(defID)
+        if defID == 99992 then return { overrideName = "Legacy Broken Talent", spellID = 99993 } end
+        return nil
+    end
+    h.env.C_Traits.CanPurchaseRank = function(_, nodeID, entryID)
+        RefreshLocks()
+        local nd = nodes[nodeID]
+        if not nd then return false end
+        if nd.type == 3 then return false end -- SubTreeSelection is never purchasable via CanPurchaseRank
+        if nd.meetsEdgeRequirements == false or nd.canPurchaseRank == false then return false end
+        if nd.isTieredApex then
+            local r = nd.ranksPurchased or 0
+            if r == 0 then return entryID == 9001 end
+            if r == 1 or r == 2 then return entryID == 9002 end
+            if r == 3 then return entryID == 9003 end
+            return false
+        end
+        return true
+    end
+    h.env.C_Traits.SetSelection = function(_, nodeID, entryID)
+        RefreshLocks()
+        local nd = nodes[nodeID]
+        table.insert(selectCalls, { nodeID = nodeID, entryID = entryID })
+        if not nd or nd.meetsEdgeRequirements == false then
+            table.insert(lockedViolations, "SetSelection on locked node " .. tostring(nodeID))
+            return false
+        end
+        if nd.type == 3 then
+            nd.activeEntry = { entryID = entryID, rank = 0 }
+        else
+            nd.ranksPurchased = 1
+            nd.currentRank = 1
+            nd.activeRank = 1
+            nd.activeEntry = { entryID = entryID, rank = 1 }
+        end
+        RefreshLocks()
+        return true
+    end
+    h.env.C_Traits.PurchaseRank = function(_, nodeID)
+        RefreshLocks()
+        local nd = nodes[nodeID]
+        table.insert(purchaseCalls, nodeID)
+        if not nd or nd.meetsEdgeRequirements == false or nd.canPurchaseRank == false then
+            table.insert(lockedViolations, "PurchaseRank on locked node " .. tostring(nodeID))
+            return false
+        end
+        nd.ranksPurchased = (nd.ranksPurchased or 0) + 1
+        nd.currentRank = nd.ranksPurchased
+        nd.activeRank = nd.ranksPurchased
+        RefreshLocks()
+        return true
+    end
+    h.env.C_ClassTalents.CanChangeTalents = function() return true end
+    h.env.C_ClassTalents.CommitConfig = function()
+        commitCalls = commitCalls + 1
+        return true
+    end
+
+    -- Stub decoder to feed both Scenario A (valid Midnight tree) and Scenario B (obsolete node)
+    dt.DecodeTalentImportString = function(_, str)
+        if str == "MIDNIGHT_VALID_BUILD" then
+            return {
+                configID = 1001, treeID = 2001, specID = 62,
+                entries = {
+                    { nodeID = 7000, isPartial = false, isChoice = true,  choiceIdx = 2 },
+                    { nodeID = 9000, isPartial = false, isChoice = false, choiceIdx = 1 },
+                    { nodeID = 8000, isPartial = false, isChoice = true,  choiceIdx = 2 },
+                    { nodeID = 9500, isPartial = true,  partialRanks = 1, isChoice = false, choiceIdx = 1 },
+                    { nodeID = 7100, isPartial = false, isChoice = false, choiceIdx = 1 },
+                    { nodeID = 1001, isPartial = false, isChoice = false, choiceIdx = 1 },
+                },
+            }, nil
+        else
+            return {
+                configID = 1001, treeID = 2001, specID = 62,
+                entries = {
+                    { nodeID = 1001, isPartial = false, isChoice = false, choiceIdx = 1 },
+                    { nodeID = 9999, isPartial = false, isChoice = false, choiceIdx = 1 },
+                },
+            }, nil
+        end
+    end
+
+    -- Scenario A: Full Midnight build commits cleanly with 0 remaining nodes
+    dt:ApplyTalentLibraryEntry(dt.db.talentStringLibrary[62][1])
+    assertEqual(#lockedViolations, 0, "Zero locked node violations during Midnight apply")
+    assertEqual(commitCalls, 1, "Valid Midnight build with Apex + SubTreeSelection commits cleanly")
+    assertEqual(nodes[7000].activeEntry and nodes[7000].activeEntry.entryID, 7002, "Hero SubTreeSelection switched cleanly to Tree B (7002)")
+    assertEqual(nodes[8000].activeEntry and nodes[8000].activeEntry.entryID, 8002, "Choice node selected entry 8002")
+    assertEqual(nodes[9000].ranksPurchased, 4, "Midnight Apex Tiered node reached full 4/4 ranks across all 3 tier entries")
+    assertEqual(nodes[9500].ranksPurchased, 1, "Partial-rank node stopped cleanly at 1/2 ranks")
+    for _, pid in ipairs(purchaseCalls) do
+        assertTrue(pid ~= 7000 and pid ~= 8000 and pid ~= 7100, "Never calls PurchaseRank on SubTreeSelection, Choice, or Free baseline nodes")
+    end
+
+    -- Scenario B: Obsolete node rolls back cleanly and prints diagnostic node name + ID
+    local logBefore = #h.calls.printLog
+    dt:ApplyTalentLibraryEntry(dt.db.talentStringLibrary[62][2])
+    assertEqual(commitCalls, 1, "Obsolete build must NOT call CommitConfig")
+    assertTrue(rollbackCalls >= 2, "Obsolete build rolls back via RollbackConfig")
+    local sawDiag = false
+    for i = logBefore + 1, #h.calls.printLog do
+        if h.calls.printLog[i]:find("Legacy Broken Talent (node 9999)", 1, true) then
+            sawDiag = true
+            break
+        end
+    end
+    assertTrue(sawDiag, "Obsolete build error prints failing node name and ID (Legacy Broken Talent (node 9999))")
+
+    -- Invariants #3 & #6 preserved
+    assertEqual(#dt.db.talentStringLibrary[62], 2, "Saved loadouts remain untouched in DynamicTalentDB")
+    assertEqual(dt.db.bossRules[2902].loadoutID, "dt_midnight_default", "Saved boss binds remain untouched in DynamicTalentDB")
+    if psf then
+        assertEqual(psf:GetWidth(), psfBeforeW, "Blizzard PlayerSpellsFrame width untouched")
+        assertEqual(psf:GetHeight(), psfBeforeH, "Blizzard PlayerSpellsFrame height untouched")
+    end
+end)
+
 print(string.format("\nSummary: %d passed, %d failed", passed, failed))
 if failed > 0 then
     os.exit(1)

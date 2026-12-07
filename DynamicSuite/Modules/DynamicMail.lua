@@ -241,6 +241,7 @@ local DEFAULTS = {
     deleteEmptySystemMail   = false,
     printBatchSummary       = true,
     playFinishSound         = true,
+    finishSoundKey          = "DC_CHIME_SPARK",
 
     altClickAttach          = true,
     autoFillSubject         = true,
@@ -906,8 +907,12 @@ local function StopBatchCollection(reasonMsg, isPaused)
                 Print(string.format("%s.%s", summary, reasonMsg and (" " .. reasonMsg) or ""))
             end
         end
-        if db.playFinishSound and not isPaused and _G.SOUNDKIT and type(PlaySound) == "function" then
-            pcall(PlaySound, _G.SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON, "SFX")
+        if db.playFinishSound and not isPaused then
+            if _G.DynamicSuite and type(_G.DynamicSuite.PlaySuiteSound) == "function" then
+                pcall(_G.DynamicSuite.PlaySuiteSound, db.finishSoundKey or "DC_CHIME_SPARK", "SFX", "DC_CHIME_SPARK")
+            elseif _G.SOUNDKIT and type(PlaySound) == "function" then
+                pcall(PlaySound, _G.SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON, "SFX")
+            end
         end
     elseif reasonMsg and reasonMsg ~= "" then
         Print(reasonMsg)
@@ -2075,7 +2080,7 @@ local function EnsureSendPickerPanel()
     local qaDefs = {
         { key = "MATS",    label = "+ Mats",    tip = "Attach Crafting Reagents, Recipes, Gems & Enchants (up to 12 slots)." },
         { key = "BOE",     label = "+ BoE",     tip = "Attach unbound Bind-on-Equip gear (skips Equipment Manager sets)." },
-        { key = "WARBAND", label = "+ Warband", tip = "Attach Warbound Until Equipped (WuE) and Account-Bound items." },
+        { key = "WARBAND", label = "+ Warband", tip = "Attach Warbound Until Equipped and Account-Bound items." },
         { key = "SAME",    label = "+ Same",    tip = "Find and attach more stacks matching items already queued in Send Mail." },
     }
     panel.qaBtns = {}
@@ -2145,7 +2150,7 @@ local function EnsureSendPickerPanel()
     track:SetWidth(6)
     track:SetPoint("TOPRIGHT", listFrame, "TOPRIGHT", -2, -4)
     track:SetPoint("BOTTOMRIGHT", listFrame, "BOTTOMRIGHT", -2, 4)
-    ApplyBackdrop(track, { 0.05, 0.06, 0.08, 0.9 }, { 1, 1, 1, 0.06 })
+    ApplyBackdrop(track, { 0.035, 0.039, 0.051, 0.90 }, { 1, 1, 1, 0.06 })
 
     local thumb = CreateFrame("Button", nil, track)
     thumb:SetWidth(4)
@@ -2167,9 +2172,11 @@ local function EnsureSendPickerPanel()
             thumbTex:SetColorTexture(0.45, 0.52, 0.64, 0.75)
         end
         if maxS <= 0 then
+            track:Hide()
             thumb:Hide()
             return
         end
+        track:Show()
         thumb:Show()
         local trackH = math.max(20, track:GetHeight() or 100)
         local thumbH = math.max(24, math.min(trackH, math.floor(trackH * (viewH / contH))))
@@ -2518,6 +2525,7 @@ local function CreateSectionBox(parent, yTop)
     box:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, yTop)
     box:SetPoint("TOPRIGHT", parent, "TOPRIGHT", 0, yTop)
     ApplyBackdrop(box, surf.panel or DEFAULT_SURFACE.panel, surf.border)
+    box.cards = {}
     return box
 end
 
@@ -2556,6 +2564,19 @@ local function CreateSectionHeader(parent, yOffset, titleText, subtitleText)
     sub:SetTextColor(0.64, 0.70, 0.78, 1.0)
     sub:SetText(subtitleText or "")
 
+    hdr.leftBar = leftBar
+    hdr.botLine = botLine
+    hdr.title = txt
+    hdr.subtitle = sub
+    function hdr:RefreshAccent()
+        local _, a = GetTheme()
+        self.leftBar:SetColorTexture(a.r, a.g, a.b, 1.0)
+        self.botLine:SetColorTexture(a.r, a.g, a.b, 0.35)
+        self.title:SetTextColor(a.r, a.g, a.b, 1.0)
+        SetFontSafe(self.title, 11, "")
+        SetFontSafe(self.subtitle, 10, "")
+    end
+
     return hdr, -44
 end
 
@@ -2573,16 +2594,21 @@ local function CreateCard(parent, height, yOffset, isSubDrawer)
         leftBar:SetPoint("TOPLEFT", card, "TOPLEFT", 0, -1)
         leftBar:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 0, 1)
         leftBar:SetColorTexture(acc.r, acc.g, acc.b, 0.95)
+        card.leftBar = leftBar
     else
         card:SetPoint("TOPLEFT", parent, "TOPLEFT", padX, yOffset)
         card:SetPoint("TOPRIGHT", parent, "TOPRIGHT", -padX, yOffset)
         ApplyBackdrop(card, surf.card, surf.border)
     end
+    card.isSubDrawer = isSubDrawer
+    if parent and parent.cards then
+        parent.cards[#parent.cards + 1] = card
+    end
     return card
 end
 
-local function CreateSegmentedSwitchCard(parent, yOffset, titleText, descText, getter, setter, isSubDrawer, onChange)
-    local cardHeight = isSubDrawer and 52 or 56
+local function CreateSegmentedSwitchCard(parent, yOffset, titleText, descText, getter, setter, isSubDrawer, onChange, cardHeightOverride)
+    local cardHeight = cardHeightOverride or (isSubDrawer and 52 or 56)
     local card = CreateCard(parent, cardHeight, yOffset, isSubDrawer)
     local surf, acc = GetTheme()
 
@@ -2637,29 +2663,45 @@ local function CreateSegmentedSwitchCard(parent, yOffset, titleText, descText, g
     desc:SetPoint("RIGHT", pillGroup, "LEFT", -14, 0)
     desc:SetJustifyH("LEFT")
     desc:SetWordWrap(true)
-    if desc.SetMaxLines then desc:SetMaxLines(2) end
+    if desc.SetMaxLines then desc:SetMaxLines(cardHeightOverride and 3 or 2) end
     desc:SetText(descText)
     desc:SetTextColor(0.62, 0.68, 0.76, 1.0)
+    card.desc = desc
 
     local function UpdateVisual()
         local isOn = getter() and true or false
-        local _, a = GetTheme()
+        local sf, a = GetTheme()
         local fillA = ((_G.DynamicSuiteDB and _G.DynamicSuiteDB.global and _G.DynamicSuiteDB.global.pillFillAlpha) or 0.42)
+        ApplyBackdrop(pillGroup, sf.header, sf.border)
         if isOn then
             offBar:Hide()
-            ApplyBackdrop(offBtn, { 0, 0, 0, 0 }, { 0, 0, 0, 0 })
-            offTxt:SetTextColor(0.55, 0.62, 0.70, 1.0)
-            ApplyBackdrop(onBtn, { a.r * fillA, a.g * fillA, a.b * fillA, 0.98 }, { a.r, a.g, a.b, 0.95 })
+            if offBtn._hover then
+                ApplyBackdrop(offBtn, { 0.085, 0.100, 0.135, 0.95 }, { a.r, a.g, a.b, 0.65 })
+                offTxt:SetTextColor(0.88, 0.92, 0.98, 1.0)
+            else
+                ApplyBackdrop(offBtn, { 0, 0, 0, 0 }, { 0, 0, 0, 0 })
+                offTxt:SetTextColor(0.55, 0.62, 0.70, 1.0)
+            end
+            ApplyBackdrop(onBtn, { a.r * (onBtn._hover and math.min(0.62, fillA + 0.10) or fillA), a.g * (onBtn._hover and math.min(0.62, fillA + 0.10) or fillA), a.b * (onBtn._hover and math.min(0.62, fillA + 0.10) or fillA), 0.98 }, { a.r, a.g, a.b, onBtn._hover and 1.0 or 0.95 })
             onTxt:SetTextColor(1, 1, 1, 1)
         else
             offBar:Show()
-            ApplyBackdrop(offBtn, { 0.118, 0.141, 0.188, 0.98 }, { 0.392, 0.455, 0.545, 0.90 })
+            ApplyBackdrop(offBtn, { offBtn._hover and 0.145 or 0.118, offBtn._hover and 0.172 or 0.141, offBtn._hover and 0.228 or 0.188, 0.98 }, { offBtn._hover and a.r or 0.392, offBtn._hover and a.g or 0.455, offBtn._hover and a.b or 0.545, 0.95 })
             offTxt:SetTextColor(0.886, 0.910, 0.941, 1.0)
-            ApplyBackdrop(onBtn, { 0, 0, 0, 0 }, { 0, 0, 0, 0 })
-            onTxt:SetTextColor(0.55, 0.62, 0.70, 1.0)
+            if onBtn._hover then
+                ApplyBackdrop(onBtn, { 0.085, 0.100, 0.135, 0.95 }, { a.r, a.g, a.b, 0.65 })
+                onTxt:SetTextColor(0.88, 0.92, 0.98, 1.0)
+            else
+                ApplyBackdrop(onBtn, { 0, 0, 0, 0 }, { 0, 0, 0, 0 })
+                onTxt:SetTextColor(0.55, 0.62, 0.70, 1.0)
+            end
         end
     end
 
+    offBtn:SetScript("OnEnter", function(self) self._hover = true; UpdateVisual() end)
+    offBtn:SetScript("OnLeave", function(self) self._hover = false; UpdateVisual() end)
+    onBtn:SetScript("OnEnter", function(self) self._hover = true; UpdateVisual() end)
+    onBtn:SetScript("OnLeave", function(self) self._hover = false; UpdateVisual() end)
     offBtn:SetScript("OnClick", function()
         CloseAnyDropdown()
         if getter() then
@@ -2676,6 +2718,13 @@ local function CreateSegmentedSwitchCard(parent, yOffset, titleText, descText, g
             if onChange then onChange(true) end
         end
     end)
+    card.RefreshVisual = function()
+        SetFontSafe(title, 11, "")
+        SetFontSafe(desc, 10.5, "")
+        SetFontSafe(offTxt, 11, "")
+        SetFontSafe(onTxt, 11, "")
+        UpdateVisual()
+    end
     UpdateVisual()
     return card, -(cardHeight + 6)
 end
@@ -2706,10 +2755,21 @@ local function CreateMultiPillCard(parent, yOffset, titleText, descText, options
         SetFontSafe(bTxt, 10.5, "")
         bTxt:SetPoint("CENTER")
         bTxt:SetText(opt.label)
-        local w = math.max(66, math.ceil((bTxt:GetStringWidth() or 40) + 20))
+        local rawW = (bTxt.GetUnboundedStringWidth and bTxt:GetUnboundedStringWidth()) or bTxt:GetStringWidth() or 40
+        local w = math.max(66, math.ceil(rawW + 20))
         b:SetSize(w, 22)
         b.value = opt.value
         b.txt = bTxt
+        b.isNegativeOpt = (opt.value == false or opt.label == "Off" or opt.label == "Disabled")
+        if b.isNegativeOpt then
+            local offBar = b:CreateTexture(nil, "OVERLAY")
+            offBar:SetHeight(1.5)
+            offBar:SetPoint("BOTTOMLEFT", b, "BOTTOMLEFT", 1, 1)
+            offBar:SetPoint("BOTTOMRIGHT", b, "BOTTOMRIGHT", -1, 1)
+            offBar:SetColorTexture(0.973, 0.443, 0.443, 0.85)
+            offBar:Hide()
+            b.offBar = offBar
+        end
         if idx == 1 then
             b:SetPoint("LEFT", pillGroup, "LEFT", 2, 0)
         else
@@ -2730,27 +2790,50 @@ local function CreateMultiPillCard(parent, yOffset, titleText, descText, options
     if desc.SetMaxLines then desc:SetMaxLines(2) end
     desc:SetText(descText)
     desc:SetTextColor(0.62, 0.68, 0.76, 1.0)
+    card.desc = desc
 
     local function RefreshPills()
         local cur = getter()
-        local _, a = GetTheme()
+        local sf, a = GetTheme()
         local fillA = ((_G.DynamicSuiteDB and _G.DynamicSuiteDB.global and _G.DynamicSuiteDB.global.pillFillAlpha) or 0.42)
+        ApplyBackdrop(pillGroup, sf.header, sf.border)
         for _, b in ipairs(btns) do
+            SetFontSafe(b.txt, 10.5, "")
             if b.value == cur then
-                ApplyBackdrop(b, { a.r * fillA, a.g * fillA, a.b * fillA, 0.98 }, { a.r, a.g, a.b, 0.95 })
-                b.txt:SetTextColor(1, 1, 1, 1)
+                if b.isNegativeOpt then
+                    if b.offBar then b.offBar:Show() end
+                    ApplyBackdrop(b, { b._hover and 0.145 or 0.118, b._hover and 0.172 or 0.141, b._hover and 0.228 or 0.188, 0.98 }, { b._hover and a.r or 0.392, b._hover and a.g or 0.455, b._hover and a.b or 0.545, 0.95 })
+                    b.txt:SetTextColor(0.886, 0.910, 0.941, 1)
+                else
+                    if b.offBar then b.offBar:Hide() end
+                    local selFill = b._hover and math.min(0.62, fillA + 0.10) or fillA
+                    ApplyBackdrop(b, { a.r * selFill, a.g * selFill, a.b * selFill, 0.98 }, { a.r, a.g, a.b, b._hover and 1.0 or 0.95 })
+                    b.txt:SetTextColor(1, 1, 1, 1)
+                end
+            elseif b._hover then
+                if b.offBar then b.offBar:Hide() end
+                ApplyBackdrop(b, { 0.085, 0.100, 0.135, 0.95 }, { a.r, a.g, a.b, 0.65 })
+                b.txt:SetTextColor(0.92, 0.95, 1.0, 1)
             else
+                if b.offBar then b.offBar:Hide() end
                 ApplyBackdrop(b, { 0, 0, 0, 0 }, { 0, 0, 0, 0 })
                 b.txt:SetTextColor(0.62, 0.68, 0.78, 1)
             end
         end
     end
     for _, b in ipairs(btns) do
+        b:SetScript("OnEnter", function(self) self._hover = true; RefreshPills() end)
+        b:SetScript("OnLeave", function(self) self._hover = false; RefreshPills() end)
         b:SetScript("OnClick", function()
             setter(b.value)
             RefreshPills()
             if onChange then onChange(b.value) end
         end)
+    end
+    card.RefreshVisual = function()
+        SetFontSafe(title, 11, "")
+        SetFontSafe(desc, 10.5, "")
+        RefreshPills()
     end
     RefreshPills()
     return card, -64
@@ -2885,6 +2968,7 @@ local function CreateSliderCard(parent, yOffset, titleText, descText, minVal, ma
         if btn == "LeftButton" then
             isDragging = true
             UpdateFromCursor(self)
+            UpdateFill(RoundStep(self:GetValue()), self:GetValue())
             self:SetScript("OnUpdate", UpdateFromCursor)
         end
     end)
@@ -2936,9 +3020,13 @@ local function RenderMailEmbedded(parent)
     local surf, acc = GetTheme()
 
     if parent.dmailRoot then
-        parent.dmailRoot:Hide()
-        parent.dmailRoot:SetParent(nil)
-        parent.dmailRoot = nil
+        local rootExisting = parent.dmailRoot
+        activeEmbeddedRoot = rootExisting
+        rootExisting:Show()
+        if rootExisting.RefreshMailTheme then
+            rootExisting.RefreshMailTheme()
+        end
+        return rootExisting
     end
 
     local root = CreateFrame("Frame", nil, parent)
@@ -3024,7 +3112,7 @@ local function RenderMailEmbedded(parent)
     track:SetPoint("TOPRIGHT", scrollFrame, "TOPRIGHT", 10, -2)
     track:SetPoint("BOTTOMRIGHT", scrollFrame, "BOTTOMRIGHT", 10, 2)
     track:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
-    track:SetBackdropColor(1, 1, 1, 0.05)
+    track:SetBackdropColor(0.035, 0.039, 0.051, 0.90)
 
     local thumb = CreateFrame("Button", nil, track, "BackdropTemplate")
     thumb:SetWidth(4)
@@ -3041,7 +3129,12 @@ local function RenderMailEmbedded(parent)
         local curS = math.max(0, math.min(maxS, scrollFrame:GetVerticalScroll() or 0))
         local _, a = GetTheme()
         thumbTex:SetColorTexture((thumb.isDragging or thumb:IsMouseOver()) and a.r or 0.45, (thumb.isDragging or thumb:IsMouseOver()) and a.g or 0.52, (thumb.isDragging or thumb:IsMouseOver()) and a.b or 0.64, (thumb.isDragging or thumb:IsMouseOver()) and 0.95 or 0.75)
-        if maxS <= 0 then thumb:Hide(); return end
+        if maxS <= 0 then
+            track:Hide()
+            thumb:Hide()
+            return
+        end
+        track:Show()
         thumb:Show()
         local trackH = math.max(20, track:GetHeight() or 200)
         local thumbH = math.max(28, math.min(trackH, math.floor(trackH * (viewH / contH))))
@@ -3111,36 +3204,44 @@ local function RenderMailEmbedded(parent)
         end
     end
 
-    local function PopulateActiveTab()
-        local children = { scrollContent:GetChildren() }
-        for _, ch in ipairs(children) do ch:Hide(); ch:SetParent(nil) end
+    local liveBar = CreateFrame("Frame", nil, scrollContent, "BackdropTemplate")
+    liveBar:SetHeight(28)
+    liveBar:SetPoint("TOPLEFT", scrollContent, "TOPLEFT", 0, 0)
+    liveBar:SetPoint("TOPRIGHT", scrollContent, "TOPRIGHT", 0, 0)
+    ApplyBackdrop(liveBar, { 0.065, 0.075, 0.100, 0.96 }, surf.border)
+    local liveText = liveBar:CreateFontString(nil, "OVERLAY")
+    SetFontSafe(liveText, 11, "")
+    liveText:SetPoint("LEFT", liveBar, "LEFT", 12, 0)
+    liveText:SetPoint("RIGHT", liveBar, "RIGHT", -12, 0)
+    liveText:SetJustifyH("LEFT")
+    liveText:SetWordWrap(false)
+    liveText:SetTextColor(0.88, 0.93, 1.0, 1.0)
 
-        local tabId = db.activeSubTab or 1
+    local tabPages = {}
+    local pageHeights = {}
+    local tab3Refs = {}
+
+    local function BuildTabPage(tId)
+        if tabPages[tId] then return tabPages[tId] end
+        local page = CreateFrame("Frame", nil, scrollContent)
+        page:SetPoint("TOPLEFT", scrollContent, "TOPLEFT", 0, -36)
+        page:SetPoint("TOPRIGHT", scrollContent, "TOPRIGHT", 0, -36)
+        page:SetHeight(400)
+        page.sections = {}
         local y = 0
 
-        local liveBar = CreateFrame("Frame", nil, scrollContent, "BackdropTemplate")
-        liveBar:SetHeight(28)
-        liveBar:SetPoint("TOPLEFT", scrollContent, "TOPLEFT", 0, y)
-        liveBar:SetPoint("TOPRIGHT", scrollContent, "TOPRIGHT", 0, y)
-        ApplyBackdrop(liveBar, { 0.065, 0.075, 0.100, 0.96 }, surf.border)
-        local liveText = liveBar:CreateFontString(nil, "OVERLAY")
-        SetFontSafe(liveText, 11, "")
-        liveText:SetPoint("LEFT", liveBar, "LEFT", 12, 0)
-        liveText:SetPoint("RIGHT", liveBar, "RIGHT", -12, 0)
-        liveText:SetJustifyH("LEFT")
-        liveText:SetWordWrap(false)
-        liveText:SetTextColor(0.88, 0.93, 1.0, 1.0)
-        liveText:SetText(DynamicMail:GetStatusText())
-        y = y - 36
-
-        if tabId == 1 then
-            local sec1 = CreateSectionBox(scrollContent, y)
+        if tId == 1 then
+            local sec1 = CreateSectionBox(page, y)
+            page.sections[#page.sections + 1] = sec1
             local sy = -10
-            local _, dy = CreateSectionHeader(sec1, sy, "INBOX COLLECTION & BAG SAFETY", "Fast 1-click Open All, AH Gold, and Items Only with strict COD & free-slot protection.")
+            local _, dy = CreateSectionHeader(sec1, sy, "INBOX COLLECTION & BAG SAFETY", "Fast 1-click Open All, Auction Gold, and Items Only with strict COD & free-slot protection.")
+            if _G.DynamicSuite and _G.DynamicSuite.UI and type(_G.DynamicSuite.UI.CreateSectionHelpBadge) == "function" then
+                pcall(_G.DynamicSuite.UI.CreateSectionHelpBadge, sec1, "mail_inbox")
+            end
             sy = sy + dy
 
             local _, dy1 = CreateSegmentedSwitchCard(sec1, sy, "Mailbox Quick Action Bar",
-                "Show Open All, AH Gold, and Items Only buttons cleanly above the Mailbox window (or below if at screen top).",
+                "Show Open All, Auction Gold, and Items Only buttons cleanly above the Mailbox window (or below if at screen top).",
                 function() return db.mailboxBarEnabled end,
                 function(v) db.mailboxBarEnabled = v; RefreshHostTelemetry() end, false)
             sy = sy + dy1
@@ -3164,13 +3265,13 @@ local function RenderMailEmbedded(parent)
             sy = sy + dy3
 
             local _, dy4 = CreateSegmentedSwitchCard(sec1, sy, "Collect Gold When Bags Are Full",
-                "Continue looting pure-gold and AH payout mails even after bags reach your free-slot reserve.",
+                "Continue looting pure-gold and Auction House payout mails even after bags reach your free-slot reserve.",
                 function() return db.collectGoldWhenBagsFull end,
                 function(v) db.collectGoldWhenBagsFull = v end, false)
             sy = sy + dy4
 
             local _, dy5 = CreateSegmentedSwitchCard(sec1, sy, "Include Non-Auction Gold in [AH Gold]",
-                "Also collect direct player-to-player gold mails (non-COD) when clicking AH Gold.",
+                "Also collect direct player-to-player gold mails (non-COD) when clicking Auction Gold.",
                 function() return db.ahIncludeAllNonCodGold end,
                 function(v) db.ahIncludeAllNonCodGold = v end, false)
             sy = sy + dy5
@@ -3179,7 +3280,8 @@ local function RenderMailEmbedded(parent)
             sec1:SetHeight(sec1H)
             y = y - (sec1H + 10)
 
-            local sec2 = CreateSectionBox(scrollContent, y)
+            local sec2 = CreateSectionBox(page, y)
+            page.sections[#page.sections + 1] = sec2
             local sy2 = -10
             local _, dy2h = CreateSectionHeader(sec2, sy2, "NOTIFICATIONS & CLEANUP", "Summary chat alerts and optional automatic deletion of empty mail receipts.")
             sy2 = sy2 + dy2h
@@ -3190,16 +3292,59 @@ local function RenderMailEmbedded(parent)
                 function(v) db.printBatchSummary = v end, false)
             sy2 = sy2 + dy6
 
+            local mailFinishPicker = nil
             local _, dy7 = CreateSegmentedSwitchCard(sec2, sy2, "Play Subtle Sound on Batch Finish",
                 "Play a crisp confirmation sound when inbox collection completes.",
                 function() return db.playFinishSound end,
-                function(v) db.playFinishSound = v end, false)
+                function(v)
+                    db.playFinishSound = v
+                    if mailFinishPicker and mailFinishPicker.RefreshValue then
+                        mailFinishPicker:RefreshValue()
+                    end
+                end, false)
             sy2 = sy2 + dy7
 
+            local suiteUI = _G.DynamicSuite and _G.DynamicSuite.UI
+            if suiteUI and type(suiteUI.CreateSoundPicker) == "function" then
+                local chCard = CreateCard(sec2, 56, sy2, false)
+                local chTitle = chCard:CreateFontString(nil, "OVERLAY")
+                SetFontSafe(chTitle, 11, "")
+                chTitle:SetPoint("TOPLEFT", chCard, "TOPLEFT", 14, -9)
+                chTitle:SetJustifyH("LEFT")
+                chTitle:SetWordWrap(false)
+                chTitle:SetTextColor(0.97, 0.98, 1.0, 1.0)
+                chTitle:SetText("Batch Finish Chime")
+
+                mailFinishPicker = suiteUI.CreateSoundPicker(chCard, {
+                    width           = 200,
+                    playWidth       = 52,
+                    includeNone     = false,
+                    title           = "Batch Finish Chime",
+                    soundChannel    = "SFX",
+                    fallbackKey     = "DC_CHIME_SPARK",
+                    getValue        = function() return db.finishSoundKey or "DC_CHIME_SPARK" end,
+                    setValue        = function(v) db.finishSoundKey = v end,
+                    isMasterEnabled = function() return db.playFinishSound ~= false end,
+                })
+                mailFinishPicker:SetPoint("RIGHT", chCard, "RIGHT", -14, 0)
+                chTitle:SetPoint("RIGHT", mailFinishPicker, "LEFT", -14, 0)
+
+                local chDesc = chCard:CreateFontString(nil, "OVERLAY")
+                SetFontSafe(chDesc, 10.5, "")
+                chDesc:SetPoint("TOPLEFT", chTitle, "BOTTOMLEFT", 0, -3)
+                chDesc:SetPoint("RIGHT", mailFinishPicker, "LEFT", -14, 0)
+                chDesc:SetJustifyH("LEFT")
+                chDesc:SetWordWrap(true)
+                if chDesc.SetMaxLines then chDesc:SetMaxLines(2) end
+                chDesc:SetTextColor(0.64, 0.70, 0.80, 1.0)
+                chDesc:SetText("Choose any bundled, Blizzard, or SharedMedia chime played when inbox collection finishes.")
+                sy2 = sy2 - 62
+            end
+
             local _, dy8 = CreateSegmentedSwitchCard(sec2, sy2, "Auto-Delete Empty Letters on Open All",
-                "Automatically delete empty text-only letters (NPC Lost Currency, Postmaster, Auction receipts, and read/unread notices with zero gold and zero items) during Open All. Never deletes COD, items, gold, or GM mail.",
+                "Automatically delete empty text-only letters (Lost Currency, Postmaster, Auction receipts, and letters with zero gold or items) during Open All. Never deletes COD, items, gold, or GM mail.",
                 function() return db.deleteEmptyLetters end,
-                function(v) db.deleteEmptyLetters = v; db.deleteEmptySystemMail = v end, false)
+                function(v) db.deleteEmptyLetters = v; db.deleteEmptySystemMail = v end, false, nil, 76)
             sy2 = sy2 + dy8
 
             local _, dy9 = CreateSegmentedSwitchCard(sec2, sy2, "Shift-Click Inbox Row to Quick-Loot",
@@ -3218,8 +3363,9 @@ local function RenderMailEmbedded(parent)
             sec2:SetHeight(sec2H)
             y = y - (sec2H + 10)
 
-        elseif tabId == 2 then
-            local sec1 = CreateSectionBox(scrollContent, y)
+        elseif tId == 2 then
+            local sec1 = CreateSectionBox(page, y)
+            page.sections[#page.sections + 1] = sec1
             local sy = -10
             local _, dyh = CreateSectionHeader(sec1, sy, "ALT VAULT & RECIPIENT SIDE PANEL", "1-click class-coloured Alts, Recent targets, Guildmates, and Friends beside Send Mail.")
             sy = sy + dyh
@@ -3237,7 +3383,7 @@ local function RenderMailEmbedded(parent)
             sy = sy + dy2
 
             local _, dy3 = CreateSegmentedSwitchCard(sec1, sy, "Show Alt Gold Balances in Picker",
-                "Display each character's last cached gold beneath their name in the Alts list.",
+                "Display each character's last saved gold beneath their name in the Alts list.",
                 function() return db.showAltGold end,
                 function(v) db.showAltGold = v; RefreshSendPickerUI() end, false)
             sy = sy + dy3
@@ -3259,7 +3405,8 @@ local function RenderMailEmbedded(parent)
             sec1:SetHeight(sec1H)
             y = y - (sec1H + 10)
 
-            local sec2 = CreateSectionBox(scrollContent, y)
+            local sec2 = CreateSectionBox(page, y)
+            page.sections[#page.sections + 1] = sec2
             local sy2 = -10
             local _, dy2h = CreateSectionHeader(sec2, sy2, "QUICK SENDING & ATTACHMENTS", "Streamline mailing reagents, Warband gear, and crafting orders to alts.")
             sy2 = sy2 + dy2h
@@ -3304,8 +3451,9 @@ local function RenderMailEmbedded(parent)
             sec2:SetHeight(sec2H)
             y = y - (sec2H + 10)
 
-        else -- tabId == 3
-            local sec1 = CreateSectionBox(scrollContent, y)
+        else -- tId == 3
+            local sec1 = CreateSectionBox(page, y)
+            page.sections[#page.sections + 1] = sec1
             local sy = -10
             local _, dyh = CreateSectionHeader(sec1, sy, "MAILBOX LIFETIME STATS & ACTIVITY LOG", "Session and account-wide gold collected, items looted, and recent mail history.")
             sy = sy + dyh
@@ -3320,52 +3468,42 @@ local function RenderMailEmbedded(parent)
             statFS:SetWordWrap(true)
             if statFS.SetMaxLines then statFS:SetMaxLines(2) end
             statFS:SetTextColor(0.90, 0.94, 0.99, 1)
-            local st = db.stats or {}
-            statFS:SetText(string.format("Gold Looted: %s    |    Items Collected: |cFFFFFFFF%d|r    |    Batches: |cFFFFFFFF%d|r    |    Sent: |cFFFFFFFF%d|r",
-                FormatCopper(st.totalCopperLooted or 0), SafeNum(st.totalItemsLooted, 0), SafeNum(st.totalMailsLooted, 0), SafeNum(st.totalMailsSent, 0)))
+            tab3Refs.statFS = statFS
             sy = sy - 64
 
-            local logs = db.historyLog or {}
-            local logCardH = math.max(64, math.min(240, 18 + (#logs * 22)))
-            local logCard = CreateCard(sec1, logCardH, sy, false)
-            if #logs == 0 then
-                local emptyFS = logCard:CreateFontString(nil, "OVERLAY")
-                SetFontSafe(emptyFS, 10.5, "")
-                emptyFS:SetPoint("CENTER")
-                emptyFS:SetTextColor(0.55, 0.62, 0.72, 1)
-                emptyFS:SetText("No mail activity recorded yet. Visit any mailbox to get started.")
-            else
-                local ly = -10
-                for idx = 1, math.min(#logs, 10) do
-                    local item = logs[idx]
-                    local rowFS = logCard:CreateFontString(nil, "OVERLAY")
-                    SetFontSafe(rowFS, 10.5, "")
-                    rowFS:SetPoint("TOPLEFT", logCard, "TOPLEFT", 12, ly)
-                    rowFS:SetPoint("TOPRIGHT", logCard, "TOPRIGHT", -12, ly)
-                    rowFS:SetJustifyH("LEFT")
-                    rowFS:SetWordWrap(false)
-                    local badgeHex = (item.kind == "SENT") and "38BDF8" or "22C55E"
-                    local cStr = (SafeNum(item.copper, 0) > 0) and ("  (" .. FormatCopper(item.copper) .. ")") or ""
-                    rowFS:SetText(string.format("|cFF64748B[%s %s]|r  |cFF%s[%s]|r  |cFFE2E8F0%s|r%s",
-                        SafeStr(item.dayStr, ""), SafeStr(item.timeStr, ""), badgeHex, SafeStr(item.kind, "MAIL"), SafeStr(item.summary, ""), cStr))
-                    ly = ly - 21
-                end
+            local logCard = CreateCard(sec1, 240, sy, false)
+            tab3Refs.logCard = logCard
+            tab3Refs.logTopY = sy
+            local emptyFS = logCard:CreateFontString(nil, "OVERLAY")
+            SetFontSafe(emptyFS, 10.5, "")
+            emptyFS:SetPoint("CENTER")
+            emptyFS:SetTextColor(0.55, 0.62, 0.72, 1)
+            emptyFS:SetText("No mail activity recorded yet. Visit any mailbox to get started.")
+            tab3Refs.emptyFS = emptyFS
+            tab3Refs.logRows = {}
+            local ly = -10
+            for idx = 1, 10 do
+                local rowFS = logCard:CreateFontString(nil, "OVERLAY")
+                SetFontSafe(rowFS, 10.5, "")
+                rowFS:SetPoint("TOPLEFT", logCard, "TOPLEFT", 12, ly)
+                rowFS:SetPoint("TOPRIGHT", logCard, "TOPRIGHT", -12, ly)
+                rowFS:SetJustifyH("LEFT")
+                rowFS:SetWordWrap(false)
+                rowFS:Hide()
+                tab3Refs.logRows[idx] = rowFS
+                ly = ly - 21
             end
-            sy = sy - (logCardH + 8)
 
             local clearLogBtn = CreateStyledButton(sec1, "Clear Activity Log", 150, 24, false, function()
                 EnsureDB().historyLog = {}
-                PopulateActiveTab()
+                if root.RefreshTab3Data then root.RefreshTab3Data() end
                 Print("Activity log cleared.")
             end)
-            clearLogBtn:SetPoint("TOPLEFT", sec1, "TOPLEFT", 14, sy)
-            sy = sy - 32
+            tab3Refs.clearLogBtn = clearLogBtn
+            tab3Refs.sec1 = sec1
 
-            local sec1H = math.abs(sy) + 8
-            sec1:SetHeight(sec1H)
-            y = y - (sec1H + 10)
-
-            local sec2 = CreateSectionBox(scrollContent, y)
+            local sec2 = CreateSectionBox(page, y - 380)
+            page.sections[#page.sections + 1] = sec2
             local sy2 = -10
             local _, dy2h = CreateSectionHeader(sec2, sy2, "MODULE DEFAULTS & MAINTENANCE", "Restore default DynamicMail settings while keeping your alt roster intact.")
             sy2 = sy2 + dy2h
@@ -3378,10 +3516,106 @@ local function RenderMailEmbedded(parent)
 
             local sec2H = math.abs(sy2) + 8
             sec2:SetHeight(sec2H)
-            y = y - (sec2H + 10)
+            tab3Refs.sec2 = sec2
+            tab3Refs.sec2H = sec2H
+            y = y - 480
         end
 
-        scrollContent:SetHeight(math.max(100, math.abs(y) + 12))
+        pageHeights[tId] = math.max(100, math.abs(y) + 48)
+        page:SetHeight(math.max(100, math.abs(y) + 12))
+        tabPages[tId] = page
+        return page
+    end
+
+    local function RefreshTab3Data()
+        if not tab3Refs.statFS then return end
+        local d = EnsureDB()
+        local st = d.stats or {}
+        SetFontSafe(tab3Refs.statFS, 11, "")
+        tab3Refs.statFS:SetText(string.format("Gold Looted: %s    |    Items Collected: |cFFFFFFFF%d|r    |    Batches: |cFFFFFFFF%d|r    |    Sent: |cFFFFFFFF%d|r",
+            FormatCopper(st.totalCopperLooted or 0), SafeNum(st.totalItemsLooted, 0), SafeNum(st.totalMailsLooted, 0), SafeNum(st.totalMailsSent, 0)))
+
+        local logs = d.historyLog or {}
+        local logCardH = math.max(64, math.min(240, 18 + (#logs * 22)))
+        tab3Refs.logCard:SetHeight(logCardH)
+        if #logs == 0 then
+            SetFontSafe(tab3Refs.emptyFS, 10.5, "")
+            tab3Refs.emptyFS:Show()
+            for _, rowFS in ipairs(tab3Refs.logRows) do rowFS:Hide() end
+        else
+            tab3Refs.emptyFS:Hide()
+            for idx = 1, 10 do
+                local rowFS = tab3Refs.logRows[idx]
+                local item = logs[idx]
+                if item then
+                    SetFontSafe(rowFS, 10.5, "")
+                    local badgeHex = (item.kind == "SENT") and "38BDF8" or "22C55E"
+                    local cStr = (SafeNum(item.copper, 0) > 0) and ("  (" .. FormatCopper(item.copper) .. ")") or ""
+                    rowFS:SetText(string.format("|cFF64748B[%s %s]|r  |cFF%s[%s]|r  |cFFE2E8F0%s|r%s",
+                        SafeStr(item.dayStr, ""), SafeStr(item.timeStr, ""), badgeHex, SafeStr(item.kind, "MAIL"), SafeStr(item.summary, ""), cStr))
+                    rowFS:Show()
+                else
+                    rowFS:Hide()
+                end
+            end
+        end
+        local sy = (tab3Refs.logTopY or -120) - (logCardH + 8)
+        tab3Refs.clearLogBtn:ClearAllPoints()
+        tab3Refs.clearLogBtn:SetPoint("TOPLEFT", tab3Refs.sec1, "TOPLEFT", 14, sy)
+        sy = sy - 32
+        local sec1H = math.abs(sy) + 8
+        tab3Refs.sec1:SetHeight(sec1H)
+        local sec2Y = -(sec1H + 10)
+        tab3Refs.sec2:ClearAllPoints()
+        tab3Refs.sec2:SetPoint("TOPLEFT", tabPages[3], "TOPLEFT", 0, sec2Y)
+        tab3Refs.sec2:SetPoint("TOPRIGHT", tabPages[3], "TOPRIGHT", 0, sec2Y)
+        local totalH3 = math.abs(sec2Y) + (tab3Refs.sec2H or 100) + 10
+        tabPages[3]:SetHeight(math.max(100, totalH3 + 12))
+        pageHeights[3] = math.max(100, totalH3 + 48)
+    end
+    root.RefreshTab3Data = RefreshTab3Data
+
+    local function RefreshMailTheme()
+        local sf, a = GetTheme()
+        ApplyBackdrop(tabBar, sf.header or { 0.043, 0.051, 0.071, 0.98 }, sf.border or { 1, 1, 1, 0.08 })
+        ApplyBackdrop(liveBar, sf.header or { 0.065, 0.075, 0.100, 0.96 }, sf.border)
+        SetFontSafe(liveText, 11, "")
+        liveText:SetText(DynamicMail:GetStatusText())
+        for _, pg in pairs(tabPages) do
+            for _, sec in ipairs(pg.sections or {}) do
+                ApplyBackdrop(sec, sf.panel or DEFAULT_SURFACE.panel, sf.border)
+                for _, childFrame in ipairs({ sec:GetChildren() }) do
+                    if childFrame.RefreshAccent then childFrame:RefreshAccent() end
+                end
+                for _, card in ipairs(sec.cards or {}) do
+                    if not card.isSubDrawer then
+                        ApplyBackdrop(card, sf.card, sf.border)
+                    else
+                        if card.leftBar then card.leftBar:SetColorTexture(a.r, a.g, a.b, 0.95) end
+                    end
+                    if card.RefreshVisual then card:RefreshVisual() end
+                end
+            end
+        end
+        RefreshTabVisuals()
+        if tabPages[3] and tabPages[3]:IsShown() then
+            RefreshTab3Data()
+        end
+        scrollContent:SetHeight(pageHeights[db.activeSubTab or 1] or 400)
+        UpdateScrollbar()
+    end
+    root.RefreshMailTheme = RefreshMailTheme
+
+    local function PopulateActiveTab()
+        local tabId = db.activeSubTab or 1
+        liveText:SetText(DynamicMail:GetStatusText())
+        BuildTabPage(tabId)
+        for id, pg in pairs(tabPages) do
+            pg:SetShown(id == tabId)
+        end
+        if tabId == 3 then RefreshTab3Data() end
+        RefreshMailTheme()
+        scrollContent:SetHeight(pageHeights[tabId] or 400)
         scrollFrame:SetVerticalScroll(0)
         UpdateScrollbar()
     end
@@ -3586,8 +3820,8 @@ DynamicMail.Open                = function() return OpenMailWorkspace() end
 DynamicMail.SEARCH_ENTRIES = {
     { moduleKey = "mail", category = "BAGS_QOL", tabIndex = 1, tabLabel = "Inbox & Automation",
       title = "Mailbox Quick Action Bar",
-      desc = "Show 1-click Open All, AH Gold, and Items Only buttons docked cleanly above the Blizzard Mailbox window (flipping below only near the top of the screen).",
-      keywords = "mail mailbox inbox open all ah gold attachments bar" },
+      desc = "Show 1-click Open All, Auction Gold, and Items Only buttons cleanly above the Blizzard Mailbox window (flipping below only near the top of the screen).",
+      keywords = "mail mailbox inbox open all ah auction gold attachments bar" },
     { moduleKey = "mail", category = "BAGS_QOL", tabIndex = 1, tabLabel = "Inbox & Automation",
       title = "Free Bag Slots to Keep Open",
       desc = "Automatically pause looting mail items when free general bag slots drop to your saved reserve.",
@@ -3602,7 +3836,7 @@ DynamicMail.SEARCH_ENTRIES = {
       keywords = "mail recipient alt picker vault guild friends warband" },
     { moduleKey = "mail", category = "BAGS_QOL", tabIndex = 2, tabLabel = "Sending & Alt Picker",
       title = "Sync Account Alts from DynamicBags Vault",
-      desc = "Populate class-coloured alts and gold balances directly from DynamicBags Alt Vault character snapshots.",
+      desc = "Populate class-coloured alts and gold balances directly from DynamicBags Alt Vault character lists.",
       keywords = "mail sync alt vault dynamicbags character gold" },
     { moduleKey = "mail", category = "BAGS_QOL", tabIndex = 2, tabLabel = "Sending & Alt Picker",
       title = "Alt + Left-Click Bag Item to Attach",
@@ -3619,7 +3853,7 @@ DynamicMail.SEARCH_ENTRIES = {
     { moduleKey = "mail", category = "BAGS_QOL", tabIndex = 3, tabLabel = "History, Stats & Reset",
       title = "Mailbox Lifetime Stats & Activity Log",
       desc = "View lifetime gold looted, items collected, sent mail counts, and recent mailbox history.",
-      keywords = "mail history log gold looted stats telemetry reset" },
+      keywords = "mail history log gold looted stats summary reset" },
 }
 
 DynamicMail.CHANGELOG = {

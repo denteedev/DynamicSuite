@@ -3478,7 +3478,7 @@ do
             f.track:EnableMouse(true)
             f.track:EnableMouseWheel(true)
             f.track:SetHitRectInsets(-5, -4, 0, 0)
-            SetPixelBackdrop(f.track, { 0.031, 0.035, 0.047, 0.95 }, { 0, 0, 0, 0 }, 0)
+            SetPixelBackdrop(f.track, { 0.035, 0.039, 0.051, 0.90 }, { 0, 0, 0, 0 }, 0)
             f.track:Hide()
 
             f.thumb = CreateFrame("Button", nil, f.track)
@@ -3490,7 +3490,7 @@ do
             f.thumb:SetHitRectInsets(-5, -4, 0, 0)
             f.thumb.tex = f.thumb:CreateTexture(nil, "OVERLAY")
             f.thumb.tex:SetAllPoints()
-            f.thumb.tex:SetColorTexture(ar, ag, ab, 0.78)
+            f.thumb.tex:SetColorTexture(0.45, 0.52, 0.64, 0.68)
             f.thumb:Hide()
 
             f.UpdateScrollBar = function()
@@ -3498,9 +3498,9 @@ do
                 if f.thumb.isDragging then
                     f.thumb.tex:SetColorTexture(r, g, b, 1.0)
                 elseif f.thumb.isHovered then
-                    f.thumb.tex:SetColorTexture(r, g, b, 0.92)
+                    f.thumb.tex:SetColorTexture(r, g, b, 0.95)
                 else
-                    f.thumb.tex:SetColorTexture(r, g, b, 0.78)
+                    f.thumb.tex:SetColorTexture(0.45, 0.52, 0.64, 0.68)
                 end
                 local visH = f._visH or f.scroll:GetHeight() or 0
                 local totalH = f.scrollChild:GetHeight() or 0
@@ -4052,8 +4052,9 @@ function DynamicTalent:ApplyTalentLibraryEntry(entry)
     end
     pcall(C_Traits.ResetTree, configID, treeID)
 
-    local subTreeEnum = (_G.Enum and _G.Enum.TraitNodeType and _G.Enum.TraitNodeType.SubTreeSelection) or 3
+    local tieredEnum  = (_G.Enum and _G.Enum.TraitNodeType and _G.Enum.TraitNodeType.Tiered) or 1
     local selEnum     = (_G.Enum and _G.Enum.TraitNodeType and _G.Enum.TraitNodeType.Selection) or 2
+    local subTreeEnum = (_G.Enum and _G.Enum.TraitNodeType and _G.Enum.TraitNodeType.SubTreeSelection) or 3
 
     local function GetEffectiveNodeRanks(info)
         if type(info) ~= "table" then return 0 end
@@ -4070,15 +4071,20 @@ function DynamicTalent:ApplyTalentLibraryEntry(entry)
         return best
     end
 
-    local function GetActiveEntryID(info)
-        if type(info) ~= "table" or _IsSecret(info.activeEntry) or type(info.activeEntry) ~= "table" then
+    local function GetEntryIDField(entryTbl)
+        if _IsSecret(entryTbl) or type(entryTbl) ~= "table" then
             return nil
         end
-        local aeID = info.activeEntry.entryID
-        if not _IsSecret(aeID) and type(aeID) == "number" then
-            return aeID
+        local eID = entryTbl.entryID
+        if not _IsSecret(eID) and type(eID) == "number" then
+            return eID
         end
         return nil
+    end
+
+    local function GetActiveEntryID(info)
+        if type(info) ~= "table" then return nil end
+        return GetEntryIDField(info.activeEntry)
     end
 
     local function IsNodePurchasableNow(info, nodeID, entryIDOpt)
@@ -4086,25 +4092,60 @@ function DynamicTalent:ApplyTalentLibraryEntry(entry)
         if not _IsSecret(info.meetsEdgeRequirements) and info.meetsEdgeRequirements == false then
             return false
         end
+        -- Hero Talent SubTreeSelection is a 0-cost SetSelection, not a currency rank purchase
+        if not _IsSecret(info.type) and info.type == subTreeEnum then
+            return true
+        end
         if not _IsSecret(info.canPurchaseRank) and info.canPurchaseRank == false then
             return false
         end
         if type(C_Traits.CanPurchaseRank) == "function" then
-            local checkEntry = entryIDOpt
-            if not checkEntry and type(info.entryIDs) == "table" and not _IsSecret(info.entryIDs) then
-                local e1 = info.entryIDs[1]
-                if not _IsSecret(e1) and type(e1) == "number" then
-                    checkEntry = e1
+            if entryIDOpt ~= nil then
+                local okCP, canP = pcall(C_Traits.CanPurchaseRank, configID, nodeID, entryIDOpt)
+                if okCP and not _IsSecret(canP) and canP == false then
+                    return false
+                end
+                return true
+            end
+            -- For Single and Midnight Tiered/Apex nodes, prefer nextEntry/activeEntry before entryIDs
+            -- so maxed lower tiers (entryIDs[1]) never block purchasing higher tiers (entryIDs[2..N]).
+            local candidates = {}
+            local seen = {}
+            local function AddCandidate(cid)
+                if cid and not seen[cid] then
+                    seen[cid] = true
+                    candidates[#candidates + 1] = cid
                 end
             end
-            local okCP, canP
-            if checkEntry ~= nil then
-                okCP, canP = pcall(C_Traits.CanPurchaseRank, configID, nodeID, checkEntry)
-            else
-                okCP, canP = pcall(C_Traits.CanPurchaseRank, configID, nodeID)
+            AddCandidate(GetEntryIDField(info.nextEntry))
+            AddCandidate(GetEntryIDField(info.activeEntry))
+            if type(info.entryIDs) == "table" and not _IsSecret(info.entryIDs) then
+                for _, rawEID in ipairs(info.entryIDs) do
+                    if not _IsSecret(rawEID) and type(rawEID) == "number" then
+                        AddCandidate(rawEID)
+                    end
+                end
             end
-            if okCP and not _IsSecret(canP) and canP == false then
-                return false
+            if #candidates > 0 then
+                local sawFalse = false
+                for _, cid in ipairs(candidates) do
+                    local okCP, canP = pcall(C_Traits.CanPurchaseRank, configID, nodeID, cid)
+                    if okCP and not _IsSecret(canP) then
+                        if canP == true then
+                            return true
+                        elseif canP == false then
+                            sawFalse = true
+                        end
+                    end
+                end
+                if sawFalse then
+                    return false
+                end
+            else
+                local okCP, canP = pcall(C_Traits.CanPurchaseRank, configID, nodeID)
+                if okCP and not _IsSecret(canP) and canP == false then
+                    return false
+                end
             end
         end
         return true
@@ -4120,17 +4161,24 @@ function DynamicTalent:ApplyTalentLibraryEntry(entry)
                 if curActive ~= eID then
                     if _IsSecret(info.meetsEdgeRequirements) or info.meetsEdgeRequirements ~= false then
                         pcall(C_Traits.SetSelection, configID, ne.nodeID, eID)
+                        local okChk, chkInfo = pcall(C_Traits.GetNodeInfo, configID, ne.nodeID)
+                        local chkActive = (okChk and type(chkInfo) == "table") and GetActiveEntryID(chkInfo) or nil
+                        if chkActive ~= eID then
+                            table.insert(remaining, ne)
+                        end
                     else
                         table.insert(remaining, ne)
                     end
                 end
+            else
+                table.insert(remaining, ne)
             end
         else
             table.insert(remaining, ne)
         end
     end
 
-    for _ = 1, 20 do
+    for _ = 1, 30 do
         if #remaining == 0 then break end
         local nextRem = {}
         local progress = false
@@ -4138,16 +4186,23 @@ function DynamicTalent:ApplyTalentLibraryEntry(entry)
             local okN, info = pcall(C_Traits.GetNodeInfo, configID, ne.nodeID)
             if okN and type(info) == "table" then
                 local rawMax = (not _IsSecret(info.maxRanks) and type(info.maxRanks) == "number") and info.maxRanks or 1
-                local targetRanks = ne.isPartial and math.max(1, ne.partialRanks) or math.max(1, rawMax)
+                local clampedMax = math.max(1, rawMax)
+                local targetRanks = ne.isPartial and math.min(clampedMax, math.max(1, ne.partialRanks)) or clampedMax
                 local curRanks = GetEffectiveNodeRanks(info)
-                local isSelectionNode = (ne.isChoice == true) or (not _IsSecret(info.type) and (info.type == selEnum or info.type == subTreeEnum))
+                local isSubTreeNode = (not _IsSecret(info.type) and info.type == subTreeEnum)
+                local isSelectionNode = (ne.isChoice == true) or isSubTreeNode or (not _IsSecret(info.type) and info.type == selEnum)
 
                 if isSelectionNode then
                     local eID = info.entryIDs and (info.entryIDs[ne.choiceIdx] or info.entryIDs[1])
                     local curActive = GetActiveEntryID(info)
-                    local alreadySatisfied = (curRanks >= targetRanks) and (curActive == nil or eID == nil or curActive == eID)
+                    local alreadySatisfied
+                    if isSubTreeNode then
+                        alreadySatisfied = (eID ~= nil and curActive == eID)
+                    else
+                        alreadySatisfied = (curRanks >= targetRanks) and (curActive == nil or eID == nil or curActive == eID)
+                    end
                     if not alreadySatisfied then
-                        if eID and not _IsSecret(eID) and C_Traits.SetSelection and IsNodePurchasableNow(info, ne.nodeID, eID) then
+                        if eID and not _IsSecret(eID) and C_Traits.SetSelection and IsNodePurchasableNow(info, ne.nodeID, isSubTreeNode and nil or eID) then
                             local okS, resS = pcall(C_Traits.SetSelection, configID, ne.nodeID, eID)
                             if okS and not _IsSecret(resS) and resS then
                                 progress = true
@@ -4155,7 +4210,15 @@ function DynamicTalent:ApplyTalentLibraryEntry(entry)
                             local okChk, checkInfo = pcall(C_Traits.GetNodeInfo, configID, ne.nodeID)
                             local chkRanks = (okChk and type(checkInfo) == "table") and GetEffectiveNodeRanks(checkInfo) or 0
                             local chkActive = (okChk and type(checkInfo) == "table") and GetActiveEntryID(checkInfo) or nil
-                            if chkRanks < targetRanks and chkActive ~= eID then
+                            local nowSatisfied
+                            if isSubTreeNode then
+                                nowSatisfied = (chkActive == eID)
+                            else
+                                nowSatisfied = (chkRanks >= targetRanks and (chkActive == nil or chkActive == eID)) or (chkActive == eID)
+                            end
+                            if nowSatisfied then
+                                progress = true
+                            else
                                 table.insert(nextRem, ne)
                             end
                         else
@@ -4200,13 +4263,82 @@ function DynamicTalent:ApplyTalentLibraryEntry(entry)
     end
 
     if #remaining > 0 then
+        local function DescribeFailedNode(ne)
+            local nodeID = ne and ne.nodeID
+            local resolvedName = nil
+            if type(nodeID) == "number" then
+                local okN, info = pcall(C_Traits.GetNodeInfo, configID, nodeID)
+                if okN and type(info) == "table" then
+                    local entryID = nil
+                    local isSel = (ne.isChoice == true) or (not _IsSecret(info.type) and (info.type == selEnum or info.type == subTreeEnum))
+                    if isSel and type(info.entryIDs) == "table" and not _IsSecret(info.entryIDs) then
+                        local pick = info.entryIDs[ne.choiceIdx] or info.entryIDs[1]
+                        if not _IsSecret(pick) and type(pick) == "number" then entryID = pick end
+                    end
+                    if not entryID then
+                        entryID = GetEntryIDField(info.nextEntry) or GetEntryIDField(info.activeEntry)
+                    end
+                    if not entryID and type(info.entryIDs) == "table" and not _IsSecret(info.entryIDs) then
+                        local firstE = info.entryIDs[1]
+                        if not _IsSecret(firstE) and type(firstE) == "number" then entryID = firstE end
+                    end
+                    if entryID and type(C_Traits.GetEntryInfo) == "function" then
+                        local okE, eInfo = pcall(C_Traits.GetEntryInfo, configID, entryID)
+                        if okE and type(eInfo) == "table" then
+                            if not _IsSecret(eInfo.subTreeID) and type(eInfo.subTreeID) == "number" and type(C_Traits.GetSubTreeInfo) == "function" then
+                                local okST, stInfo = pcall(C_Traits.GetSubTreeInfo, configID, eInfo.subTreeID)
+                                if okST and type(stInfo) == "table" and not _IsSecret(stInfo.name) and type(stInfo.name) == "string" and SafeTrim(stInfo.name) ~= "" then
+                                    resolvedName = SafeTrim(stInfo.name)
+                                end
+                            end
+                            if not resolvedName and not _IsSecret(eInfo.definitionID) and type(eInfo.definitionID) == "number" and type(C_Traits.GetDefinitionInfo) == "function" then
+                                local okD, dInfo = pcall(C_Traits.GetDefinitionInfo, eInfo.definitionID)
+                                if okD and type(dInfo) == "table" then
+                                    if not _IsSecret(dInfo.overrideName) and type(dInfo.overrideName) == "string" and SafeTrim(dInfo.overrideName) ~= "" then
+                                        resolvedName = SafeTrim(dInfo.overrideName)
+                                    elseif not _IsSecret(dInfo.spellID) and type(dInfo.spellID) == "number" then
+                                        if _G.C_Spell and type(_G.C_Spell.GetSpellName) == "function" then
+                                            local okSN, sn = pcall(_G.C_Spell.GetSpellName, dInfo.spellID)
+                                            if okSN and not _IsSecret(sn) and type(sn) == "string" and SafeTrim(sn) ~= "" then
+                                                resolvedName = SafeTrim(sn)
+                                            end
+                                        elseif type(_G.GetSpellInfo) == "function" then
+                                            local okSN, sn = pcall(_G.GetSpellInfo, dInfo.spellID)
+                                            if okSN and not _IsSecret(sn) and type(sn) == "string" and SafeTrim(sn) ~= "" then
+                                                resolvedName = SafeTrim(sn)
+                                            end
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            if resolvedName then
+                return string.format("%s (node %s)", resolvedName, tostring(nodeID or "?"))
+            end
+            return string.format("node %s", tostring(nodeID or "?"))
+        end
+
+        local failedLabels = {}
+        local maxShow = math.min(3, #remaining)
+        for i = 1, maxShow do
+            failedLabels[#failedLabels + 1] = DescribeFailedNode(remaining[i])
+        end
+        local failedSummary = table.concat(failedLabels, ", ")
+        if #remaining > maxShow then
+            failedSummary = failedSummary .. string.format(", +%d more", #remaining - maxShow)
+        end
+
         if type(C_Traits.RollbackConfig) == "function" then
             pcall(C_Traits.RollbackConfig, configID)
         end
         Print(string.format(
-            "Could not apply |cFFFBBF24%s|r: %d talent node(s) could not be learned (this saved string may be out of date for the current patch).",
+            "Could not apply |cFFFBBF24%s|r: %d talent node(s) could not be learned (%s). This saved build may be out of date for the current patch.",
             tostring(targetEntry.name or "Loadout"),
-            #remaining
+            #remaining,
+            failedSummary
         ))
         return
     end
@@ -4407,7 +4539,7 @@ function DynamicTalent:PopulatePrepBarTooltip(tooltip)
         tooltip:AddLine("|cFF38BDF8Right-Click:|r |cFFE2E8F0Silence This Reminder for Session|r", 1, 1, 1)
     else
         tooltip:AddLine("|cFF34D399Left-Click:|r |cFFE2E8F0Open 1-Click Talent Loadout Switcher|r", 1, 1, 1)
-        tooltip:AddLine(string.format("|cFF%sRight-Click:|r |cFFE2E8F0Open Talent Binds & Loadout Manager|r", accentHex), 1, 1, 1)
+        tooltip:AddLine(string.format("|cFF%sRight-Click:|r |cFFE2E8F0Open Loadouts & Edit & Binds Dock|r", accentHex), 1, 1, 1)
     end
 end
 
@@ -4435,7 +4567,7 @@ function DynamicTalent:HandlePrepBarClick(segButton, button)
         if _G.DynamicPrep and type(_G.DynamicPrep.HideBarPopovers) == "function" then
             pcall(_G.DynamicPrep.HideBarPopovers, _G.DynamicPrep)
         end
-        self:OpenTalentManagerModal(2)
+        self:OpenTalentEditDock(self:GetActiveTalentLibraryEntry(), { tab = 2 })
     else
         self:ToggleTalentPopover(segButton)
     end
@@ -4544,10 +4676,10 @@ function DynamicTalent:ToggleTalentPopover(anchor)
         p.footerBtn:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -8, 8)
         p.footerBtn.txt = CreateText(p.footerBtn, "OVERLAY", "GameFontHighlightSmall")
         p.footerBtn.txt:SetPoint("CENTER")
-        p.footerBtn.txt:SetText("Import / Talent Binds...")
+        p.footerBtn.txt:SetText("Edit & Binds...")
         p.footerBtn:SetScript("OnClick", function()
             p:Hide()
-            DynamicTalent:OpenTalentManagerModal(1)
+            DynamicTalent:OpenTalentEditDock(DynamicTalent:GetActiveTalentLibraryEntry(), { tab = 1 })
         end)
 
         p.rows = {}
@@ -4833,7 +4965,7 @@ function DynamicTalent:ShowTalentRowContextMenu(anchorRow, entry)
             divAfter = true,
             fn = function()
                 DynamicTalent:HideTalentRowContextMenu()
-                DynamicTalent:OpenTalentManagerModal(1, entry)
+                DynamicTalent:OpenTalentEditDock(entry, { tab = 1 })
             end,
         },
         {
@@ -4886,7 +5018,7 @@ function DynamicTalent:ShowTalentRowContextMenu(anchorRow, entry)
             divAfter = true,
             fn = function()
                 DynamicTalent:HideTalentRowContextMenu()
-                DynamicTalent:OpenTalentManagerModal(2, entry)
+                DynamicTalent:OpenTalentEditDock(entry, { tab = 2 })
             end,
         },
         {
@@ -4991,19 +5123,41 @@ function DynamicTalent:RefreshTalentDock()
         self:HideTalentTreeBackdrop()
         return
     end
+    local function SetDockInSpecialFrames(enable)
+        if type(_G.UISpecialFrames) ~= "table" then return end
+        local idxFound = nil
+        for i, n in ipairs(_G.UISpecialFrames) do
+            if n == "DynamicTalentLoadoutsDock" then idxFound = i; break end
+        end
+        if enable and not idxFound then
+            table.insert(_G.UISpecialFrames, "DynamicTalentLoadoutsDock")
+        elseif (not enable) and idxFound then
+            table.remove(_G.UISpecialFrames, idxFound)
+        end
+    end
+
     local psf = _G.PlayerSpellsFrame
     local tf = psf and psf.TalentsFrame
-    if not (psf and psf.IsShown and psf:IsShown() and tf and tf.IsShown and tf:IsShown()) then
-        if talentDockFrame then talentDockFrame:Hide() end
+    local psfShown = (psf and psf.IsShown and psf:IsShown() and tf and tf.IsShown and tf:IsShown()) and true or false
+    local wantPendingFloat = (self._pendingFloatDockOpen == true)
+    local isFloating = (not psfShown) and ((talentDockFrame and talentDockFrame.isFloatingMode == true) or wantPendingFloat)
+    if (not psfShown) and (not isFloating) then
+        if talentDockFrame then
+            SetDockInSpecialFrames(false)
+            talentDockFrame:Hide()
+        end
         self:HideTalentRowContextMenu()
         return
     end
+    self._pendingFloatDockOpen = nil
 
-    self:EnsureHeroMedallionHooks()
-    self:UpdateTalentTreeBackdrop()
+    if psfShown then
+        self:EnsureHeroMedallionHooks()
+        self:UpdateTalentTreeBackdrop()
+    end
 
     local getGranular = _G.DynamicSuite and _G.DynamicSuite.GetGranularConflictMode
-    if type(getGranular) == "function" then
+    if psfShown and type(getGranular) == "function" then
         if getGranular("DynamicTalent", "TalentLoadoutManager") == "YIELD_TO_EXTERNAL"
             or getGranular("DynamicTalent", "TalentLoadoutsEx") == "YIELD_TO_EXTERNAL"
             or getGranular("DynamicTalent", "BtWLoadouts") == "YIELD_TO_EXTERNAL"
@@ -5017,14 +5171,79 @@ function DynamicTalent:RefreshTalentDock()
     local tlmLoaded = (type(_G.TalentLoadoutManagerAPI) == "table")
     local ar, ag, ab, accentHex = GetActiveAccentRGB()
     if not talentDockFrame then
-        local f = CreateFrame("Frame", "DynamicTalentLoadoutsDock", psf, "BackdropTemplate")
-        f:SetFrameStrata("HIGH")
+        local dockParent = psfShown and psf or UIParent
+        local f = CreateFrame("Frame", "DynamicTalentLoadoutsDock", dockParent, "BackdropTemplate")
+        f:SetFrameStrata(psfShown and "HIGH" or "DIALOG")
         f:EnableMouse(true)
+        f:SetClampedToScreen(true)
+        f:RegisterForDrag("LeftButton")
+        f:SetScript("OnDragStart", function(selfF)
+            if selfF.isFloatingMode and not IsPlayerInCombat() and type(selfF.StartMoving) == "function" then
+                selfF:StartMoving()
+            end
+        end)
+        f:SetScript("OnDragStop", function(selfF)
+            if type(selfF.StopMovingOrSizing) == "function" then
+                selfF:StopMovingOrSizing()
+            end
+        end)
+        f:HookScript("OnHide", function(selfF)
+            if selfF.isFloatingMode then
+                selfF.isFloatingMode = false
+                SetDockInSpecialFrames(false)
+            end
+        end)
         f.rows = {}
+
+        f.btnCloseFloat = CreateFrame("Button", nil, f, "BackdropTemplate")
+        f.btnCloseFloat:SetSize(20, 18)
+        f.btnCloseFloat:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, -6)
+        f.btnCloseFloat.txt = CreateText(f.btnCloseFloat, "OVERLAY", "GameFontHighlightSmall", 11)
+        f.btnCloseFloat.txt:SetPoint("CENTER", 0, 0)
+        f.btnCloseFloat.txt:SetText("X")
+        f.btnCloseFloat:SetScript("OnClick", function()
+            f.isFloatingMode = false
+            SetDockInSpecialFrames(false)
+            f:Hide()
+        end)
+        f.btnCloseFloat:SetScript("OnEnter", function(s)
+            if GameTooltip then
+                GameTooltip:SetOwner(s, "ANCHOR_RIGHT")
+                GameTooltip:AddLine("Close Loadouts Dock", 1, 1, 1)
+                GameTooltip:AddLine("Press N anytime to dock this panel directly beside Blizzard's Talent Tree.", 0.88, 0.91, 0.95, true)
+                GameTooltip:Show()
+            end
+        end)
+        f.btnCloseFloat:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        f.btnCloseFloat:Hide()
+
+        f.btnQuickAdd = CreateFrame("Button", nil, f, "BackdropTemplate")
+        f.btnQuickAdd:SetSize(20, 18)
+        f.btnQuickAdd:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, -6)
+        f.btnQuickAdd.txt = CreateText(f.btnQuickAdd, "OVERLAY", "GameFontHighlightSmall", 12)
+        f.btnQuickAdd.txt:SetPoint("CENTER", 0, 0)
+        f.btnQuickAdd.txt:SetText("+")
+        f.btnQuickAdd:SetScript("OnClick", function()
+            f.dockMode = "EDIT"
+            f.dockEditEntry = nil
+            DynamicTalent:HideTalentRowContextMenu()
+            DynamicTalent:RefreshTalentDock()
+        end)
+        f.btnQuickAdd:SetScript("OnEnter", function(s)
+            if GameTooltip then
+                GameTooltip:SetOwner(s, "ANCHOR_RIGHT")
+                GameTooltip:AddLine("New / Import Build", 1, 1, 1)
+                GameTooltip:AddLine("Save your current build or import a Blizzard talent string inside the dock.", 0.88, 0.91, 0.95, true)
+                GameTooltip:Show()
+            end
+        end)
+        f.btnQuickAdd:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
 
         f.hdr = CreateText(f, "OVERLAY", "GameFontHighlightSmall")
         f.hdr:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -9)
+        f.hdr:SetPoint("RIGHT", f.btnQuickAdd, "LEFT", -6, 0)
         f.hdr:SetJustifyH("LEFT")
+        f.hdr:SetWordWrap(false)
 
         local function MkTopBtn(lbl, x, y, w, cb)
             local b = CreateFrame("Button", nil, f, "BackdropTemplate")
@@ -5037,60 +5256,94 @@ function DynamicTalent:RefreshTalentDock()
             return b
         end
 
-        f.btnNewImport = MkTopBtn("+ New / Import", 8, -28, 110, function()
+        f.dockMode = "LIST"
+        f.dockTabLoadouts = MkTopBtn("Loadouts", 8, -28, 100, function()
+            f.dockMode = "LIST"
             DynamicTalent:HideTalentRowContextMenu()
-            DynamicTalent:OpenTalentManagerModal(1, nil)
+            DynamicTalent:RefreshTalentDock()
         end)
-        f.btnBoss = MkTopBtn("Talent Binds", 122, -28, 90, function()
+        f.dockTabEdit = MkTopBtn("Edit & Binds", 112, -28, 100, function()
+            f.dockMode = "EDIT"
             DynamicTalent:HideTalentRowContextMenu()
-            DynamicTalent:OpenTalentManagerModal(2, nil)
+            DynamicTalent:RefreshTalentDock()
         end)
-        f.btnBoss:SetScript("OnEnter", function(s)
-            if GameTooltip then
-                GameTooltip:SetOwner(s, "ANCHOR_RIGHT")
-                GameTooltip:AddLine("Talent Binds", 1, 1, 1)
-                GameTooltip:AddLine("Bind saved builds to Raid Bosses, Mythic+ Dungeons, PvP modes, or Zone Defaults.", 0.88, 0.91, 0.95, true)
-                GameTooltip:Show()
-            end
+
+        -- Legacy quick-action buttons kept hidden in streamlined LIST mode (replaced by compact header + button)
+        f.btnNewImport = MkTopBtn("+ New / Import", 8, -54, 110, function()
+            f.dockMode = "EDIT"
+            f.dockEditEntry = nil
+            DynamicTalent:HideTalentRowContextMenu()
+            DynamicTalent:RefreshTalentDock()
         end)
-        f.btnBoss:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+        f.btnNewImport:Hide()
+        f.btnBoss = MkTopBtn("Auto-Binds", 122, -54, 90, function()
+            f.dockMode = "EDIT"
+            DynamicTalent:HideTalentRowContextMenu()
+            DynamicTalent:RefreshTalentDock()
+        end)
+        f.btnBoss:Hide()
 
         f.specBar = CreateFrame("Frame", nil, f, "BackdropTemplate")
-        f.specBar:SetHeight(30)
-        f.specBar:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -56)
-        f.specBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, -56)
+        f.specBar:SetHeight(26)
+        f.specBar:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -54)
+        f.specBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, -54)
         SetPixelBackdrop(f.specBar, { 0.043, 0.051, 0.071, 0.96 }, COLORS.BorderSubtle, 1)
         f.specBtns = {}
 
         f.scroll = CreateFrame("ScrollFrame", nil, f)
-        f.scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -92)
-        f.scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, 8)
+        f.scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -85)
+        f.scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -10, 8)
         f.scroll:EnableMouseWheel(true)
         f.content = CreateFrame("Frame", nil, f.scroll)
-        f.content:SetWidth(196)
+        f.content:SetWidth(204)
         f.scroll:SetScrollChild(f.content)
 
         f.track = CreateFrame("Frame", nil, f, "BackdropTemplate")
         f.track:SetWidth(4)
-        f.track:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -92)
-        f.track:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -4, 10)
-        SetPixelBackdrop(f.track, { 0.043, 0.051, 0.071, 0.90 }, { 0, 0, 0, 0 }, 0)
-        f.thumb = f.track:CreateTexture(nil, "OVERLAY")
-        f.thumb:SetWidth(4)
-        f.thumb:SetPoint("TOP", f.track, "TOP", 0, 0)
+        f.track:SetPoint("TOPRIGHT", f, "TOPRIGHT", -3, -85)
+        f.track:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -3, 10)
+        f.track:EnableMouse(true)
+        SetPixelBackdrop(f.track, { 0.035, 0.039, 0.051, 0.90 }, { 0, 0, 0, 0 }, 0)
+        f.thumbBtn = CreateFrame("Button", nil, f.track)
+        f.thumbBtn:SetWidth(4)
+        f.thumbBtn:SetPoint("TOP", f.track, "TOP", 0, 0)
+        f.thumbBtn:EnableMouse(true)
+        f.thumb = f.thumbBtn:CreateTexture(nil, "OVERLAY")
+        f.thumb:SetAllPoints(f.thumbBtn)
+        f.thumb:SetColorTexture(0.45, 0.52, 0.64, 0.68)
         f.UpdateScroll = function()
             local vh = f.scroll:GetHeight() or 1
             local th = f.content:GetHeight() or 1
             local maxS = math.max(0, th - vh)
-            if maxS <= 1 then f.track:Hide(); return end
+            local r2, g2, b2 = GetActiveAccentRGB()
+            if f.thumbBtn.isDragging or (f.thumbBtn.IsMouseOver and f.thumbBtn:IsMouseOver()) then
+                f.thumb:SetColorTexture(r2, g2, b2, 0.95)
+            else
+                f.thumb:SetColorTexture(0.45, 0.52, 0.64, 0.68)
+            end
+            if maxS <= 1 then f.track:Hide(); f.scroll:SetVerticalScroll(0); return end
             f.track:Show()
             local cur = math.max(0, math.min(maxS, f.scroll:GetVerticalScroll() or 0))
             local trH = f.track:GetHeight() or 1
             local tbH = math.max(20, math.floor(trH * (vh / th)))
-            f.thumb:SetHeight(tbH)
-            f.thumb:ClearAllPoints()
-            f.thumb:SetPoint("TOP", f.track, "TOP", 0, -math.floor((cur / maxS) * math.max(1, trH - tbH)))
+            f.thumbBtn:SetHeight(tbH)
+            f.thumbBtn:ClearAllPoints()
+            f.thumbBtn:SetPoint("TOP", f.track, "TOP", 0, -math.floor((cur / maxS) * math.max(1, trH - tbH)))
         end
+        f.thumbBtn:SetScript("OnEnter", function() f.UpdateScroll() end)
+        f.thumbBtn:SetScript("OnLeave", function() f.UpdateScroll() end)
+        f.track:SetScript("OnMouseDown", function(tr, btn)
+            if btn ~= "LeftButton" then return end
+            local maxS = math.max(0, (f.content:GetHeight() or 1) - (f.scroll:GetHeight() or 1))
+            if maxS <= 1 then return end
+            local tTop, trH = tr:GetTop(), tr:GetHeight() or 1
+            local _, cy = GetCursorPosition()
+            cy = cy / (tr:GetEffectiveScale() or 1)
+            local tbH = f.thumbBtn:GetHeight() or 20
+            local ratio = math.max(0, math.min(1, ((tTop - cy) - (tbH * 0.5)) / math.max(1, trH - tbH)))
+            f.scroll:SetVerticalScroll(ratio * maxS)
+            f.UpdateScroll()
+        end)
         f.scroll:SetScript("OnMouseWheel", function(selfS, delta)
             DynamicTalent:HideTalentRowContextMenu()
             local maxS = math.max(0, (f.content:GetHeight() or 1) - (selfS:GetHeight() or 1))
@@ -5135,15 +5388,28 @@ function DynamicTalent:RefreshTalentDock()
     end
 
     local f = talentDockFrame
-    f:SetParent(psf)
+    if psfShown then
+        if f.GetParent and f.SetParent and f:GetParent() ~= psf then
+            f:SetParent(psf)
+        end
+    else
+        if f.GetParent and f.SetParent and f:GetParent() ~= UIParent then
+            f:SetParent(UIParent)
+        end
+    end
     SetPixelBackdrop(f, { 0.031, 0.039, 0.055, 0.96 }, { ar, ag, ab, 0.78 }, 1)
 
-    if tlmLoaded then
+    if tlmLoaded and psfShown then
         f:SetSize(224, 32)
         f:ClearAllPoints()
         f:SetPoint("BOTTOMLEFT", psf, "TOPLEFT", 0, 6)
         f.hdr:Hide()
+        if f.dockTabLoadouts then f.dockTabLoadouts:Hide() end
+        if f.dockTabEdit then f.dockTabEdit:Hide() end
+        if f.editPane then f.editPane:Hide() end
         f.btnNewImport:Hide(); f.btnBoss:Hide()
+        if f.btnQuickAdd then f.btnQuickAdd:Hide() end
+        if f.btnCloseFloat then f.btnCloseFloat:Hide() end
         if f.specBar then f.specBar:Hide() end
         if f.scroll then f.scroll:Hide() end
         if f.track then f.track:Hide() end
@@ -5154,19 +5420,110 @@ function DynamicTalent:RefreshTalentDock()
         return
     end
 
+    if self._pendingDockMode ~= nil then
+        f.dockMode = self._pendingDockMode
+        self._pendingDockMode = nil
+    end
+    if self._pendingDockEntry ~= nil then
+        f.dockEditEntry = self._pendingDockEntry
+        self._pendingDockEntry = nil
+    end
     f.tlmBtn:Hide()
-    f:SetWidth(220)
-    f:ClearAllPoints()
-    f:SetPoint("TOPRIGHT", psf, "TOPLEFT", -6, 0)
-    f:SetPoint("BOTTOMRIGHT", psf, "BOTTOMLEFT", -6, 0)
-    f.hdr:SetText(string.format("|cFFCBD5E1Dynamic|r|cFFFFFFFFTalent|r  |  |cFF%sTalent Loadouts|r", accentHex))
+    local isEditDock = (f.dockMode == "EDIT")
+    local targetW = isEditDock and 352 or 220
+    if psfShown then
+        f.isFloatingMode = false
+        SetDockInSpecialFrames(false)
+        if f.GetParent and f.SetParent and f:GetParent() ~= psf then
+            f:SetParent(psf)
+        end
+        f:SetFrameStrata("HIGH")
+        f:SetMovable(false)
+        f:SetWidth(targetW)
+        f:ClearAllPoints()
+        f:SetPoint("TOPRIGHT", psf, "TOPLEFT", -6, 0)
+        f:SetPoint("BOTTOMRIGHT", psf, "BOTTOMLEFT", -6, 0)
+        if f.btnCloseFloat then f.btnCloseFloat:Hide() end
+        if f.btnQuickAdd then
+            f.btnQuickAdd:ClearAllPoints()
+            f.btnQuickAdd:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, -6)
+        end
+    else
+        f.isFloatingMode = true
+        SetDockInSpecialFrames(true)
+        if f.GetParent and f.SetParent and f:GetParent() ~= UIParent then
+            f:SetParent(UIParent)
+        end
+        f:SetFrameStrata("DIALOG")
+        f:SetMovable(true)
+        f:SetSize(targetW, 580)
+        if not f._floatPositioned then
+            f:ClearAllPoints()
+            f:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
+            f._floatPositioned = true
+        end
+        if f.btnCloseFloat then
+            SetPixelBackdrop(f.btnCloseFloat, COLORS.BgElevated, COLORS.BorderSubtle, 1)
+            f.btnCloseFloat.txt:SetTextColor(0.86, 0.90, 0.96, 1)
+            f.btnCloseFloat:Show()
+        end
+        if f.btnQuickAdd and f.btnCloseFloat then
+            f.btnQuickAdd:ClearAllPoints()
+            f.btnQuickAdd:SetPoint("RIGHT", f.btnCloseFloat, "LEFT", -4, 0)
+        end
+    end
+    f.hdr:SetText(isEditDock
+        and string.format("|cFFCBD5E1Dynamic|r|cFFFFFFFFTalent|r  |  |cFF%sEdit & Binds|r", accentHex)
+        or "|cFFCBD5E1Dynamic|r|cFFFFFFFFTalent|r")
     f.hdr:Show()
-    f.thumb:SetColorTexture(ar, ag, ab, 0.85)
+
+    if f.dockTabLoadouts and f.dockTabEdit then
+        local tabW = isEditDock and 166 or 100
+        f.dockTabLoadouts:SetSize(tabW, 22)
+        f.dockTabLoadouts:ClearAllPoints()
+        f.dockTabLoadouts:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -28)
+        f.dockTabEdit:SetSize(tabW, 22)
+        f.dockTabEdit:ClearAllPoints()
+        f.dockTabEdit:SetPoint("LEFT", f.dockTabLoadouts, "RIGHT", 4, 0)
+        SetPixelBackdrop(f.dockTabLoadouts,
+            (not isEditDock) and { ar * 0.38, ag * 0.38, ab * 0.38, 0.98 } or COLORS.BgElevated,
+            (not isEditDock) and { ar, ag, ab, 0.95 } or COLORS.BorderSubtle, 1)
+        SetPixelBackdrop(f.dockTabEdit,
+            isEditDock and { ar * 0.38, ag * 0.38, ab * 0.38, 0.98 } or COLORS.BgElevated,
+            isEditDock and { ar, ag, ab, 0.95 } or COLORS.BorderSubtle, 1)
+        f.dockTabLoadouts:Show()
+        f.dockTabEdit:Show()
+    end
+
+    if isEditDock then
+        f.btnNewImport:Hide(); f.btnBoss:Hide()
+        if f.btnQuickAdd then f.btnQuickAdd:Hide() end
+        if f.specBar then f.specBar:Hide() end
+        if f.scroll then f.scroll:Hide() end
+        if f.track then f.track:Hide() end
+        for _, r in ipairs(f.rows) do r:Hide() end
+        if self.BuildDockEditPane then
+            self:BuildDockEditPane(f)
+        end
+        if f.editPane then
+            f.editPane:Show()
+            if f.editPane.Refresh then f.editPane:Refresh(f.dockEditEntry) end
+        end
+        f:Show()
+        if self.UpdateTalentDockCastBar then self:UpdateTalentDockCastBar() end
+        return
+    end
+
+    if f.editPane then f.editPane:Hide() end
+    if f.UpdateScroll then f.UpdateScroll() end
     if f.scroll then f.scroll:Show() end
-    SetPixelBackdrop(f.btnNewImport, { ar * 0.36, ag * 0.36, ab * 0.36, 0.98 }, { ar, ag, ab, 0.92 }, 1)
-    f.btnNewImport:Show()
-    SetPixelBackdrop(f.btnBoss, COLORS.BgElevated, COLORS.BorderSubtle, 1)
-    f.btnBoss:Show()
+    f.btnNewImport:Hide()
+    f.btnBoss:Hide()
+    if f.btnQuickAdd then
+        SetPixelBackdrop(f.btnQuickAdd, { ar * 0.36, ag * 0.36, ab * 0.36, 0.98 }, { ar, ag, ab, 0.92 }, 1)
+        f.btnQuickAdd.txt:SetTextColor(1, 1, 1, 1)
+        f.btnQuickAdd:Show()
+    end
 
     if f.specBar then
         f.specBar:Show()
@@ -5205,10 +5562,10 @@ function DynamicTalent:RefreshTalentDock()
                 local sb = f.specBtns[sIdx]
                 if not sb then
                     sb = CreateFrame("Button", nil, f.specBar, "BackdropTemplate")
-                    sb:SetHeight(24)
+                    sb:SetHeight(20)
                     sb:RegisterForClicks("LeftButtonUp", "RightButtonUp")
                     sb.icon = sb:CreateTexture(nil, "ARTWORK")
-                    sb.icon:SetSize(20, 20)
+                    sb.icon:SetSize(18, 18)
                     sb.icon:SetPoint("CENTER", sb, "CENTER", 0, 0)
                     sb.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
                     sb.lootPip = sb:CreateTexture(nil, "OVERLAY")
@@ -5222,7 +5579,7 @@ function DynamicTalent:RefreshTalentDock()
                 sb:SetWidth(btnW)
                 sb:ClearAllPoints()
                 sb:SetPoint("LEFT", f.specBar, "LEFT", 2 + ((sIdx - 1) * (btnW + 4)), 0)
-                sb.icon:SetSize(20, 20)
+                sb.icon:SetSize(18, 18)
                 sb.icon:ClearAllPoints()
                 sb.icon:SetPoint("CENTER", sb, "CENTER", 0, 0)
                 sb.icon:SetTexture(sIcon or 134400)
@@ -5291,26 +5648,26 @@ function DynamicTalent:RefreshTalentDock()
         local row = f.rows[idx]
         if not row then
             row = CreateFrame("Button", nil, f.content, "BackdropTemplate")
-            row:SetSize(196, 23)
+            row:SetSize(204, 24)
             row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
             row.dot = row:CreateTexture(nil, "OVERLAY")
-            row.dot:SetSize(6, 6)
-            row.dot:SetPoint("LEFT", row, "LEFT", 7, 0)
+            row.dot:SetSize(5, 5)
+            row.dot:SetPoint("LEFT", row, "LEFT", 5, 0)
             row.editBtn = CreateFrame("Button", nil, row, "BackdropTemplate")
-            row.editBtn:SetSize(34, 17)
-            row.editBtn:SetPoint("RIGHT", row, "RIGHT", -3, 0)
-            row.editBtn.txt = CreateText(row.editBtn, "OVERLAY", "GameFontHighlightSmall")
+            row.editBtn:SetSize(30, 17)
+            row.editBtn:SetPoint("RIGHT", row, "RIGHT", -2, 0)
+            row.editBtn.txt = CreateText(row.editBtn, "OVERLAY", "GameFontHighlightSmall", 9)
             row.editBtn.txt:SetPoint("CENTER")
             row.editBtn.txt:SetText("Edit")
             row.editBtn:Hide()
-            row.bindTag = CreateText(row, "OVERLAY", "GameFontHighlightSmall")
-            row.bindTag:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+            row.bindTag = CreateText(row, "OVERLAY", "GameFontHighlightSmall", 9)
+            row.bindTag:SetPoint("RIGHT", row, "RIGHT", -4, 0)
             row.bindTag:SetJustifyH("RIGHT")
             row.bindTag:SetWordWrap(false)
             row.bindTag:Hide()
             row.txt = CreateText(row, "OVERLAY", "GameFontHighlightSmall")
-            row.txt:SetPoint("LEFT", row.dot, "RIGHT", 6, 0)
-            row.txt:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+            row.txt:SetPoint("LEFT", row.dot, "RIGHT", 4, 0)
+            row.txt:SetPoint("RIGHT", row, "RIGHT", -4, 0)
             row.txt:SetJustifyH("LEFT")
             row.txt:SetWordWrap(false)
             f.rows[idx] = row
@@ -5323,7 +5680,7 @@ function DynamicTalent:RefreshTalentDock()
         row._dtEntryID = entry.id
         row._dtRowState = isAct and "ACTIVE" or (isMod and "MODIFIED" or "IDLE")
         row:ClearAllPoints()
-        row:SetPoint("TOPLEFT", f.content, "TOPLEFT", 0, -((idx - 1) * 25))
+        row:SetPoint("TOPLEFT", f.content, "TOPLEFT", 0, -((idx - 1) * 26))
         if isAct then
             row.dot:SetColorTexture(0.063, 0.725, 0.506, 1)
         elseif isMod then
@@ -5355,13 +5712,13 @@ function DynamicTalent:RefreshTalentDock()
 
         local function ApplyIdleRowAnchors()
             row.txt:ClearAllPoints()
-            row.txt:SetPoint("LEFT", row.dot, "RIGHT", 6, 0)
+            row.txt:SetPoint("LEFT", row.dot, "RIGHT", 4, 0)
             if row._hasBindTag then
                 row.bindTag:Show()
-                row.txt:SetPoint("RIGHT", row.bindTag, "LEFT", -4, 0)
+                row.txt:SetPoint("RIGHT", row.bindTag, "LEFT", -3, 0)
             else
                 row.bindTag:Hide()
-                row.txt:SetPoint("RIGHT", row, "RIGHT", -6, 0)
+                row.txt:SetPoint("RIGHT", row, "RIGHT", -4, 0)
             end
         end
         ApplyIdleRowAnchors()
@@ -5420,8 +5777,8 @@ function DynamicTalent:RefreshTalentDock()
             row.bindTag:Hide()
             row.editBtn:Show()
             row.txt:ClearAllPoints()
-            row.txt:SetPoint("LEFT", row.dot, "RIGHT", 6, 0)
-            row.txt:SetPoint("RIGHT", row.editBtn, "LEFT", -4, 0)
+            row.txt:SetPoint("LEFT", row.dot, "RIGHT", 4, 0)
+            row.txt:SetPoint("RIGHT", row.editBtn, "LEFT", -3, 0)
             ShowRowTooltip(s)
         end)
         row:SetScript("OnLeave", SyncRowHoverLeave)
@@ -5432,8 +5789,8 @@ function DynamicTalent:RefreshTalentDock()
             row.bindTag:Hide()
             eb:Show()
             row.txt:ClearAllPoints()
-            row.txt:SetPoint("LEFT", row.dot, "RIGHT", 6, 0)
-            row.txt:SetPoint("RIGHT", eb, "LEFT", -4, 0)
+            row.txt:SetPoint("LEFT", row.dot, "RIGHT", 4, 0)
+            row.txt:SetPoint("RIGHT", eb, "LEFT", -3, 0)
             if GameTooltip then
                 GameTooltip:SetOwner(eb, "ANCHOR_RIGHT")
                 GameTooltip:AddLine("Rename / Edit Build", 1, 1, 1)
@@ -5448,7 +5805,9 @@ function DynamicTalent:RefreshTalentDock()
         end)
         row.editBtn:SetScript("OnClick", function()
             DynamicTalent:HideTalentRowContextMenu()
-            DynamicTalent:OpenTalentManagerModal(1, entry)
+            f.dockMode = "EDIT"
+            f.dockEditEntry = entry
+            DynamicTalent:RefreshTalentDock()
         end)
         row:SetScript("OnClick", function(s, btn)
             if btn == "RightButton" then
@@ -5470,7 +5829,7 @@ function DynamicTalent:RefreshTalentDock()
         end)
         row:Show()
     end
-    f.content:SetHeight(math.max(25, #sortedLib * 25))
+    f.content:SetHeight(math.max(26, #sortedLib * 26))
     f:Show()
     if C_Timer and C_Timer.After then C_Timer.After(0, f.UpdateScroll) end
     if self.UpdateTalentDockCastBar then
@@ -5486,13 +5845,13 @@ function DynamicTalent:UpdateTalentDockCastBar(forceHide)
     local function SetDockScrollBottom(px)
         if f.scroll then
             f.scroll:ClearAllPoints()
-            f.scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 8, -92)
-            f.scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -12, px)
+            f.scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 6, -85)
+            f.scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -10, px)
         end
         if f.track then
             f.track:ClearAllPoints()
-            f.track:SetPoint("TOPRIGHT", f, "TOPRIGHT", -4, -92)
-            f.track:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -4, px + 2)
+            f.track:SetPoint("TOPRIGHT", f, "TOPRIGHT", -3, -85)
+            f.track:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -3, px + 2)
         end
         if f.UpdateScroll then f.UpdateScroll() end
     end
@@ -5564,7 +5923,7 @@ function DynamicTalent:EnsureTalentDockHooks()
             end
         end)
         psf:HookScript("OnHide", function()
-            if talentDockFrame then talentDockFrame:Hide() end
+            if talentDockFrame and not talentDockFrame.isFloatingMode then talentDockFrame:Hide() end
             DynamicTalent:HideTalentRowContextMenu()
             DynamicTalent:PauseTalentTreeBackdropAnims()
         end)
@@ -5575,7 +5934,7 @@ function DynamicTalent:EnsureTalentDockHooks()
                 DynamicTalent:UpdateTalentTreeBackdrop()
             end)
             psf.TalentsFrame:HookScript("OnHide", function()
-                if talentDockFrame then talentDockFrame:Hide() end
+                if talentDockFrame and not talentDockFrame.isFloatingMode then talentDockFrame:Hide() end
                 DynamicTalent:PauseTalentTreeBackdropAnims()
             end)
         end
@@ -6758,6 +7117,7 @@ function DynamicTalent:ShowTalentReminderToast(targetID, targetName, zoneLabel, 
 
     if _G.DynamicSuite and type(_G.DynamicSuite.ShowSharedToast) == "function" then
         local okShown, resShown = pcall(_G.DynamicSuite.ShowSharedToast, f, {
+            moduleKey = "DynamicTalent",
             toastKind = "ACTION",
             title = titleText,
             badge = badgeText,
@@ -6770,6 +7130,10 @@ function DynamicTalent:ShowTalentReminderToast(targetID, targetName, zoneLabel, 
             StyleToastSwapButton(f.swapBtn, GetTalentSharedToastStyle(), false)
             return
         end
+    end
+
+    if _G.DynamicSuite and type(_G.DynamicSuite.IsModuleToastEnabled) == "function" and not _G.DynamicSuite.IsModuleToastEnabled("DynamicTalent") then
+        return
     end
 
     self:ApplyTalentReminderToastVisuals()
@@ -6793,7 +7157,7 @@ function DynamicTalent:ShowTalentReminderToast(targetID, targetName, zoneLabel, 
         end
     end
     if _G.DynamicSuite and type(_G.DynamicSuite.PlaySharedToastSound) == "function" then
-        pcall(_G.DynamicSuite.PlaySharedToastSound)
+        pcall(_G.DynamicSuite.PlaySharedToastSound, "DynamicTalent")
     end
     if dur > 0 then
         f.holdAnim:SetDuration(dur)
@@ -10634,7 +10998,636 @@ local function PopulateTalentManagerCore(host, isModal)
     return f
 end
 
-function DynamicTalent:OpenTalentManagerModal(initialTab, targetEntry)
+function DynamicTalent:BuildDockEditPane(dock)
+    if dock.editPane then return dock.editPane end
+    local ar, ag, ab = GetActiveAccentRGB()
+    local pane = CreateFrame("Frame", nil, dock)
+    pane:SetPoint("TOPLEFT", dock, "TOPLEFT", 8, -54)
+    pane:SetPoint("BOTTOMRIGHT", dock, "BOTTOMRIGHT", -8, 10)
+    dock.editPane = pane
+
+    local sf = CreateFrame("ScrollFrame", nil, pane)
+    sf:SetPoint("TOPLEFT", pane, "TOPLEFT", 0, 0)
+    sf:SetPoint("BOTTOMRIGHT", pane, "BOTTOMRIGHT", -8, 0)
+    sf:EnableMouseWheel(true)
+    sf:SetClipsChildren(true)
+
+    local sc = CreateFrame("Frame", nil, sf)
+    sc:SetSize(328, 600)
+    sf:SetScrollChild(sc)
+
+    local trk = CreateFrame("Frame", nil, pane, "BackdropTemplate")
+    trk:SetWidth(4)
+    trk:SetPoint("TOPRIGHT", pane, "TOPRIGHT", 0, 0)
+    trk:SetPoint("BOTTOMRIGHT", pane, "BOTTOMRIGHT", 0, 0)
+    trk:EnableMouse(true)
+    SetPixelBackdrop(trk, { 0.035, 0.039, 0.051, 0.90 }, { 0, 0, 0, 0 }, 0)
+
+    local thm = CreateFrame("Button", nil, trk)
+    thm:SetWidth(4)
+    thm:SetPoint("TOP", trk, "TOP", 0, 0)
+    thm:EnableMouse(true)
+    local thmTex = thm:CreateTexture(nil, "OVERLAY")
+    thmTex:SetAllPoints(thm)
+    thmTex:SetColorTexture(0.45, 0.52, 0.64, 0.68)
+
+    local function UpdateEditScroll()
+        local r2, g2, b2 = GetActiveAccentRGB()
+        if thm.isDragging or (thm.IsMouseOver and thm:IsMouseOver()) then
+            thmTex:SetColorTexture(r2, g2, b2, 0.95)
+        else
+            thmTex:SetColorTexture(0.45, 0.52, 0.64, 0.68)
+        end
+        local vh = sf:GetHeight() or 320
+        local ch = sc:GetHeight() or 540
+        local maxS = math.max(0, ch - vh)
+        if maxS <= 1 then
+            trk:Hide()
+            sf:SetVerticalScroll(0)
+            return
+        end
+        trk:Show()
+        local trH = trk:GetHeight() or vh
+        local tbH = math.max(22, math.floor(trH * (vh / ch)))
+        thm:SetHeight(tbH)
+        local cur = math.max(0, math.min(maxS, sf:GetVerticalScroll() or 0))
+        thm:ClearAllPoints()
+        thm:SetPoint("TOP", trk, "TOP", 0, -math.floor((cur / maxS) * math.max(1, trH - tbH)))
+    end
+    thm:SetScript("OnEnter", UpdateEditScroll)
+    thm:SetScript("OnLeave", UpdateEditScroll)
+    trk:SetScript("OnMouseDown", function(t, btn)
+        if btn ~= "LeftButton" then return end
+        local maxS = math.max(0, (sc:GetHeight() or 540) - (sf:GetHeight() or 320))
+        if maxS <= 1 then return end
+        local tTop, trH = t:GetTop(), t:GetHeight() or 1
+        local _, cy = GetCursorPosition()
+        cy = cy / (t:GetEffectiveScale() or 1)
+        local tbH = thm:GetHeight() or 22
+        local ratio = math.max(0, math.min(1, ((tTop - cy) - (tbH * 0.5)) / math.max(1, trH - tbH)))
+        sf:SetVerticalScroll(ratio * maxS)
+        UpdateEditScroll()
+    end)
+    sf:SetScript("OnMouseWheel", function(_, delta)
+        local maxS = math.max(0, (sc:GetHeight() or 540) - (sf:GetHeight() or 320))
+        if maxS <= 1 then return end
+        sf:SetVerticalScroll(math.max(0, math.min(maxS, (sf:GetVerticalScroll() or 0) - (delta * 32))))
+        UpdateEditScroll()
+    end)
+
+    -- Top Target Build Bar (full 326px width; retired legacy Pop-Out button removed)
+    local targetBtn = CreateFrame("Button", nil, sc, "BackdropTemplate")
+    targetBtn:SetSize(326, 24)
+    targetBtn:SetPoint("TOPLEFT", sc, "TOPLEFT", 0, 0)
+    SetPixelBackdrop(targetBtn, COLORS.BgElevated, COLORS.BorderSubtle, 1)
+    targetBtn.txt = CreateText(targetBtn, "OVERLAY", "GameFontHighlightSmall")
+    targetBtn.txt:SetPoint("LEFT", targetBtn, "LEFT", 8, 0)
+    targetBtn.txt:SetPoint("RIGHT", targetBtn, "RIGHT", -8, 0)
+    targetBtn.txt:SetJustifyH("LEFT")
+    targetBtn.txt:SetWordWrap(false)
+
+    -- Card 1: Save / Import Build
+    local saveBox = CreateFrame("Frame", nil, sc, "BackdropTemplate")
+    saveBox:SetPoint("TOPLEFT", targetBtn, "BOTTOMLEFT", 0, -6)
+    saveBox:SetPoint("TOPRIGHT", targetBtn, "BOTTOMRIGHT", 0, -6)
+    saveBox:SetHeight(196)
+    SetPixelBackdrop(saveBox, { 0.043, 0.051, 0.071, 0.94 }, { 1, 1, 1, 0.08 }, 1)
+
+    local saveHdr = CreateText(saveBox, "OVERLAY", "GameFontHighlightSmall")
+    saveHdr:SetPoint("TOPLEFT", saveBox, "TOPLEFT", 10, -8)
+    saveHdr:SetText("SAVE OR IMPORT BUILD")
+
+    local capBtn = CreateFrame("Button", nil, saveBox, "BackdropTemplate")
+    capBtn:SetSize(142, 22)
+    capBtn:SetPoint("TOPRIGHT", saveBox, "TOPRIGHT", -8, -5)
+    SetPixelBackdrop(capBtn, COLORS.BgElevated, { ar, ag, ab, 0.72 }, 1)
+    capBtn.txt = CreateText(capBtn, "OVERLAY", "GameFontHighlightSmall", 10)
+    capBtn.txt:SetPoint("CENTER")
+    capBtn.txt:SetText("Capture Current Tree")
+
+    local nameEB = CreateFrame("EditBox", nil, saveBox, "BackdropTemplate")
+    nameEB:SetHeight(24)
+    nameEB:SetPoint("TOPLEFT", saveBox, "TOPLEFT", 8, -32)
+    nameEB:SetPoint("TOPRIGHT", saveBox, "TOPRIGHT", -8, -32)
+    nameEB:SetAutoFocus(false)
+    nameEB:SetTextInsets(8, 8, 0, 0)
+    SetPixelBackdrop(nameEB, { 0.024, 0.027, 0.039, 0.98 }, { 1, 1, 1, 0.14 }, 1)
+    SetFontSafe(nameEB, 11, "")
+    nameEB:SetTextColor(1, 1, 1, 0.98)
+
+    local catDefs = {
+        { key = "Raid",   label = "Raid",       w = 64 },
+        { key = "M+",     label = "Mythic+",    w = 78 },
+        { key = "PvP",    label = "PvP",        w = 60 },
+        { key = "Delves", label = "Open World", w = 96 },
+    }
+    local selCat = "Raid"
+    local catBtns = {}
+    for i, cDef in ipairs(catDefs) do
+        local cb = CreateFrame("Button", nil, saveBox, "BackdropTemplate")
+        cb:SetSize(cDef.w, 22)
+        if i == 1 then
+            cb:SetPoint("TOPLEFT", nameEB, "BOTTOMLEFT", 0, -6)
+        else
+            cb:SetPoint("LEFT", catBtns[i - 1], "RIGHT", 4, 0)
+        end
+        cb.txt = CreateText(cb, "OVERLAY", "GameFontHighlightSmall", 10)
+        cb.txt:SetPoint("CENTER")
+        cb.txt:SetText(cDef.label)
+        cb.key = cDef.key
+        cb:SetScript("OnClick", function()
+            selCat = cDef.key
+            pane:Refresh(dock.dockEditEntry, true)
+        end)
+        catBtns[i] = cb
+    end
+
+    local strEB = CreateFrame("EditBox", nil, saveBox, "BackdropTemplate")
+    strEB:SetHeight(50)
+    strEB:SetMultiLine(true)
+    strEB:SetPoint("TOPLEFT", catBtns[1], "BOTTOMLEFT", 0, -6)
+    strEB:SetPoint("RIGHT", saveBox, "RIGHT", -8, 0)
+    strEB:SetAutoFocus(false)
+    strEB:SetTextInsets(6, 6, 4, 4)
+    SetPixelBackdrop(strEB, { 0.024, 0.027, 0.039, 0.98 }, { 1, 1, 1, 0.12 }, 1)
+    SetFontSafe(strEB, 10, "")
+    strEB:SetTextColor(0.86, 0.90, 0.96, 0.96)
+    strEB:SetScript("OnEscapePressed", function(s) s:ClearFocus() end)
+    nameEB:SetScript("OnEscapePressed", function(s) s:ClearFocus() end)
+
+    local saveStatus = CreateText(saveBox, "OVERLAY", "GameFontHighlightSmall", 10)
+    saveStatus:SetPoint("TOPLEFT", strEB, "BOTTOMLEFT", 0, -6)
+    saveStatus:SetPoint("RIGHT", saveBox, "RIGHT", -114, 0)
+    saveStatus:SetJustifyH("LEFT")
+    saveStatus:SetWordWrap(false)
+
+    local saveBtn = CreateFrame("Button", nil, saveBox, "BackdropTemplate")
+    saveBtn:SetSize(102, 24)
+    saveBtn:SetPoint("BOTTOMRIGHT", saveBox, "BOTTOMRIGHT", -8, 8)
+    SetPixelBackdrop(saveBtn, { ar * 0.42, ag * 0.42, ab * 0.42, 0.98 }, { ar, ag, ab, 0.95 }, 1)
+    saveBtn.txt = CreateText(saveBtn, "OVERLAY", "GameFontHighlightSmall")
+    saveBtn.txt:SetPoint("CENTER")
+    saveBtn.txt:SetText("Save Build")
+
+    capBtn:SetScript("OnClick", function()
+        local liveStr = DynamicTalent:GetActiveTalentString() or ""
+        if liveStr ~= "" then
+            strEB:SetText(liveStr)
+            if (nameEB:GetText() or "") == "" then
+                nameEB:SetText("My Build")
+            end
+            saveStatus:SetText("|cFF34D399Captured current talent tree.|r")
+        else
+            saveStatus:SetText("|cFFFBBF24Open Talents tree to capture.|r")
+        end
+    end)
+
+    saveBtn:SetScript("OnClick", function()
+        local nm = SafeTrim(nameEB:GetText() or "")
+        local st = SafeTrim(strEB:GetText() or "")
+        if st == "" then
+            st = DynamicTalent:GetActiveTalentString() or ""
+            strEB:SetText(st)
+        end
+        if nm == "" then
+            saveStatus:SetText("|cFFFBBF24Enter a build name first.|r")
+            return
+        end
+        if dock.dockEditEntry then
+            dock.dockEditEntry.name = nm
+            dock.dockEditEntry.group = selCat
+            if st ~= "" then dock.dockEditEntry.importString = st end
+            DynamicTalent:RefreshLoadoutHeroMeta(dock.dockEditEntry)
+            DynamicTalent:SyncTalentBindsUI()
+            saveStatus:SetText("|cFF34D399Updated '" .. nm .. "'.|r")
+            DynamicTalent:RefreshTalentDock()
+        else
+            local ok, msg, newEntry = DynamicTalent:ImportTalentString(nm, st, selCat)
+            saveStatus:SetText((ok and "|cFF34D399" or "|cFFF87171") .. tostring(msg or "") .. "|r")
+            if ok and newEntry then
+                dock.dockEditEntry = newEntry
+                DynamicTalent:RefreshTalentDock()
+            end
+        end
+    end)
+
+    -- Card 2: Auto-Swap Binds
+    local bindBox = CreateFrame("Frame", nil, sc, "BackdropTemplate")
+    bindBox:SetPoint("TOPLEFT", saveBox, "BOTTOMLEFT", 0, -8)
+    bindBox:SetPoint("TOPRIGHT", saveBox, "BOTTOMRIGHT", 0, -8)
+    bindBox:SetHeight(318)
+    SetPixelBackdrop(bindBox, { 0.043, 0.051, 0.071, 0.94 }, { 1, 1, 1, 0.08 }, 1)
+
+    local bindHdr = CreateText(bindBox, "OVERLAY", "GameFontHighlightSmall")
+    bindHdr:SetPoint("TOPLEFT", bindBox, "TOPLEFT", 10, -8)
+    bindHdr:SetText("AUTO-SWAP BINDS")
+
+    local modeDefs = {
+        { key = "RAID",  label = "Raid",  w = 72 },
+        { key = "MPLUS", label = "M+",    w = 72 },
+        { key = "PVP",   label = "PvP",   w = 72 },
+        { key = "ZONES", label = "Zones", w = 78 },
+    }
+    local curBindMode = "RAID"
+    local curTargetIdx = 1
+    local curScopeFilter = "BUILD"
+    local diffState = { normal = true, heroic = true, mythic = true }
+    local curKeyTier = "ANY"
+
+    local modeBtns = {}
+    for i, mDef in ipairs(modeDefs) do
+        local mb = CreateFrame("Button", nil, bindBox, "BackdropTemplate")
+        mb:SetSize(mDef.w, 22)
+        if i == 1 then
+            mb:SetPoint("TOPLEFT", bindBox, "TOPLEFT", 8, -28)
+        else
+            mb:SetPoint("LEFT", modeBtns[i - 1], "RIGHT", 4, 0)
+        end
+        mb.txt = CreateText(mb, "OVERLAY", "GameFontHighlightSmall", 10)
+        mb.txt:SetPoint("CENTER")
+        mb.txt:SetText(mDef.label)
+        mb.key = mDef.key
+        mb:SetScript("OnClick", function()
+            curBindMode = mDef.key
+            curTargetIdx = 1
+            pane:Refresh(dock.dockEditEntry, true)
+        end)
+        modeBtns[i] = mb
+    end
+
+    local tgtPickBtn = CreateFrame("Button", nil, bindBox, "BackdropTemplate")
+    tgtPickBtn:SetSize(310, 24)
+    tgtPickBtn:SetPoint("TOPLEFT", modeBtns[1], "BOTTOMLEFT", 0, -6)
+    SetPixelBackdrop(tgtPickBtn, COLORS.BgElevated, COLORS.BorderSubtle, 1)
+    tgtPickBtn.txt = CreateText(tgtPickBtn, "OVERLAY", "GameFontHighlightSmall", 10.5)
+    tgtPickBtn.txt:SetPoint("LEFT", tgtPickBtn, "LEFT", 8, 0)
+    tgtPickBtn.txt:SetPoint("RIGHT", tgtPickBtn, "RIGHT", -8, 0)
+    tgtPickBtn.txt:SetJustifyH("LEFT")
+    tgtPickBtn.txt:SetWordWrap(false)
+
+    local subDiffRow = CreateFrame("Frame", nil, bindBox)
+    subDiffRow:SetSize(200, 22)
+    subDiffRow:SetPoint("TOPLEFT", tgtPickBtn, "BOTTOMLEFT", 0, -6)
+
+    local assignBtn = CreateFrame("Button", nil, bindBox, "BackdropTemplate")
+    assignBtn:SetSize(104, 22)
+    assignBtn:SetPoint("TOPRIGHT", tgtPickBtn, "BOTTOMRIGHT", 0, -6)
+    SetPixelBackdrop(assignBtn, { ar * 0.42, ag * 0.42, ab * 0.42, 0.98 }, { ar, ag, ab, 0.95 }, 1)
+    assignBtn.txt = CreateText(assignBtn, "OVERLAY", "GameFontHighlightSmall", 10.5)
+    assignBtn.txt:SetPoint("CENTER")
+    assignBtn.txt:SetText("+ Assign Bind")
+
+    local subBtns = {}
+    for i = 1, 3 do
+        local sb = CreateFrame("Button", nil, subDiffRow, "BackdropTemplate")
+        sb:SetSize(62, 22)
+        sb:SetPoint("LEFT", subDiffRow, "LEFT", (i - 1) * 66, 0)
+        sb.txt = CreateText(sb, "OVERLAY", "GameFontHighlightSmall", 10)
+        sb.txt:SetPoint("CENTER")
+        subBtns[i] = sb
+    end
+
+    local filterBuildBtn = CreateFrame("Button", nil, bindBox, "BackdropTemplate")
+    filterBuildBtn:SetSize(152, 20)
+    filterBuildBtn:SetPoint("TOPLEFT", subDiffRow, "BOTTOMLEFT", 0, -8)
+    filterBuildBtn.txt = CreateText(filterBuildBtn, "OVERLAY", "GameFontHighlightSmall", 10)
+    filterBuildBtn.txt:SetPoint("CENTER")
+    filterBuildBtn.txt:SetText("This Build")
+
+    local filterSpecBtn = CreateFrame("Button", nil, bindBox, "BackdropTemplate")
+    filterSpecBtn:SetSize(152, 20)
+    filterSpecBtn:SetPoint("LEFT", filterBuildBtn, "RIGHT", 6, 0)
+    filterSpecBtn.txt = CreateText(filterSpecBtn, "OVERLAY", "GameFontHighlightSmall", 10)
+    filterSpecBtn.txt:SetPoint("CENTER")
+    filterSpecBtn.txt:SetText("All Spec Binds")
+
+    filterBuildBtn:SetScript("OnClick", function() curScopeFilter = "BUILD"; pane:Refresh(dock.dockEditEntry, true) end)
+    filterSpecBtn:SetScript("OnClick", function() curScopeFilter = "SPEC"; pane:Refresh(dock.dockEditEntry, true) end)
+
+    local bindRows = {}
+    for i = 1, 6 do
+        local br = CreateFrame("Frame", nil, bindBox, "BackdropTemplate")
+        br:SetSize(310, 22)
+        br:SetPoint("TOPLEFT", filterBuildBtn, "BOTTOMLEFT", 0, -6 - ((i - 1) * 25))
+        SetPixelBackdrop(br, { 0.024, 0.027, 0.039, 0.92 }, { 1, 1, 1, 0.07 }, 1)
+        br.rmBtn = CreateFrame("Button", nil, br, "BackdropTemplate")
+        br.rmBtn:SetSize(52, 18)
+        br.rmBtn:SetPoint("RIGHT", br, "RIGHT", -3, 0)
+        SetPixelBackdrop(br.rmBtn, { 0.25, 0.08, 0.08, 0.90 }, { 0.85, 0.30, 0.30, 0.70 }, 1)
+        br.rmBtn.txt = CreateText(br.rmBtn, "OVERLAY", "GameFontHighlightSmall", 9.5)
+        br.rmBtn.txt:SetPoint("CENTER")
+        br.rmBtn.txt:SetText("Remove")
+        br.txt = CreateText(br, "OVERLAY", "GameFontHighlightSmall", 10)
+        br.txt:SetPoint("LEFT", br, "LEFT", 6, 0)
+        br.txt:SetPoint("RIGHT", br.rmBtn, "LEFT", -4, 0)
+        br.txt:SetJustifyH("LEFT")
+        br.txt:SetWordWrap(false)
+        br:Hide()
+        bindRows[i] = br
+    end
+
+    local function GetTargetsForMode()
+        local list = {}
+        if curBindMode == "RAID" then
+            table.insert(list, { kind = "ALL_RAID", label = "All Raid Bosses (Default)" })
+            for _, rObj in ipairs(DynamicTalent:GetSeason2Raids() or {}) do
+                for _, bObj in ipairs(rObj.bosses or {}) do
+                    table.insert(list, { kind = "BOSS", name = bObj.name, order = bObj.order, raidName = rObj.name, raidShort = rObj.short, label = tostring(bObj.name) })
+                end
+            end
+        elseif curBindMode == "MPLUS" then
+            table.insert(list, { kind = "ALL_MPLUS", label = "All M+ Dungeons (Default)" })
+            for _, dObj in ipairs(GetCurrentSeasonMythicPlusDungeons() or {}) do
+                table.insert(list, { kind = "MPLUS", name = dObj.name, id = dObj.id, short = dObj.short, label = tostring(dObj.name) })
+            end
+        elseif curBindMode == "PVP" then
+            table.insert(list, { kind = "PVP", key = "all", label = "All PvP Modes" })
+            table.insert(list, { kind = "PVP", key = "arena", label = "Arena Matches" })
+            table.insert(list, { kind = "PVP", key = "bg", label = "Battlegrounds" })
+            table.insert(list, { kind = "PVP", key = "warmode", label = "War Mode" })
+        else
+            table.insert(list, { kind = "ZONE", key = "delves", label = "Delves" })
+            table.insert(list, { kind = "ZONE", key = "open_world", label = "Open World" })
+            table.insert(list, { kind = "ZONE", key = "dungeons", label = "Normal / Heroic Dungeons" })
+            table.insert(list, { kind = "ZONE", key = "raids", label = "Raid Zones" })
+        end
+        return list
+    end
+
+    tgtPickBtn:SetScript("OnClick", function()
+        local tgts = GetTargetsForMode()
+        if #tgts > 0 then
+            curTargetIdx = (curTargetIdx % #tgts) + 1
+        end
+        pane:Refresh(dock.dockEditEntry, true)
+    end)
+
+    targetBtn:SetScript("OnClick", function()
+        local sID = DynamicTalent:GetActiveSpecID()
+        local lib = DynamicTalent:GetSortedTalentProfiles(sID, true)
+        if not dock.dockEditEntry then
+            dock.dockEditEntry = lib[1]
+        else
+            local nextEntry = nil
+            for idx, item in ipairs(lib) do
+                if item == dock.dockEditEntry then
+                    nextEntry = lib[idx + 1]
+                    break
+                end
+            end
+            dock.dockEditEntry = nextEntry
+        end
+        pane:Refresh(dock.dockEditEntry, false)
+    end)
+
+    assignBtn:SetScript("OnClick", function()
+        local sel = dock.dockEditEntry
+        if not sel then
+            local nm = SafeTrim(nameEB:GetText() or "")
+            local st = SafeTrim(strEB:GetText() or "")
+            if st == "" then st = DynamicTalent:GetActiveTalentString() or "" end
+            if nm ~= "" and st ~= "" then
+                local ok, _, ne = DynamicTalent:ImportTalentString(nm, st, selCat)
+                if ok then sel = ne; dock.dockEditEntry = ne end
+            end
+        end
+        if not sel then
+            saveStatus:SetText("|cFFFBBF24Save or pick a build first.|r")
+            return
+        end
+        local tgts = GetTargetsForMode()
+        local tgt = tgts[curTargetIdx] or tgts[1]
+        if not tgt then return end
+        local specID = DynamicTalent:GetActiveSpecID()
+        if not specID then return end
+        local selID = EnsureEntryID(sel, DynamicTalent.db)
+        if tgt.kind == "ALL_RAID" then
+            DynamicTalent:SetAllRaidDefault(sel, diffState, false)
+        elseif tgt.kind == "BOSS" then
+            DynamicTalent.db.talentBossMap = DynamicTalent.db.talentBossMap or {}
+            DynamicTalent.db.talentBossMap[specID] = DynamicTalent.db.talentBossMap[specID] or {}
+            local mask = (diffState.normal and "N" or "") .. (diffState.heroic and "H" or "") .. (diffState.mythic and "M" or "")
+            if mask == "" then mask = "NHM" end
+            DynamicTalent.db.talentBossMap[specID][tgt.name:lower() .. "|" .. mask] = {
+                bossName = tgt.name, bossOrder = tgt.order, raidName = tgt.raidName, raidShort = tgt.raidShort,
+                loadoutID = selID, loadoutName = sel.name, importString = sel.importString,
+                group = sel.group or "Raid", heroAcronym = sel.heroAcronym,
+                difficulties = { normal = diffState.normal, heroic = diffState.heroic, mythic = diffState.mythic },
+            }
+            DynamicTalent:SyncTalentBindsUI(true)
+        elseif tgt.kind == "ALL_MPLUS" then
+            DynamicTalent:SetAllMPlusDefault(sel, curKeyTier, false)
+        elseif tgt.kind == "MPLUS" then
+            DynamicTalent.db.talentDungeonMap = DynamicTalent.db.talentDungeonMap or {}
+            DynamicTalent.db.talentDungeonMap[specID] = DynamicTalent.db.talentDungeonMap[specID] or {}
+            DynamicTalent.db.talentDungeonMap[specID][tgt.name:lower() .. "|" .. curKeyTier] = {
+                dungeonName = tgt.name, mapID = tgt.id, keyTier = curKeyTier,
+                loadoutID = selID, loadoutName = sel.name, importString = sel.importString,
+                group = sel.group or "M+", heroAcronym = sel.heroAcronym,
+            }
+            DynamicTalent:SyncTalentBindsUI(true)
+        elseif tgt.kind == "PVP" then
+            DynamicTalent:SetPvPDefaults(sel, { [tgt.key] = true }, false)
+        else
+            DynamicTalent:SetZoneDefaults(sel, { [tgt.key] = true }, false)
+        end
+        pane:Refresh(sel, true)
+    end)
+
+    function pane:SetBindMode(modeKey)
+        if type(modeKey) == "string" then
+            local up = modeKey:upper()
+            if up == "RAID" or up == "MPLUS" or up == "PVP" or up == "ZONES" then
+                curBindMode = up
+                curTargetIdx = 1
+                self:Refresh(dock.dockEditEntry, true)
+            end
+        end
+    end
+
+    function pane:Refresh(entry, preserveInputs)
+        dock.dockEditEntry = entry
+        local r2, g2, b2 = GetActiveAccentRGB()
+        SetPixelBackdrop(saveBtn, { r2 * 0.42, g2 * 0.42, b2 * 0.42, 0.98 }, { r2, g2, b2, 0.95 }, 1)
+        SetPixelBackdrop(assignBtn, { r2 * 0.42, g2 * 0.42, b2 * 0.42, 0.98 }, { r2, g2, b2, 0.95 }, 1)
+        if entry then
+            targetBtn.txt:SetText(string.format("%s %s", DynamicTalent:FormatTalentBadge(entry), tostring(entry.name or "Loadout")))
+            if not preserveInputs then
+                nameEB:SetText(tostring(entry.name or "Loadout"))
+                strEB:SetText(tostring(entry.importString or ""))
+                selCat = NormalizeTalentGroupKey(entry.group or "Custom")
+            end
+            saveBtn.txt:SetText("Update Build")
+        else
+            targetBtn.txt:SetText("+ New Loadout / Import")
+            if not preserveInputs then
+                nameEB:SetText("")
+                strEB:SetText("")
+                selCat = "Raid"
+            end
+            saveBtn.txt:SetText("Save Build")
+        end
+
+        for _, cb in ipairs(catBtns) do
+            local on = (cb.key == selCat)
+            SetPixelBackdrop(cb, on and { r2 * 0.36, g2 * 0.36, b2 * 0.36, 0.96 } or COLORS.BgElevated,
+                on and { r2, g2, b2, 0.95 } or COLORS.BorderSubtle, 1)
+        end
+        for _, mb in ipairs(modeBtns) do
+            local on = (mb.key == curBindMode)
+            SetPixelBackdrop(mb, on and { r2 * 0.36, g2 * 0.36, b2 * 0.36, 0.96 } or COLORS.BgElevated,
+                on and { r2, g2, b2, 0.95 } or COLORS.BorderSubtle, 1)
+        end
+
+        local tgts = GetTargetsForMode()
+        if curTargetIdx > #tgts then curTargetIdx = 1 end
+        local tgt = tgts[curTargetIdx]
+        tgtPickBtn.txt:SetText("Target (Click to Cycle):  |cFFFFFFFF" .. tostring(tgt and tgt.label or "None") .. "|r")
+
+        if curBindMode == "RAID" then
+            local dDefs = { { k = "normal", l = "N" }, { k = "heroic", l = "H" }, { k = "mythic", l = "M" } }
+            for i, dd in ipairs(dDefs) do
+                local sb = subBtns[i]
+                sb.txt:SetText(dd.l)
+                local on = (diffState[dd.k] == true)
+                SetPixelBackdrop(sb, on and { r2 * 0.32, g2 * 0.32, b2 * 0.32, 0.96 } or COLORS.BgElevated, on and { r2, g2, b2, 0.90 } or COLORS.BorderSubtle, 1)
+                sb:SetScript("OnClick", function()
+                    diffState[dd.k] = not diffState[dd.k]
+                    pane:Refresh(dock.dockEditEntry, true)
+                end)
+                sb:Show()
+            end
+        elseif curBindMode == "MPLUS" then
+            local tDefs = { { k = "ANY", l = "Any Key" }, { k = "LOW", l = "+2-9" }, { k = "HIGH", l = "+10+" } }
+            for i, td in ipairs(tDefs) do
+                local sb = subBtns[i]
+                sb.txt:SetText(td.l)
+                local on = (curKeyTier == td.k)
+                SetPixelBackdrop(sb, on and { r2 * 0.32, g2 * 0.32, b2 * 0.32, 0.96 } or COLORS.BgElevated, on and { r2, g2, b2, 0.90 } or COLORS.BorderSubtle, 1)
+                sb:SetScript("OnClick", function()
+                    curKeyTier = td.k
+                    pane:Refresh(dock.dockEditEntry, true)
+                end)
+                sb:Show()
+            end
+        else
+            for i = 1, 3 do subBtns[i]:Hide() end
+        end
+
+        SetPixelBackdrop(filterBuildBtn, curScopeFilter == "BUILD" and { r2 * 0.32, g2 * 0.32, b2 * 0.32, 0.96 } or COLORS.BgElevated,
+            curScopeFilter == "BUILD" and { r2, g2, b2, 0.90 } or COLORS.BorderSubtle, 1)
+        SetPixelBackdrop(filterSpecBtn, curScopeFilter == "SPEC" and { r2 * 0.32, g2 * 0.32, b2 * 0.32, 0.96 } or COLORS.BgElevated,
+            curScopeFilter == "SPEC" and { r2, g2, b2, 0.90 } or COLORS.BorderSubtle, 1)
+
+        local specID = DynamicTalent:GetActiveSpecID()
+        local rules = {}
+        local function AddMapRules(tbl, kindLabel)
+            if type(tbl) ~= "table" then return end
+            for k, v in pairs(tbl) do
+                if type(v) == "table" and (curScopeFilter == "SPEC" or (entry and DoesRuleMatchEntry(v, entry))) then
+                    local nm = v.bossName or v.dungeonName or tostring(k)
+                    table.insert(rules, { tbl = tbl, k = k, text = string.format("%s: %s -> %s", kindLabel, tostring(nm), tostring(v.loadoutName or "?")) })
+                end
+            end
+        end
+        if specID and DynamicTalent.db then
+            AddMapRules(DynamicTalent.db.talentBossMap and DynamicTalent.db.talentBossMap[specID], "Raid")
+            AddMapRules(DynamicTalent.db.talentDungeonMap and DynamicTalent.db.talentDungeonMap[specID], "M+")
+            AddMapRules(DynamicTalent.db.talentPvPMap and DynamicTalent.db.talentPvPMap[specID], "PvP")
+            AddMapRules(DynamicTalent.db.talentZoneMap and DynamicTalent.db.talentZoneMap[specID], "Zone")
+        end
+
+        for i = 1, #bindRows do
+            local br = bindRows[i]
+            local rule = rules[i]
+            if rule then
+                br.txt:SetText(rule.text)
+                br.rmBtn:SetScript("OnClick", function()
+                    rule.tbl[rule.k] = nil
+                    DynamicTalent:SyncTalentBindsUI(true)
+                    pane:Refresh(dock.dockEditEntry, true)
+                end)
+                br:Show()
+            else
+                br:Hide()
+            end
+        end
+        sc:SetHeight(560)
+        UpdateEditScroll()
+    end
+
+    pane:Refresh(dock.dockEditEntry, false)
+    return pane
+end
+
+function DynamicTalent:OpenTalentEditDock(targetEntry, opts)
+    if not self.db then self:InitDB() end
+    if IsPlayerInCombat() then
+        Print("Cannot edit Talent Loadouts during combat.")
+        return false
+    end
+    if not self._ejEnriched and not self._ejEnrichAttempted then
+        self:GetSeason2Raids(false, true)
+    end
+    self:HideTalentPopover()
+    self:HideTalentRowContextMenu()
+
+    opts = type(opts) == "table" and opts or {}
+    local targetMode = (opts.mode == "LIST") and "LIST" or "EDIT"
+    local resolvedEntry = targetEntry
+    if resolvedEntry == nil and targetMode == "EDIT" and opts.forceNew ~= true then
+        resolvedEntry = self:GetActiveTalentLibraryEntry()
+    end
+
+    local psf = _G.PlayerSpellsFrame
+    local tf = psf and psf.TalentsFrame
+    local psfShown = (psf and psf.IsShown and psf:IsShown() and tf and tf.IsShown and tf:IsShown()) and true or false
+
+    -- Zero-taint routing (Invariant #6): when Blizzard's Talent Tree is closed, never invoke
+    -- ShowUIPanel / TogglePlayerSpellsFrame from addon code. Open the exact same unified
+    -- Loadouts | Edit & Binds dock floating on UIParent; pressing N re-docks it automatically.
+    if not talentDockFrame then
+        local stubParent = psfShown and psf or UIParent
+        local tmpFlag = not psfShown
+        if tmpFlag then
+            -- RefreshTalentDock checks talentDockFrame.isFloatingMode when psf is closed;
+            -- trigger creation directly by pre-seeding floating intent on RefreshTalentDock.
+            self._pendingFloatDockOpen = true
+        end
+    end
+
+    if talentDockFrame then
+        talentDockFrame.isFloatingMode = (not psfShown)
+        talentDockFrame.dockMode = targetMode
+        talentDockFrame.dockEditEntry = resolvedEntry
+        if not psfShown then talentDockFrame._floatPositioned = false end
+    else
+        self._pendingDockMode = targetMode
+        self._pendingDockEntry = resolvedEntry
+    end
+
+    self:RefreshTalentDock()
+
+    if talentDockFrame then
+        if talentDockFrame.editPane and opts.bindMode and talentDockFrame.editPane.SetBindMode then
+            talentDockFrame.editPane:SetBindMode(opts.bindMode)
+        end
+        return true
+    end
+    return false
+end
+
+-- Retired legacy 880x580 pop-out modal: keep OpenTalentManagerModal as a thin redirect so
+-- all legacy/external callers route straight into the unified Loadouts | Edit & Binds dock.
+function DynamicTalent:OpenTalentManagerModal(initialTab, targetEntry, opts)
+    local forwardOpts = { tab = initialTab }
+    if type(opts) == "table" and opts.bindMode then
+        forwardOpts.bindMode = opts.bindMode
+    end
+    return self:OpenTalentEditDock(targetEntry, forwardOpts)
+end
+
+local function LegacyOpenTalentManagerModal_Retired(self, initialTab, targetEntry)
     if not self.db then self:InitDB() end
     if not self._ejEnriched and not self._ejEnrichAttempted and not IsPlayerInCombat() then
         self:GetSeason2Raids(false, true)
@@ -11380,7 +12373,7 @@ local function CreateThreeWayScrollPane(parent, topAnchor, topOffset, rightPad, 
     track:EnableMouse(true)
     track:EnableMouseWheel(true)
     track:SetHitRectInsets(-5, -5, 0, 0)
-    SetPixelBackdrop(track, { 0.043, 0.051, 0.071, 0.92 }, { 0, 0, 0, 0 }, 0)
+    SetPixelBackdrop(track, { 0.035, 0.039, 0.051, 0.90 }, { 0, 0, 0, 0 }, 0)
     track:Hide()
 
     local thumb = CreateFrame("Button", nil, track)
@@ -11391,7 +12384,7 @@ local function CreateThreeWayScrollPane(parent, topAnchor, topOffset, rightPad, 
     thumb:SetHitRectInsets(-5, -5, 0, 0)
     thumb.tex = thumb:CreateTexture(nil, "OVERLAY")
     thumb.tex:SetAllPoints()
-    thumb.tex:SetColorTexture(acc.r, acc.g, acc.b, 0.78)
+    thumb.tex:SetColorTexture(0.45, 0.52, 0.64, 0.68)
     thumb:Hide()
 
     local function UpdateScrollBar()
@@ -11399,9 +12392,9 @@ local function CreateThreeWayScrollPane(parent, topAnchor, topOffset, rightPad, 
         if thumb.isDragging then
             thumb.tex:SetColorTexture(a.r, a.g, a.b, 1.0)
         elseif thumb.isHovered then
-            thumb.tex:SetColorTexture(a.r, a.g, a.b, 0.92)
+            thumb.tex:SetColorTexture(a.r, a.g, a.b, 0.95)
         else
-            thumb.tex:SetColorTexture(a.r, a.g, a.b, 0.78)
+            thumb.tex:SetColorTexture(0.45, 0.52, 0.64, 0.68)
         end
         local visH = sf:GetHeight() or 0
         local totalH = sc:GetHeight() or 0
@@ -11560,37 +12553,29 @@ local function RenderTalentEmbedded(parent)
     strip:SetPoint("TOPRIGHT", root, "TOPRIGHT", -16, -10)
     SetPixelBackdrop(strip, { 0.043, 0.051, 0.071, 0.98 }, { 0.145, 0.165, 0.212, 0.95 }, 1)
 
-    local openMgrBtn = CreateStyledButton(strip, "Loadouts & Binds", 144, 28, true, function()
-        DynamicTalent:OpenTalentManagerModal(1)
+    local openMgrBtn = CreateStyledButton(strip, "Edit & Binds", 132, 28, true, function()
+        DynamicTalent:OpenTalentEditDock(DynamicTalent:GetActiveTalentLibraryEntry(), { tab = 1 })
     end)
     openMgrBtn:SetPoint("RIGHT", strip, "RIGHT", -12, 0)
     openMgrBtn:HookScript("OnEnter", function(s)
         if GameTooltip then
             GameTooltip:SetOwner(s, "ANCHOR_TOP")
-            GameTooltip:AddLine("Open Loadouts & Binds Manager", 1, 1, 1)
-            GameTooltip:AddLine("|cFF34D399Left-Click:|r |cFFE2E8F0Open the Pop-Out Talent Loadouts Manager alongside Blizzard's Talents window.|r", 1, 1, 1, true)
+            GameTooltip:AddLine("Open Edit & Binds Dock", 1, 1, 1)
+            GameTooltip:AddLine("|cFF34D399Left-Click:|r |cFFE2E8F0Open the unified Loadouts & Edit & Binds dock (docks beside Blizzard's Talent Tree when open, or floats cleanly out of combat).|r", 1, 1, 1, true)
             GameTooltip:Show()
         end
     end)
     openMgrBtn:HookScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
 
-    local openTalentsBtn = CreateStyledButton(strip, "Talent Window", 116, 28, false, function()
-        if IsPlayerInCombat() then
-            Print("Cannot toggle Blizzard's Talents window during combat.")
-            return
-        end
-        if _G.PlayerSpellsUtil and type(_G.PlayerSpellsUtil.TogglePlayerSpellsFrame) == "function" then
-            pcall(_G.PlayerSpellsUtil.TogglePlayerSpellsFrame)
-        elseif type(_G.ToggleTalentFrame) == "function" then
-            pcall(_G.ToggleTalentFrame)
-        end
+    local openTalentsBtn = CreateStyledButton(strip, "Loadouts", 104, 28, false, function()
+        DynamicTalent:OpenTalentEditDock(nil, { mode = "LIST" })
     end)
     openTalentsBtn:SetPoint("RIGHT", openMgrBtn, "LEFT", -8, 0)
     openTalentsBtn:HookScript("OnEnter", function(s)
         if GameTooltip then
             GameTooltip:SetOwner(s, "ANCHOR_TOP")
-            GameTooltip:AddLine("Open Talent Window", 1, 1, 1)
-            GameTooltip:AddLine("|cFF34D399Left-Click:|r |cFFE2E8F0Toggle Blizzard's Talent Tree & Left-Hand Loadouts Dock (out of combat).|r", 1, 1, 1, true)
+            GameTooltip:AddLine("Open Talent Loadouts", 1, 1, 1)
+            GameTooltip:AddLine("|cFF34D399Left-Click:|r |cFFE2E8F0Open the Loadouts dock (press N anytime to dock beside Blizzard's Talent Tree).|r", 1, 1, 1, true)
             GameTooltip:Show()
         end
     end)
@@ -11643,7 +12628,11 @@ local function RenderTalentEmbedded(parent)
     local sec1 = CreateSectionBox(sc, y)
     local sy = -10
     local _, dy1h = CreateSectionHeader(sec1, sy, "TALENT LOADOUT DISPLAY & REMINDERS",
-        "Configure module availability, Top Info Bar capsule visibility, swap alerts, and zone sorting.")
+        "Choose where your talent bar appears, when swap alerts show, and how builds are sorted.")
+    if _G.DynamicSuite and _G.DynamicSuite.UI and _G.DynamicSuite.UI.CreateSectionHelpBadge then
+        local bSave = _G.DynamicSuite.UI.CreateSectionHelpBadge(sec1, "talent_save")
+        bSave:SetPoint("TOPRIGHT", sec1, "TOPRIGHT", -12, -12)
+    end
     sy = sy + dy1h
 
     local _, dyEnable = CreateSegmentedSwitchCard(sec1, sy, "Enable DynamicTalent Module",
@@ -11725,6 +12714,10 @@ local function RenderTalentEmbedded(parent)
     local syBg = -10
     local _, dyBgH = CreateSectionHeader(secBg, syBg, "TALENT TREE BACKDROP",
         "Customise Blizzard's talent background, dimmer strength, and optional Hero-synced or class-tinted ambient mist.")
+    if _G.DynamicSuite and _G.DynamicSuite.UI and _G.DynamicSuite.UI.CreateSectionHelpBadge then
+        local bBinds = _G.DynamicSuite.UI.CreateSectionHelpBadge(secBg, "talent_binds")
+        bBinds:SetPoint("TOPRIGHT", secBg, "TOPRIGHT", -12, -12)
+    end
     syBg = syBg + dyBgH
 
     local dimmerCard, mistIntCard
@@ -12114,10 +13107,7 @@ function DynamicTalent:SelectSubTab(idx, _, entryOrOpts)
         RenderTalentEmbedded(activeEmbeddedRoot:GetParent())
     end
     if type(entryOrOpts) == "table" and (entryOrOpts.openManager == true or entryOrOpts.subMode) then
-        self:OpenTalentManagerModal(1)
-        if entryOrOpts.subMode and talentMgrModal and talentMgrModal.SelectSubMode then
-            talentMgrModal:SelectSubMode(entryOrOpts.subMode)
-        end
+        self:OpenTalentEditDock(self:GetActiveTalentLibraryEntry(), { tab = 1, bindMode = entryOrOpts.subMode })
     end
 end
 
@@ -12887,7 +13877,7 @@ end)
 
 _G.DynamicTalent_OnAddonCompartmentClick = function(_, buttonName)
     if buttonName == "RightButton" then
-        DynamicTalent:OpenTalentManagerModal(2)
+        DynamicTalent:OpenTalentEditDock(DynamicTalent:GetActiveTalentLibraryEntry(), { tab = 2 })
     else
         DynamicTalent:Open()
     end
@@ -12929,8 +13919,8 @@ _G.SLASH_DYNAMICTALENT1 = "/dt"
 _G.SLASH_DYNAMICTALENT2 = "/dynamictalent"
 _G.SlashCmdList["DYNAMICTALENT"] = function(msg)
     local cmd = SafeTrim(msg or ""):lower()
-    if cmd == "binds" or cmd == "mgr" or cmd == "manager" then
-        DynamicTalent:OpenTalentManagerModal(2)
+    if cmd == "binds" or cmd == "mgr" or cmd == "manager" or cmd == "dock" then
+        DynamicTalent:OpenTalentEditDock(DynamicTalent:GetActiveTalentLibraryEntry(), { tab = 2 })
     elseif cmd == "why" or cmd == "debug" then
         DynamicTalent:DiagnoseActiveRecommendation()
     elseif cmd == "reset" then

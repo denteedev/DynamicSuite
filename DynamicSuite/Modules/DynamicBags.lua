@@ -503,8 +503,22 @@ local function GetFontPath()
     return "Fonts\\FRIZQT__.TTF"
 end
 
+local function GetSuiteSurface()
+    if _G.DynamicSuite and _G.DynamicSuite.UI and type(_G.DynamicSuite.UI.GetActiveSurfaceColors) == "function" then
+        local okS, sf = pcall(_G.DynamicSuite.UI.GetActiveSurfaceColors)
+        if okS and type(sf) == "table" then
+            return sf
+        end
+    end
+    return nil
+end
+
 local function SetFont(fs, size, flags)
     if not fs or not fs.SetFont then return end
+    if _G.DynamicSuite and _G.DynamicSuite.UI and type(_G.DynamicSuite.UI.SetFont) == "function" then
+        pcall(_G.DynamicSuite.UI.SetFont, fs, size or 12, flags or "")
+        return
+    end
     local ok = fs:SetFont(GetFontPath(), size or 12, flags or "")
     if not ok then fs:SetFont("Fonts\\FRIZQT__.TTF", size or 12, flags or "") end
 end
@@ -1766,7 +1780,8 @@ function U.AppendCountsToTooltip(tooltip, itemID)
     local hasChars = lines and #lines > 0
     if not hasChars and not e.warbandText then return end
     tooltip:AddLine(" ")
-    tooltip:AddLine("|cFFFF7C0ADynamic|r|cFFFFFFFFBags|r", 1, 1, 1)
+    local ar, ag, ab = GetAccent()
+    tooltip:AddLine(sformat("|cFF%02X%02X%02XDynamic|r|cFFFFFFFFBags|r", floor(ar * 255 + 0.5), floor(ag * 255 + 0.5), floor(ab * 255 + 0.5)), 1, 1, 1)
     if hasChars then
         for i = 1, #lines do
             local row = lines[i]
@@ -1977,8 +1992,8 @@ function U.StyleButtonState(b)
                 b.offBar:SetColorTexture(tr or 0.973, tg or 0.443, tb or 0.443, ta or 0.90)
                 b.offBar:Show()
             end
-            b:SetBackdropColor(b.hover and 0.141 or 0.118, b.hover and 0.169 or 0.141, b.hover and 0.224 or 0.188, 0.98)
-            b:SetBackdropBorderColor(0.392, 0.455, 0.545, 0.90)
+            b:SetBackdropColor(b.hover and 0.145 or 0.118, b.hover and 0.172 or 0.141, b.hover and 0.228 or 0.188, 0.98)
+            b:SetBackdropBorderColor(b.hover and ar or 0.392, b.hover and ag or 0.455, b.hover and ab or 0.545, b.hover and 0.95 or 0.90)
             b.label:SetTextColor(0.886, 0.910, 0.941, 1.0)
             if b.iconTex then b.iconTex:SetVertexColor(0.886, 0.910, 0.941, 1.0) end
         else
@@ -1991,8 +2006,9 @@ function U.StyleButtonState(b)
                 end
             end
             local fa = (_G.DynamicSuiteDB and _G.DynamicSuiteDB.global and _G.DynamicSuiteDB.global.pillFillAlpha) or 0.42
-            b:SetBackdropColor(ar * fa, ag * fa, ab * fa, 0.98)
-            b:SetBackdropBorderColor(ar, ag, ab, 0.95)
+            local selFa = b.hover and math.min(0.62, fa + 0.10) or fa
+            b:SetBackdropColor(ar * selFa, ag * selFa, ab * selFa, 0.98)
+            b:SetBackdropBorderColor(ar, ag, ab, b.hover and 1.0 or 0.95)
             b.label:SetTextColor(1, 1, 1, 1)
             if b.iconTex then b.iconTex:SetVertexColor(1, 1, 1, 1) end
         end
@@ -2219,7 +2235,7 @@ function U.ShowMenu(anchor, entries, minWidth)
         sbTrack:SetWidth(4)
         sbTrack:EnableMouse(true)
         sbTrack:SetBackdrop({ bgFile = WHITE })
-        sbTrack:SetBackdropColor(1, 1, 1, 0.06)
+        sbTrack:SetBackdropColor(0.035, 0.039, 0.051, 0.90)
         m.sbTrack = sbTrack
 
         local sbThumb = CreateFrame("Button", nil, sbTrack, "BackdropTemplate")
@@ -2239,11 +2255,9 @@ function U.ShowMenu(anchor, entries, minWidth)
         m.borderOverlay = borderOverlay
 
         local function RefreshMenuThumbColor()
-            if sbThumb.isDragging then
+            if sbThumb.isDragging or sbThumb:IsMouseOver() then
                 local r2, g2, b2 = GetAccent()
                 sbThumb:SetBackdropColor(r2, g2, b2, 0.95)
-            elseif sbThumb:IsMouseOver() then
-                sbThumb:SetBackdropColor(0.52, 0.60, 0.72, 0.95)
             else
                 sbThumb:SetBackdropColor(0.38, 0.45, 0.56, 0.85)
             end
@@ -2513,7 +2527,7 @@ function U.CreateScrollArea(parent)
     track:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT", 10, 2)
     track:EnableMouse(true)
     track:SetBackdrop({ bgFile = WHITE })
-    track:SetBackdropColor(1, 1, 1, 0.05)
+    track:SetBackdropColor(0.035, 0.039, 0.051, 0.90)
 
     local thumb = CreateFrame("Button", nil, track, "BackdropTemplate")
     thumb:SetWidth(4)
@@ -2524,11 +2538,9 @@ function U.CreateScrollArea(parent)
     thumb:SetBackdropColor(COL.slate[1], COL.slate[2], COL.slate[3], COL.slate[4])
 
     local function RefreshThumbColor()
-        if thumb.isDragging then
+        if thumb.isDragging or thumb:IsMouseOver() then
             local ar, ag, ab = GetAccent()
             thumb:SetBackdropColor(ar, ag, ab, 0.95)
-        elseif thumb:IsMouseOver() then
-            thumb:SetBackdropColor(0.52, 0.60, 0.72, 0.95)
         else
             thumb:SetBackdropColor(COL.slate[1], COL.slate[2], COL.slate[3], COL.slate[4])
         end
@@ -8672,7 +8684,7 @@ local function BuildCardSubDrawer(card, sd, ar, ag, ab, IsNegativePillOption)
     end
     local chevLabel = chevBar:CreateFontString(nil, "OVERLAY")
     SetFont(chevLabel, 10, "")
-    local labelText = (sd.buttonLabelFn and sd.buttonLabelFn()) or sd.buttonLabel or sformat("Sub-Settings (%d)", #(rowsSpec or {}))
+    local labelText = (sd.buttonLabelFn and sd.buttonLabelFn()) or sd.buttonLabel or sformat("Customise (%d)", #(rowsSpec or {}))
     chevLabel:SetText(labelText)
 
     local function CenterChevLabel()
@@ -8784,7 +8796,7 @@ local function BuildCardSubDrawer(card, sd, ar, ag, ab, IsNegativePillOption)
         if sd.buttonLabelFn then
             chevLabel:SetText(sd.buttonLabelFn())
         elseif not isRestockDrawer then
-            chevLabel:SetText(sd.buttonLabel or sformat("Sub-Settings (%d)", #(rowsSpec or {})))
+            chevLabel:SetText(sd.buttonLabel or sformat("Customise (%d)", #(rowsSpec or {})))
         end
         CenterChevLabel()
         local isExp = (sd.drawerKey and U.IsDrawerExpanded(sd.drawerKey))
@@ -9332,7 +9344,31 @@ function U.AddCard(page, spec)
     local innerRefresh = card.Refresh
     function card:Refresh()
         local ar, ag, ab = GetAccent()
-        if self.title then self.title:SetTextColor(0.97, 0.98, 1.0, 1.0) end
+        local sf = GetSuiteSurface()
+        local cardBg = (sf and sf.card) or { 0.078, 0.090, 0.122, 0.95 }
+        local cardBorder = (sf and sf.border) or COL.cardEdge
+        local subBg = (sf and sf.bg) or COL.panel
+        local isParentOn = card.spec and card.spec.subDrawer and card.spec.get and card.spec.get() and true or false
+        local isExp = false
+        if isParentOn and card.spec.subDrawer then
+            local sd = card.spec.subDrawer
+            isExp = (sd.drawerKey and U.IsDrawerExpanded(sd.drawerKey))
+                or (sd.isExpanded and sd.isExpanded()) or false
+        end
+        if isExp then
+            self:SetBackdropColor(cardBg[1], cardBg[2], cardBg[3], cardBg[4] or 0.95)
+            self:SetBackdropBorderColor(ar, ag, ab, 0.85)
+        else
+            self:SetBackdropColor(cardBg[1], cardBg[2], cardBg[3], cardBg[4] or 0.95)
+            self:SetBackdropBorderColor(cardBorder[1], cardBorder[2], cardBorder[3], cardBorder[4] or 1.0)
+        end
+        for _, sc in ipairs(self.subCards or {}) do
+            sc:SetBackdropColor(subBg[1], subBg[2], subBg[3], subBg[4] or 0.98)
+            sc:SetBackdropBorderColor(cardBorder[1], cardBorder[2], cardBorder[3], 1.0)
+            if sc.title then SetFont(sc.title, 11, "") end
+        end
+        if self.title then SetFont(self.title, 11, ""); self.title:SetTextColor(0.97, 0.98, 1.0, 1.0) end
+        if self.desc then SetFont(self.desc, 10, "") end
         if innerRefresh then innerRefresh(self) end
     end
 
@@ -9514,7 +9550,10 @@ end
 function U.BuildPage1(page)
     local db = DB()
     db.replaceBlizzardBags = true
-    U.AddSection(page, "QUICK PRESETS", "Apply a ready-made category layout in one click (Right-Click any preset to save your current setup).")
+    local sec1 = U.AddSection(page, "QUICK PRESETS", "Apply a ready-made category layout in one click (Right-Click any preset to save your current setup).")
+    if _G.DynamicSuite and _G.DynamicSuite.UI and type(_G.DynamicSuite.UI.CreateSectionHelpBadge) == "function" then
+        pcall(_G.DynamicSuite.UI.CreateSectionHelpBadge, sec1, "bags_view")
+    end
     U.AddCard(page, {
         kind = "presets",
         options = {
@@ -10172,11 +10211,18 @@ function U.RefreshWorkspace()
         end
     end
 
-    ws.tabBar:SetBackdropBorderColor(COL.bevelEdge[1], COL.bevelEdge[2], COL.bevelEdge[3], COL.bevelEdge[4])
+    local sf = GetSuiteSurface()
+    local secBg = (sf and sf.panel) or COL.panel
+    local barBg = (sf and sf.header) or COL.bevel
+    local edgeCol = (sf and sf.border) or COL.bevelEdge
+    ws.tabBar:SetBackdropColor(barBg[1], barBg[2], barBg[3], barBg[4] or 0.98)
+    ws.tabBar:SetBackdropBorderColor(edgeCol[1], edgeCol[2], edgeCol[3], edgeCol[4] or 1.0)
     for i, b in ipairs(ws.tabButtons) do b:SetSelected(db.activeSubTab == i) end
     for i, page in ipairs(ws.pages) do
         page:SetShown(db.activeSubTab == i)
         for _, sec in ipairs(page.sections or {}) do
+            sec:SetBackdropColor(secBg[1], secBg[2], secBg[3], secBg[4] or 0.96)
+            sec:SetBackdropBorderColor(edgeCol[1], edgeCol[2], edgeCol[3], edgeCol[4] or 1.0)
             if sec.hdr and sec.hdr.RefreshAccent then sec.hdr:RefreshAccent() end
         end
         for _, card in ipairs(page.cards) do card:Refresh() end
@@ -10215,7 +10261,7 @@ function U.RenderWorkspace(arg1, arg2)
     parent.DynamicBagsContainer = root
 
     local conflictBanner = CreateFrame("Frame", nil, root, "BackdropTemplate")
-    conflictBanner:SetHeight(54)
+    conflictBanner:SetHeight(60)
     conflictBanner:SetPoint("TOPLEFT", root, "TOPLEFT", 14, -10)
     conflictBanner:SetPoint("TOPRIGHT", root, "TOPRIGHT", -16, -10)
     Backdrop(conflictBanner, 0.16, 0.11, 0.04, 0.96, 0.96, 0.68, 0.16, 0.90)
@@ -10229,14 +10275,19 @@ function U.RenderWorkspace(arg1, arg2)
 
     conflictBanner.title = conflictBanner:CreateFontString(nil, "OVERLAY")
     SetFont(conflictBanner.title, 11, "")
-    conflictBanner.title:SetPoint("TOPLEFT", conflictBanner, "TOPLEFT", 12, -9)
+    conflictBanner.title:SetPoint("TOPLEFT", conflictBanner, "TOPLEFT", 12, -8)
+    conflictBanner.title:SetPoint("RIGHT", conflictBanner, "RIGHT", -398, 0)
     conflictBanner.title:SetJustifyH("LEFT")
+    conflictBanner.title:SetWordWrap(false)
     conflictBanner.title:SetTextColor(1.0, 0.82, 0.28, 1.0)
 
     conflictBanner.desc = conflictBanner:CreateFontString(nil, "OVERLAY")
     SetFont(conflictBanner.desc, 10, "")
-    conflictBanner.desc:SetPoint("TOPLEFT", conflictBanner.title, "BOTTOMLEFT", 0, -4)
+    conflictBanner.desc:SetPoint("TOPLEFT", conflictBanner.title, "BOTTOMLEFT", 0, -3)
+    conflictBanner.desc:SetPoint("RIGHT", conflictBanner, "RIGHT", -398, 0)
     conflictBanner.desc:SetJustifyH("LEFT")
+    conflictBanner.desc:SetWordWrap(true)
+    if conflictBanner.desc.SetMaxLines then conflictBanner.desc:SetMaxLines(2) end
     conflictBanner.desc:SetTextColor(0.88, 0.91, 0.95, 1.0)
 
     conflictBanner.btnKeepOther = U.NewButton(conflictBanner, 132, 26, "Keep Other")

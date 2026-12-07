@@ -386,6 +386,18 @@ local function RGBToHex(r, g, b)
     return string.format("%02X%02X%02X", math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
 end
 
+local function GetSmartVerticalTooltipAnchor(ownerFrame)
+    if not ownerFrame or not ownerFrame.GetCenter or not UIParent or not UIParent.GetHeight then
+        return "ANCHOR_BOTTOM"
+    end
+    local okC, _, cy = pcall(ownerFrame.GetCenter, ownerFrame)
+    local okH, sh = pcall(UIParent.GetHeight, UIParent)
+    if okC and okH and type(cy) == "number" and type(sh) == "number" and sh > 0 then
+        return (cy > (sh * 0.5)) and "ANCHOR_BOTTOM" or "ANCHOR_TOP"
+    end
+    return "ANCHOR_BOTTOM"
+end
+
 if type(Suite.GetSuiteAccent) ~= "function" and not Suite._isHubLoaded then
     function Suite:GetSuiteAccent()
         if _G.DynamicLoadUI and type(_G.DynamicLoadUI.GetActiveAccentRGB) == "function" then
@@ -795,6 +807,7 @@ local DEFAULTS = {
     oneClickCatalyst = true,
     autoAcceptSummon = false,
     cinematicMode = "BOTH", -- "BOTH", "SKIP_ONLY", "OFF"
+    cutsceneSkipMode = "SEEN_ONLY", -- "SEEN_ONLY", "SKIP_ALL"
     autoRezMode = "OUT_OF_COMBAT", -- "OUT_OF_COMBAT", "ALWAYS", "OFF"
     autoReleaseMode = "WIPE_AND_CTRL", -- "WIPE_AND_CTRL", "HOLD_CTRL", "PVP_AUTO_WIPE_PVE", "ALWAYS", "OFF"
     healMacroOrder = "STONE_FIRST", -- "STONE_FIRST", "POT_FIRST", "BOTH", "OFF"
@@ -864,6 +877,9 @@ function DynamicPrep:InitDB()
     _G.DynamicSuiteDB.global = _G.DynamicSuiteDB.global or {}
     _G.DynamicSuiteDB.global.seenMovies = _G.DynamicSuiteDB.global.seenMovies or {}
     _G.DynamicSuiteDB.global.seenCinematics = _G.DynamicSuiteDB.global.seenCinematics or {}
+    if self.db.cutsceneSkipMode ~= "SEEN_ONLY" and self.db.cutsceneSkipMode ~= "SKIP_ALL" then
+        self.db.cutsceneSkipMode = "SEEN_ONLY"
+    end
     if self.db.yieldHooks == nil then
         self.db.yieldHooks = false
     end
@@ -3793,6 +3809,8 @@ function DynamicPrep:CreatePrepBar()
         DynamicPrep:ApplyBarHoverVisual(false)
         DynamicPrep:HideBarPopovers()
     end)
+    self._GetSmartVerticalTooltipAnchor = GetSmartVerticalTooltipAnchor
+
     bar:HookScript("OnEnter", function(selfBar)
         DynamicPrep:ApplyBarFadeState(true)
         if DynamicPrep.inEditMode or DynamicPrep.inBarEditMode or bar._dsEditModeActive or bar._dpDirectDragActive then return end
@@ -3800,7 +3818,7 @@ function DynamicPrep:CreatePrepBar()
         DynamicPrep:ApplyBarHoverVisual(true)
         if GameTooltip then
             local ar, ag, ab = GetActiveAccentRGB()
-            GameTooltip:SetOwner(selfBar, "ANCHOR_BOTTOM")
+            GameTooltip:SetOwner(selfBar, GetSmartVerticalTooltipAnchor(selfBar))
             GameTooltip:ClearLines()
             GameTooltip:AddLine("Top Info Bar", ar, ag, ab)
             AppendPrepHudHints(GameTooltip, "Move bar", "Right-Click:", false)
@@ -3868,7 +3886,7 @@ function DynamicPrep:CreatePrepBar()
                 if DynamicPrep.inEditMode then return end
                 DynamicPrep:StepPullTimerPreset(delta)
                 if GameTooltip and GameTooltip:IsOwned(selfSeg) then
-                    GameTooltip:SetOwner(selfSeg, "ANCHOR_BOTTOM")
+                    GameTooltip:SetOwner(selfSeg, GetSmartVerticalTooltipAnchor(selfSeg))
                     DynamicPrep:PopulateSegmentTooltip("pull", GameTooltip)
                     GameTooltip:Show()
                 end
@@ -3886,7 +3904,7 @@ function DynamicPrep:CreatePrepBar()
             end
             local ar, ag, ab = GetActiveAccentRGB()
             SetPixelBackdrop(selfSeg, { ar, ag, ab, 0.15 }, { ar, ag, ab, 0.90 }, 1)
-            GameTooltip:SetOwner(selfSeg, "ANCHOR_BOTTOM")
+            GameTooltip:SetOwner(selfSeg, GetSmartVerticalTooltipAnchor(selfSeg))
             DynamicPrep:PopulateSegmentTooltip(segKey, GameTooltip)
             GameTooltip:Show()
         end)
@@ -6424,58 +6442,167 @@ function DynamicPrep:UpdateTalkingHeadSuppression(closeIfCurrentlyPlaying)
     end
 end
 
+local function EnsureSeenCutsceneTables()
+    _G.DynamicSuiteDB = _G.DynamicSuiteDB or {}
+    _G.DynamicSuiteDB.global = _G.DynamicSuiteDB.global or {}
+    if type(_G.DynamicSuiteDB.global.seenMovies) ~= "table" then
+        _G.DynamicSuiteDB.global.seenMovies = {}
+    end
+    if type(_G.DynamicSuiteDB.global.seenCinematics) ~= "table" then
+        _G.DynamicSuiteDB.global.seenCinematics = {}
+    end
+    return _G.DynamicSuiteDB.global.seenMovies, _G.DynamicSuiteDB.global.seenCinematics
+end
+
+local function IsShiftOverrideActive()
+    if type(IsShiftKeyDown) == "function" then
+        local ok, held = pcall(IsShiftKeyDown)
+        if ok and not _IsSecret(held) and held == true then
+            return true
+        end
+    end
+    return false
+end
+
+local function StopActiveMovie()
+    if MovieFrame_StopMovie and _G.MovieFrame then
+        pcall(MovieFrame_StopMovie, _G.MovieFrame)
+    end
+    if _G.MovieFrame and _G.MovieFrame.StopMovie then
+        pcall(_G.MovieFrame.StopMovie, _G.MovieFrame)
+    end
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.1, function()
+            if IsShiftOverrideActive() then return end
+            if _G.MovieFrame and _G.MovieFrame.IsShown and _G.MovieFrame:IsShown() then
+                if MovieFrame_StopMovie then
+                    pcall(MovieFrame_StopMovie, _G.MovieFrame)
+                end
+                if _G.MovieFrame.StopMovie then
+                    pcall(_G.MovieFrame.StopMovie, _G.MovieFrame)
+                end
+            end
+        end)
+    end
+end
+
+local function CancelActiveCinematic()
+    if CinematicFrame_CancelCinematic then
+        pcall(CinematicFrame_CancelCinematic)
+    end
+    if StopCinematic then
+        pcall(StopCinematic)
+    end
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0.1, function()
+            if IsShiftOverrideActive() then return end
+            if _G.CinematicFrame and _G.CinematicFrame.IsShown and _G.CinematicFrame:IsShown() then
+                if CinematicFrame_CancelCinematic then
+                    pcall(CinematicFrame_CancelCinematic)
+                end
+                if StopCinematic then
+                    pcall(StopCinematic)
+                end
+            end
+        end)
+    end
+end
+
+function DynamicPrep:BuildInstancedCinematicKey()
+    if type(GetInstanceInfo) ~= "function" then return nil end
+    local okI, _, instType, _, _, _, _, _, instID = pcall(GetInstanceInfo)
+    if not okI or _IsSecret(instType) or type(instType) ~= "string" then
+        return nil
+    end
+    if instType ~= "party" and instType ~= "raid" and instType ~= "scenario" and instType ~= "delve" then
+        return nil
+    end
+    local safeInstID = (not _IsSecret(instID) and (type(instID) == "number" or type(instID) == "string")) and tostring(instID) or "0"
+    local uiMapID = "0"
+    if C_Map and type(C_Map.GetBestMapForUnit) == "function" then
+        local okM, mid = pcall(C_Map.GetBestMapForUnit, "player")
+        if okM and mid and not _IsSecret(mid) then
+            uiMapID = tostring(mid)
+        end
+    end
+    local subZone = ""
+    if type(GetSubZoneText) == "function" then
+        local okS, sz = pcall(GetSubZoneText)
+        if okS and type(sz) == "string" and not _IsSecret(sz) and sz ~= "" then
+            subZone = sz:lower():gsub("^%s+", ""):gsub("%s+$", "")
+        end
+    end
+    if subZone == "" and type(GetMinimapZoneText) == "function" then
+        local okZ, mz = pcall(GetMinimapZoneText)
+        if okZ and type(mz) == "string" and not _IsSecret(mz) and mz ~= "" then
+            subZone = mz:lower():gsub("^%s+", ""):gsub("%s+$", "")
+        end
+    end
+    local ctx = ""
+    if type(self._lastCutsceneContext) == "string" and not _IsSecret(self._lastCutsceneContext) then
+        ctx = self._lastCutsceneContext
+    end
+    return string.format("%s:%s:%s:%s:%s", instType, safeInstID, uiMapID, subZone, ctx)
+end
+
+function DynamicPrep:GetSeenCutsceneCounts()
+    local seenMovies, seenCinematics = EnsureSeenCutsceneTables()
+    local mCount, cCount = 0, 0
+    for _ in pairs(seenMovies) do mCount = mCount + 1 end
+    for _ in pairs(seenCinematics) do cCount = cCount + 1 end
+    return mCount, cCount
+end
+
+function DynamicPrep:ClearSeenCutscenes()
+    _G.DynamicSuiteDB = _G.DynamicSuiteDB or {}
+    _G.DynamicSuiteDB.global = _G.DynamicSuiteDB.global or {}
+    _G.DynamicSuiteDB.global.seenMovies = {}
+    _G.DynamicSuiteDB.global.seenCinematics = {}
+    if _G.DEFAULT_CHAT_FRAME and type(_G.DEFAULT_CHAT_FRAME.AddMessage) == "function" then
+        _G.DEFAULT_CHAT_FRAME:AddMessage("|cFF60A5FA[DynamicPrep]|r Cleared account-wide seen cutscene and movie history.")
+    end
+    if self.workspaceFrame and self.workspaceFrame:IsShown() then
+        self:RefreshWorkspaceView()
+    end
+end
+
 function DynamicPrep:HandleCinematicOrMovie(event, arg1)
-    if not self.db then return end
-    if IsModifierKeyDown and IsModifierKeyDown() then return end
+    if not self.db or IsModuleDisabledInSuite("DynamicPrep") then return end
+    if IsShiftOverrideActive() then return end
     local mode = self.db.cinematicMode or "BOTH"
     if mode == "OFF" then return end
+    local skipPolicy = self.db.cutsceneSkipMode or "SEEN_ONLY"
 
     if event == "PLAY_MOVIE" then
-        if arg1 and not _IsSecret(arg1) then
-            _G.DynamicSuiteDB = _G.DynamicSuiteDB or {}
-            _G.DynamicSuiteDB.global = _G.DynamicSuiteDB.global or {}
-            if type(_G.DynamicSuiteDB.global.seenMovies) ~= "table" then
-                _G.DynamicSuiteDB.global.seenMovies = {}
+        if arg1 == nil or _IsSecret(arg1) then
+            if skipPolicy == "SKIP_ALL" then
+                StopActiveMovie()
             end
-            local movieID = tonumber(arg1) or tostring(arg1)
-            _G.DynamicSuiteDB.global.seenMovies[movieID] = true
+            return
         end
-        if MovieFrame_StopMovie and _G.MovieFrame then
-            pcall(MovieFrame_StopMovie, _G.MovieFrame)
-        end
-        if _G.MovieFrame and _G.MovieFrame.StopMovie then
-            pcall(_G.MovieFrame.StopMovie, _G.MovieFrame)
-        end
-        if C_Timer and C_Timer.After then
-            C_Timer.After(0.1, function()
-                if _G.MovieFrame and _G.MovieFrame:IsShown() then
-                    if MovieFrame_StopMovie then
-                        pcall(MovieFrame_StopMovie, _G.MovieFrame)
-                    end
-                    if _G.MovieFrame.StopMovie then
-                        pcall(_G.MovieFrame.StopMovie, _G.MovieFrame)
-                    end
-                end
-            end)
+        local seenMovies = EnsureSeenCutsceneTables()
+        local movieID = tonumber(arg1) or tostring(arg1)
+        local alreadySeen = (seenMovies[movieID] == true) or (seenMovies[tostring(movieID)] == true)
+        seenMovies[movieID] = true
+        if skipPolicy == "SKIP_ALL" or alreadySeen then
+            StopActiveMovie()
         end
     elseif event == "CINEMATIC_START" then
-        if CinematicFrame_CancelCinematic then
-            pcall(CinematicFrame_CancelCinematic)
+        local _, seenCinematics = EnsureSeenCutsceneTables()
+        local cineKey = self:BuildInstancedCinematicKey()
+        if skipPolicy == "SKIP_ALL" then
+            if cineKey then
+                seenCinematics[cineKey] = true
+            end
+            CancelActiveCinematic()
+            return
         end
-        if StopCinematic then
-            pcall(StopCinematic)
-        end
-        if C_Timer and C_Timer.After then
-            C_Timer.After(0.1, function()
-                if _G.CinematicFrame and _G.CinematicFrame:IsShown() then
-                    if CinematicFrame_CancelCinematic then
-                        pcall(CinematicFrame_CancelCinematic)
-                    end
-                    if StopCinematic then
-                        pcall(StopCinematic)
-                    end
-                end
-            end)
+        -- Seen Only mode: never blindly skip outdoor/open-world in-engine cutscenes
+        if not cineKey then return end
+        local alreadySeen = (seenCinematics[cineKey] == true)
+        seenCinematics[cineKey] = true
+        if alreadySeen then
+            CancelActiveCinematic()
         end
     end
 end
@@ -8208,6 +8335,7 @@ function DynamicPrep:ShowMageFoodToast(stage, bunCount, targetCount, isPreview)
 
     if _G.DynamicSuite and type(_G.DynamicSuite.ShowSharedToast) == "function" then
         local okShown, resShown = pcall(_G.DynamicSuite.ShowSharedToast, f, {
+            moduleKey = "DynamicPrep",
             toastKind = "ACTION",
             title = titleText,
             badge = badgeText,
@@ -8222,6 +8350,9 @@ function DynamicPrep:ShowMageFoodToast(stage, bunCount, targetCount, isPreview)
         end
     end
 
+    if _G.DynamicSuite and type(_G.DynamicSuite.IsModuleToastEnabled) == "function" and not _G.DynamicSuite.IsModuleToastEnabled("DynamicPrep") then
+        return
+    end
     self:ApplyMageFoodToastVisuals()
     f.title:SetText(titleText)
     f.badge:SetText(badgeText)
@@ -8240,7 +8371,7 @@ function DynamicPrep:ShowMageFoodToast(stage, bunCount, targetCount, isPreview)
         end
     end
     if _G.DynamicSuite and type(_G.DynamicSuite.PlaySharedToastSound) == "function" then
-        pcall(_G.DynamicSuite.PlaySharedToastSound)
+        pcall(_G.DynamicSuite.PlaySharedToastSound, "DynamicPrep")
     end
     if dur > 0 and f.animGroup and f.holdAnim then
         f.holdAnim:SetDuration(dur)
@@ -8886,6 +9017,7 @@ function DynamicPrep:ShowDurabilityToast(lowestPct, avgPct, isPreview)
 
     if _G.DynamicSuite and type(_G.DynamicSuite.ShowSharedToast) == "function" then
         local okShown, resShown = pcall(_G.DynamicSuite.ShowSharedToast, f, {
+            moduleKey = "DynamicPrep",
             toastKind = "ACTION",
             title = titleText,
             badge = badgeText,
@@ -8900,6 +9032,9 @@ function DynamicPrep:ShowDurabilityToast(lowestPct, avgPct, isPreview)
         end
     end
 
+    if _G.DynamicSuite and type(_G.DynamicSuite.IsModuleToastEnabled) == "function" and not _G.DynamicSuite.IsModuleToastEnabled("DynamicPrep") then
+        return
+    end
     self:ApplyDurabilityToastVisuals()
     f.title:SetText(titleText)
     f.badge:SetText(badgeText)
@@ -8918,7 +9053,7 @@ function DynamicPrep:ShowDurabilityToast(lowestPct, avgPct, isPreview)
         end
     end
     if _G.DynamicSuite and type(_G.DynamicSuite.PlaySharedToastSound) == "function" then
-        pcall(_G.DynamicSuite.PlaySharedToastSound)
+        pcall(_G.DynamicSuite.PlaySharedToastSound, "DynamicPrep")
     end
     if dur > 0 and f.animGroup and f.holdAnim then
         f.holdAnim:SetDuration(dur)
@@ -9614,9 +9749,9 @@ local function CreateObsidianDropdown(parent, width, optionsProvider, getValue, 
                         item = CreateFrame("Button", nil, sc, "BackdropTemplate")
                         item:SetHeight(26)
                         item.checkTex = item:CreateTexture(nil, "OVERLAY")
-                        item.checkTex:SetSize(12, 12)
-                        item.checkTex:SetPoint("LEFT", item, "LEFT", 8, 0)
-                        item.checkTex:SetTexture(ICON_CHECK)
+                        item.checkTex:SetSize(6, 6)
+                        item.checkTex:SetPoint("LEFT", item, "LEFT", 10, 0)
+                        item.checkTex:SetColorTexture(1, 1, 1, 1)
 
                         item.text = CreateText(item, "OVERLAY", "GameFontHighlightSmall")
                         item.text:SetPoint("LEFT", item, "LEFT", 24, 0)
@@ -9634,7 +9769,7 @@ local function CreateObsidianDropdown(parent, width, optionsProvider, getValue, 
                         selected and { ar, ag, ab, 0.90 } or COLORS.BorderSubtle,
                         1
                     )
-                    item.checkTex:SetVertexColor(ar, ag, ab, 1.0)
+                    item.checkTex:SetColorTexture(ar, ag, ab, 1.0)
                     item.checkTex:SetShown(selected)
                     item.text:SetText((selected and "|cFFFFFFFF" or "|cFFCBD5E1") .. opt.label .. "|r")
 
@@ -9778,9 +9913,9 @@ local function CreateSegmentedPills(parent, totalWidth, options, getValue, setVa
         p:SetHeight(26)
 
         p.checkTex = p:CreateTexture(nil, "OVERLAY")
-        p.checkTex:SetSize(11, 11)
+        p.checkTex:SetSize(5, 5)
         p.checkTex:SetPoint("LEFT", p, "LEFT", 8, 0)
-        p.checkTex:SetTexture(ICON_CHECK)
+        p.checkTex:SetColorTexture(1, 1, 1, 1)
 
         p.OffBar = p:CreateTexture(nil, "OVERLAY")
         p.OffBar:SetHeight(1.5)
@@ -9890,7 +10025,7 @@ end
 
 local function CreateObsidianSlider(parent, width, minVal, maxVal, stepVal, formatFunc, getValue, setValue)
     local holder = CreateFrame("Frame", nil, parent)
-    holder:SetSize(256, 26)
+    holder:SetSize(width or 256, 26)
     stepVal = stepVal or 1
 
     local valText = CreateText(holder, "OVERLAY", "GameFontHighlightSmall")
@@ -9983,12 +10118,18 @@ local function CreateObsidianSlider(parent, width, minVal, maxVal, stepVal, form
             lastCommittedValue = stepped
             setValue(stepped)
         end
+        if isDragging and holder.worldPeekLabel and _G.DynamicSuite and _G.DynamicSuite.UI and _G.DynamicSuite.UI.UpdateWorldPeek then
+            _G.DynamicSuite.UI.UpdateWorldPeek(tostring(holder.worldPeekLabel) .. ": " .. formatFunc(stepped))
+        end
     end)
 
     local function UpdateSliderFromCursor()
         if isDragging and IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
             isDragging = false
             slider:SetScript("OnUpdate", nil)
+            if holder.worldPeekLabel and _G.DynamicSuite and _G.DynamicSuite.UI and _G.DynamicSuite.UI.EndWorldPeek then
+                _G.DynamicSuite.UI.EndWorldPeek()
+            end
             holder:RefreshValue()
             return
         end
@@ -10005,6 +10146,9 @@ local function CreateObsidianSlider(parent, width, minVal, maxVal, stepVal, form
         if button == "LeftButton" then
             CloseActiveDropdown()
             isDragging = true
+            if holder.worldPeekLabel and _G.DynamicSuite and _G.DynamicSuite.UI and _G.DynamicSuite.UI.BeginWorldPeek then
+                _G.DynamicSuite.UI.BeginWorldPeek(holder.worldPeekLabel)
+            end
             UpdateSliderFromCursor()
             self:SetScript("OnUpdate", UpdateSliderFromCursor)
         end
@@ -10012,16 +10156,25 @@ local function CreateObsidianSlider(parent, width, minVal, maxVal, stepVal, form
     slider:SetScript("OnMouseUp", function(self)
         isDragging = false
         self:SetScript("OnUpdate", nil)
+        if holder.worldPeekLabel and _G.DynamicSuite and _G.DynamicSuite.UI and _G.DynamicSuite.UI.EndWorldPeek then
+            _G.DynamicSuite.UI.EndWorldPeek()
+        end
         holder:RefreshValue()
     end)
     slider:SetScript("OnHide", function(self)
         isDragging = false
         self:SetScript("OnUpdate", nil)
+        if holder.worldPeekLabel and _G.DynamicSuite and _G.DynamicSuite.UI and _G.DynamicSuite.UI.EndWorldPeek then
+            _G.DynamicSuite.UI.EndWorldPeek()
+        end
         UpdateFillAndThumb()
     end)
     holder:HookScript("OnHide", function()
         isDragging = false
         slider:SetScript("OnUpdate", nil)
+        if holder.worldPeekLabel and _G.DynamicSuite and _G.DynamicSuite.UI and _G.DynamicSuite.UI.EndWorldPeek then
+            _G.DynamicSuite.UI.EndWorldPeek()
+        end
         UpdateFillAndThumb()
     end)
     slider:SetScript("OnEnter", function(self)
@@ -10175,7 +10328,7 @@ local function CreateSubDrawerToggleBar(parent, arg2, isVisibleGetter, isExpande
     label:SetPoint("CENTER", bar, "CENTER", 8, 0)
     label:SetJustifyH("CENTER")
     label:SetWordWrap(false)
-    label:SetText(string.format("Sub-Settings (%d)", subCount))
+    label:SetText(string.format("Customise (%d)", subCount))
     bar.label = label
 
     local chev = bar:CreateTexture(nil, "OVERLAY")
@@ -10202,7 +10355,7 @@ local function CreateSubDrawerToggleBar(parent, arg2, isVisibleGetter, isExpande
         local open = expGetter and expGetter() or false
         local ar, ag, ab = GetActiveAccentRGB()
         local fillAlpha = ((_G.DynamicSuiteDB and _G.DynamicSuiteDB.global and _G.DynamicSuiteDB.global.pillFillAlpha) or 0.42)
-        label:SetText(string.format("Sub-Settings (%d)", subCount))
+        label:SetText(bar.customTitle or string.format("Customise (%d)", subCount))
         if open then
             SetPixelBackdrop(
                 self,
@@ -10636,8 +10789,8 @@ local function BuildRaidBuffsTab(self, ws)
 
     local cbHdr = CreateSectionHeader(
         cBuffs, -10,
-        "CLICKABLE RAID BUFFS & CONSUMABLE HUD",
-        "1-click reminders, Symbiotic tank-link detection, exact Food Buff stat parser, and In-Combat Brez / MotW tracker.",
+        "CLICKABLE RAID BUFFS & CONSUMABLES",
+        "1-click alerts for missing raid buffs, flasks, food, oils, and battle-rez recovery.",
         14
     )
     local cbEditHudBtn = self:CreateEditHudButton(cBuffs, "prepBuffs", function()
@@ -10645,10 +10798,35 @@ local function BuildRaidBuffsTab(self, ws)
     end)
     cbEditHudBtn:SetPoint("TOPRIGHT", cBuffs, "TOPRIGHT", -14, -7)
     ws.raidBuffsEditHudBtn = cbEditHudBtn
-    cbHdr.title:SetPoint("RIGHT", cbEditHudBtn, "LEFT", -10, 0)
+
+    local cbPreviewBtn = CreateFrame("Button", nil, cBuffs, "BackdropTemplate")
+    cbPreviewBtn:SetSize(134, 22)
+    cbPreviewBtn:SetPoint("RIGHT", cbEditHudBtn, "LEFT", -6, 0)
+    SetPixelBackdrop(cbPreviewBtn, COLORS.BgElevated, COLORS.BorderStrong, 1)
+    cbPreviewBtn.txt = CreateText(cbPreviewBtn, "OVERLAY", "GameFontHighlightSmall")
+    cbPreviewBtn.txt:SetPoint("CENTER")
+    cbPreviewBtn.txt:SetText("Preview Raid Buffs")
+    cbPreviewBtn:SetScript("OnClick", function()
+        self.previewRaidBuffs = not (self.previewRaidBuffs == true)
+        self:RefreshClickableBuffs(true)
+        local ar2, ag2, ab2 = GetActiveAccentRGB()
+        SetPixelBackdrop(cbPreviewBtn,
+            self.previewRaidBuffs and { ar2 * 0.36, ag2 * 0.36, ab2 * 0.36, 0.96 } or COLORS.BgElevated,
+            self.previewRaidBuffs and { ar2, ag2, ab2, 0.95 } or COLORS.BorderStrong, 1)
+        cbPreviewBtn.txt:SetText(self.previewRaidBuffs and "Hide Buff Preview" or "Preview Raid Buffs")
+    end)
+    ws.raidBuffsPreviewBtn = cbPreviewBtn
+
+    local cbTitleAnchor = cbPreviewBtn
+    if _G.DynamicSuite and _G.DynamicSuite.UI and _G.DynamicSuite.UI.CreateSectionHelpBadge then
+        local rbBadge = _G.DynamicSuite.UI.CreateSectionHelpBadge(cBuffs, "prep_buffs")
+        rbBadge:SetPoint("RIGHT", cbPreviewBtn, "LEFT", -6, 0)
+        cbTitleAnchor = rbBadge
+    end
+    cbHdr.title:SetPoint("RIGHT", cbTitleAnchor, "LEFT", -8, 0)
     cbHdr.title:SetWordWrap(false)
     if cbHdr.subtitle then
-        cbHdr.subtitle:SetPoint("RIGHT", cbEditHudBtn, "LEFT", -10, 0)
+        cbHdr.subtitle:SetPoint("RIGHT", cbTitleAnchor, "LEFT", -8, 0)
     end
 
     -- Live 3-Slot Readiness Status Strip (Raid Buff / Brez | Symbiotic Partner Link | Exact Food Buff Stat)
@@ -10964,6 +11142,7 @@ local function BuildRaidBuffsTab(self, ws)
             self:RefreshClickableBuffs(true)
         end
     )
+    slSize.worldPeekLabel = "Buff Icon Size"
     dSize:BindRightControl(slSize)
     table.insert(self.refreshWidgets, slSize)
 
@@ -10979,6 +11158,7 @@ local function BuildRaidBuffsTab(self, ws)
             self:RefreshClickableBuffs(true)
         end
     )
+    slSpacing.worldPeekLabel = "Buff Icon Spacing"
     dSpacing:BindRightControl(slSpacing)
     table.insert(self.refreshWidgets, slSpacing)
 
@@ -11044,7 +11224,7 @@ function DynamicPrep:RenderWorkspace(parentFrame)
         local tabDefs = {
             { id = 1, label = "Bar Layout & Style" },
             { id = 2, label = "Raid Buffs & Omni Folio" },
-            { id = 3, label = "World & Survival QoL" },
+            { id = 3, label = "World & Survival Tools" },
         }
         ws.tabButtons = {}
         for i, def in ipairs(tabDefs) do
@@ -11135,12 +11315,16 @@ function DynamicPrep:RenderWorkspace(parentFrame)
             SetPixelBackdrop(presetCard, COLORS.BgCanvas, COLORS.BorderStrong, 1)
             ws.presetCard = presetCard
 
-            CreateSectionHeader(
+            local pHdr = CreateSectionHeader(
                 presetCard, -10,
                 "QUICK PRESETS",
-                "Apply a ready-made Top Info Bar layout in one click, or fine-tune every capsule and style below.",
+                "Apply a ready-made Top Info Bar layout in one click, or fine-tune every item and style below.",
                 14
             )
+            if _G.DynamicSuite and _G.DynamicSuite.UI and _G.DynamicSuite.UI.CreateSectionHelpBadge then
+                local pBadge = _G.DynamicSuite.UI.CreateSectionHelpBadge(presetCard, "prep_presets")
+                pBadge:SetPoint("TOPRIGHT", presetCard, "TOPRIGHT", -14, -10)
+            end
 
             local presetStrip = CreateFrame("Frame", nil, presetCard, "BackdropTemplate")
             presetStrip:SetPoint("TOPLEFT", presetCard, "TOPLEFT", 14, -54)
@@ -11174,7 +11358,7 @@ function DynamicPrep:RenderWorkspace(parentFrame)
                 {
                     key = "SYSTEM_ONLY",
                     label = "System Only",
-                    desc = "Ultra-lean system telemetry bar: Durability, Bag Slots, FPS, and Ping only in Compact borderless Monochrome with Fade Until Hover.",
+                    desc = "Clean system status bar: Durability, Bag Slots, FPS, and Ping only in Compact borderless Monochrome with Fade Until Hover.",
                     segments = { primary = false, stats = false, loot = false, talents = false, vault = false, folio = false, dur = true, bags = true, key = false, rc = false, pull = false, fps = true, ping = true },
                     displayMode = "ALWAYS", barCompactMode = true, barFadeMode = "MOUSEOVER", hudBorderStyle = "NONE", barColorTheme = "MONOCHROME",
                 },
@@ -11299,9 +11483,67 @@ function DynamicPrep:RenderWorkspace(parentFrame)
         c1EditHudBtn:SetPoint("TOPRIGHT", card1, "TOPRIGHT", -14, -7)
         ws.topBarEditHudBtn = c1EditHudBtn
 
+        local c1PrevBtn = CreateFrame("Button", nil, card1, "BackdropTemplate")
+        c1PrevBtn:SetSize(148, 22)
+        c1PrevBtn:SetPoint("RIGHT", c1EditHudBtn, "LEFT", -6, 0)
+        SetPixelBackdrop(c1PrevBtn, COLORS.BgElevated, COLORS.BorderStrong, 1)
+        c1PrevBtn.txt = CreateText(c1PrevBtn, "OVERLAY", "GameFontHighlightSmall")
+        c1PrevBtn.txt:SetPoint("CENTER")
+        c1PrevBtn.txt:SetText("Preview Above Window")
+        c1PrevBtn:SetScript("OnClick", function()
+            local sui = _G.DynamicSuite and _G.DynamicSuite.UI
+            if not (sui and sui.AttachTopLivePreview) then return end
+            if sui.IsTopLivePreviewActive and sui.IsTopLivePreviewActive("DynamicPrepBarPreview") then
+                sui.DetachTopLivePreview("DynamicPrepBarPreview")
+                c1PrevBtn.txt:SetText("Preview Above Window")
+                return
+            end
+            sui.AttachTopLivePreview("DynamicPrepBarPreview", {
+                title = "Top Info Bar Live Preview (1:1 Active Items)",
+                height = 68,
+                build = function(body)
+                    local ar2, ag2, ab2 = GetActiveAccentRGB()
+                    local hdr = CreateText(body, "OVERLAY", "GameFontHighlightSmall", 10)
+                    hdr:SetPoint("TOPLEFT", body, "TOPLEFT", 12, -8)
+                    hdr:SetText("Top Info Bar 1:1 Live Strip")
+                    hdr:SetTextColor(ar2, ag2, ab2, 1)
+                    local clsBtn = CreateFrame("Button", nil, body, "BackdropTemplate")
+                    clsBtn:SetSize(54, 20)
+                    clsBtn:SetPoint("TOPRIGHT", body, "TOPRIGHT", -10, -6)
+                    SetPixelBackdrop(clsBtn, COLORS.BgElevated, COLORS.BorderStrong, 1)
+                    clsBtn.t = CreateText(clsBtn, "OVERLAY", "GameFontHighlightSmall")
+                    clsBtn.t:SetPoint("CENTER")
+                    clsBtn.t:SetText("Close")
+                    clsBtn:SetScript("OnClick", function()
+                        sui.DetachTopLivePreview("DynamicPrepBarPreview")
+                        c1PrevBtn.txt:SetText("Preview Above Window")
+                    end)
+                    local strip = CreateFrame("Frame", nil, body, "BackdropTemplate")
+                    strip:SetHeight(28)
+                    strip:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 12, 8)
+                    strip:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -12, 8)
+                    SetPixelBackdrop(strip, { 0.03, 0.04, 0.06, 0.96 }, { ar2, ag2, ab2, 0.78 }, 1)
+                    local txt = CreateText(strip, "OVERLAY", "GameFontHighlightSmall", 11)
+                    txt:SetPoint("LEFT", strip, "LEFT", 10, 0)
+                    txt:SetPoint("RIGHT", strip, "RIGHT", -10, 0)
+                    txt:SetJustifyH("LEFT")
+                    txt:SetWordWrap(false)
+                    local shown = {}
+                    for _, sk in ipairs((DynamicPrep.db and DynamicPrep.db.segmentOrder) or DEFAULT_SEGMENT_ORDER) do
+                        if DynamicPrep.db and DynamicPrep.db.segments and DynamicPrep.db.segments[sk] then
+                            local meta = SEGMENT_META[sk]
+                            table.insert(shown, (meta and meta.short) or sk)
+                        end
+                    end
+                    txt:SetText("Active Items (" .. #shown .. "):  |cFFFFFFFF" .. table.concat(shown, "  |cFF475569|||r  |cFFFFFFFF") .. "|r")
+                end,
+            })
+            c1PrevBtn.txt:SetText("Hide Preview")
+        end)
+
         local resetSegOrderBtn = CreateFrame("Button", nil, card1, "BackdropTemplate")
-        resetSegOrderBtn:SetSize(96, 22)
-        resetSegOrderBtn:SetPoint("RIGHT", c1EditHudBtn, "LEFT", -6, 0)
+        resetSegOrderBtn:SetSize(88, 22)
+        resetSegOrderBtn:SetPoint("RIGHT", c1PrevBtn, "LEFT", -6, 0)
         SetPixelBackdrop(resetSegOrderBtn, COLORS.BgElevated, COLORS.BorderStrong, 1)
         resetSegOrderBtn.txt = CreateText(resetSegOrderBtn, "OVERLAY", "GameFontHighlightSmall")
         resetSegOrderBtn.txt:SetPoint("CENTER")
@@ -11315,10 +11557,16 @@ function DynamicPrep:RenderWorkspace(parentFrame)
             self:RefreshWorkspaceView()
         end)
 
-        c1Hdr.title:SetPoint("RIGHT", resetSegOrderBtn, "LEFT", -10, 0)
+        local c1TitleRight = resetSegOrderBtn
+        if _G.DynamicSuite and _G.DynamicSuite.UI and _G.DynamicSuite.UI.CreateSectionHelpBadge then
+            local c1Badge = _G.DynamicSuite.UI.CreateSectionHelpBadge(card1, "prep_capsules")
+            c1Badge:SetPoint("RIGHT", resetSegOrderBtn, "LEFT", -6, 0)
+            c1TitleRight = c1Badge
+        end
+        c1Hdr.title:SetPoint("RIGHT", c1TitleRight, "LEFT", -8, 0)
         c1Hdr.title:SetWordWrap(false)
         if c1Hdr.subtitle then
-            c1Hdr.subtitle:SetPoint("RIGHT", resetSegOrderBtn, "LEFT", -10, 0)
+            c1Hdr.subtitle:SetPoint("RIGHT", c1TitleRight, "LEFT", -8, 0)
         end
 
         -- Dynamic 3-column Grid of Interactive Pill Cards (Tactile Drag-and-Drop)
@@ -11570,7 +11818,7 @@ function DynamicPrep:RenderWorkspace(parentFrame)
             rDisplay, 296,
             {
                 { value = "ALWAYS",   label = "Always" },
-                { value = "OOC",      label = "OOC Only" },
+                { value = "OOC",      label = "Out of Combat" },
                 { value = "INSTANCE", label = "Instance" },
                 { value = "HIDDEN",   label = "Hidden" },
             },
@@ -11651,7 +11899,7 @@ function DynamicPrep:RenderWorkspace(parentFrame)
         local rScale = CreateSpaciousRow(
             card1, -784,
             "Bar Scale",
-            "Independently scale the Top Info Bar size (60% to 150%), decoupled from Opacity.",
+            "Scale the Top Info Bar size (60% to 150%) without changing its opacity.",
             245
         )
         local slScale = CreateObsidianSlider(
@@ -11663,13 +11911,14 @@ function DynamicPrep:RenderWorkspace(parentFrame)
                 self:ApplyBarGeometry()
             end
         )
+        slScale.worldPeekLabel = "Top Info Bar Size"
         rScale:BindRightControl(slScale)
         table.insert(self.refreshWidgets, slScale)
 
         local rOpacity = CreateSpaciousRow(
             card1, -844,
             "Bar Opacity",
-            "Independently adjust the Top Info Bar transparency (20% to 100%), decoupled from Scale.",
+            "Adjust the Top Info Bar transparency (20% to 100%) without changing its scale.",
             245
         )
         local slOpacity = CreateObsidianSlider(
@@ -11681,10 +11930,24 @@ function DynamicPrep:RenderWorkspace(parentFrame)
                 self:ApplyBarGeometry()
             end
         )
+        slOpacity.worldPeekLabel = "Top Info Bar Opacity"
         rOpacity:BindRightControl(slOpacity)
         table.insert(self.refreshWidgets, slOpacity)
 
+        local tuneBarStyleBtn = CreateSubDrawerToggleBar(
+            card1, 10,
+            function() return true end,
+            function() return self:IsDrawerExpanded("barStyle") end,
+            function()
+                self:ToggleDrawerExpanded("barStyle")
+                self:RefreshWorkspaceView()
+            end
+        )
+        tuneBarStyleBtn.customTitle = "Customise Bar Style & Behaviour (9)"
+        table.insert(self.refreshWidgets, tuneBarStyleBtn)
+
         ws.tab1Rows = {
+            tuneBarStyleBtn  = tuneBarStyleBtn,
             rBorder          = rBorder,
             rColorTheme      = rColorTheme,
             rStatSort        = rStatSort,
@@ -12101,11 +12364,11 @@ function DynamicPrep:RenderWorkspace(parentFrame)
         rCatalyst:BindRightControl(pillsCatalyst)
         table.insert(self.refreshWidgets, pillsCatalyst)
 
-        -- 5. Hide Talking Head & Skip Cutscenes
+        -- 5. Hide Talking Head & Skip Cutscenes + Seen Only / Skip All Customise Drawer
         local rCine = CreateSpaciousRow(
             cQuest, -294,
             "Hide Talking Head & Skip Cutscenes",
-            "Hides Talking Head popups and skips cutscenes and movies automatically. Hold Shift to watch a cutscene without skipping.",
+            "Hides Talking Head popups and skips cutscenes you have already watched. Hold Shift to watch without skipping.",
             280
         )
         local pillsCine = CreateSegmentedPills(
@@ -12119,10 +12382,95 @@ function DynamicPrep:RenderWorkspace(parentFrame)
             function(v)
                 self.db.cinematicMode = v
                 self:UpdateTalkingHeadSuppression(v == "BOTH")
+                self:RefreshWorkspaceView()
             end
         )
         rCine:BindRightControl(pillsCine)
         table.insert(self.refreshWidgets, pillsCine)
+
+        local cineSub = {}
+        do
+            local tuneCine = CreateSubDrawerToggleBar(
+                cQuest, 2,
+                function() return self.db and (self.db.cinematicMode or "BOTH") ~= "OFF" end,
+                function() return self:IsDrawerExpanded("cinematic") end,
+                function()
+                    self:ToggleDrawerExpanded("cinematic")
+                    self:RefreshWorkspaceView()
+                end
+            )
+            rCine.tuneBtn = tuneCine
+            table.insert(self.refreshWidgets, tuneCine)
+
+            local dCineSkipPolicy = CreateInlineSubDrawer(cQuest, "Cutscene Skip Rule (Seen Only plays new story cutscenes once)")
+            local pillsCinePolicy = CreateSegmentedPills(
+                dCineSkipPolicy, 200,
+                {
+                    { value = "SEEN_ONLY", label = "Seen Only" },
+                    { value = "SKIP_ALL",  label = "Skip All" },
+                },
+                function() return self.db.cutsceneSkipMode or "SEEN_ONLY" end,
+                function(v)
+                    self.db.cutsceneSkipMode = (v == "SKIP_ALL") and "SKIP_ALL" or "SEEN_ONLY"
+                    self:RefreshWorkspaceView()
+                end
+            )
+            dCineSkipPolicy:BindRightControl(pillsCinePolicy)
+            dCineSkipPolicy:EnableMouse(true)
+            dCineSkipPolicy:SetScript("OnEnter", function(selfRow)
+                if not _G.GameTooltip then return end
+                _G.GameTooltip:SetOwner(selfRow, "ANCHOR_TOP")
+                _G.GameTooltip:ClearLines()
+                _G.GameTooltip:AddLine("Cutscene Skip Rule", 1, 1, 1)
+                _G.GameTooltip:AddLine("Seen Only (Recommended): Plays every new story movie once and auto-skips repeats account-wide. Leaves unseen open-world in-engine cutscenes untouched and only skips repeat dungeon, raid, delve, and scenario cutscenes.", 0.84, 0.88, 0.94, true)
+                _G.GameTooltip:AddLine("Skip All: Skips every movie and in-engine cutscene immediately. Hold Shift at any time to watch without skipping.", 0.68, 0.74, 0.82, true)
+                _G.GameTooltip:Show()
+            end)
+            dCineSkipPolicy:SetScript("OnLeave", function()
+                if _G.GameTooltip then _G.GameTooltip:Hide() end
+            end)
+            table.insert(self.refreshWidgets, pillsCinePolicy)
+
+            local dCineClearHistory = CreateInlineSubDrawer(cQuest, "Account-Wide Seen History: 0 Movies, 0 Instance Cutscenes")
+            local btnClearSeen = CreateFrame("Button", nil, dCineClearHistory, "BackdropTemplate")
+            btnClearSeen:SetSize(156, 26)
+            btnClearSeen.txt = CreateText(btnClearSeen, "OVERLAY", "GameFontHighlightSmall")
+            btnClearSeen.txt:SetPoint("CENTER")
+            btnClearSeen.txt:SetWordWrap(false)
+            btnClearSeen.txt:SetText("Clear Seen History")
+            function btnClearSeen:RefreshValue()
+                local ar, ag, ab = GetActiveAccentRGB()
+                SetPixelBackdrop(self, COLORS.BgElevated, { ar, ag, ab, 0.90 }, 1)
+                local mCount, cCount = DynamicPrep:GetSeenCutsceneCounts()
+                dCineClearHistory.title:SetText(string.format(
+                    "|cFFCBD5E1Account-Wide Seen History:|r |cFF34D399%d Movies|r, |cFF38BDF8%d Instance Cutscenes|r",
+                    mCount or 0, cCount or 0
+                ))
+            end
+            btnClearSeen:SetScript("OnEnter", function(selfBtn)
+                local ar, ag, ab = GetActiveAccentRGB()
+                SetPixelBackdrop(selfBtn, COLORS.BgHover, { ar, ag, ab, 1.0 }, 1)
+                if _G.GameTooltip then
+                    _G.GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+                    _G.GameTooltip:ClearLines()
+                    _G.GameTooltip:AddLine("Clear Seen Cutscene History", 1, 1, 1)
+                    _G.GameTooltip:AddLine("Resets your account-wide list of watched movies and instance cutscenes so they play once again on your next viewing.", 0.84, 0.88, 0.94, true)
+                    _G.GameTooltip:Show()
+                end
+            end)
+            btnClearSeen:SetScript("OnLeave", function(selfBtn)
+                selfBtn:RefreshValue()
+                if _G.GameTooltip then _G.GameTooltip:Hide() end
+            end)
+            btnClearSeen:SetScript("OnClick", function()
+                DynamicPrep:ClearSeenCutscenes()
+            end)
+            dCineClearHistory:BindRightControl(btnClearSeen)
+            table.insert(self.refreshWidgets, btnClearSeen)
+
+            cineSub.tuneCine = tuneCine
+            cineSub.dCineDrawers = { dCineSkipPolicy, dCineClearHistory }
+        end
 
         -- Card 2b: Combat, Error & Survival Guards
         local cCombat = CreateFrame("Frame", nil, tab3, "BackdropTemplate")
@@ -12763,7 +13111,10 @@ function DynamicPrep:RenderWorkspace(parentFrame)
         local recRows = BuildRecoveryQoLRows()
 
         ws.qolRows = {
-            questRows        = { rQuestGossip, rAutoConfirmInstanceGossip, rAutoChoice, rCatalyst, rCine },
+            questRows        = { rQuestGossip, rAutoConfirmInstanceGossip, rAutoChoice, rCatalyst },
+            rCine            = rCine,
+            tuneCine         = cineSub.tuneCine,
+            dCineDrawers     = cineSub.dCineDrawers,
             combatRows       = { rAutoSummon, rRez, rRelease },
             rHealMacro       = rHealMacro,
             tuneHealMacro    = tuneHealMacro,
@@ -12797,7 +13148,29 @@ function DynamicPrep:LayoutTab1CardRows()
     local stripH = (ws.pillStrip and ws.pillStrip.GetHeight and ws.pillStrip:GetHeight()) or 200
     local y = -(54 + math.floor(stripH + 0.5) + 8)
 
+    local styleExpanded = self:IsDrawerExpanded("barStyle")
+    if tr.tuneBarStyleBtn then
+        tr.tuneBarStyleBtn:ClearAllPoints()
+        tr.tuneBarStyleBtn:SetPoint("TOPLEFT", card1, "TOPLEFT", 14, y)
+        tr.tuneBarStyleBtn:SetPoint("TOPRIGHT", card1, "TOPRIGHT", -14, y)
+        tr.tuneBarStyleBtn:RefreshValue()
+        y = y - 30
+    end
+
+    if not styleExpanded then
+        for _, row in ipairs({ tr.rBorder, tr.rColorTheme, tr.rStatSort, tr.tuneStatSort, tr.dCustomStatOrder, tr.rPingFormat, tr.tunePingFormat, tr.dPingOrder }) do
+            if row then row:Hide() end
+        end
+        for _, row in ipairs(tr.others or {}) do
+            row:Hide()
+        end
+        local collapsedH = math.abs(y) + 12
+        card1:SetHeight(collapsedH)
+        return collapsedH
+    end
+
     for _, row in ipairs({ tr.rBorder, tr.rColorTheme, tr.rStatSort }) do
+        row:Show()
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", card1, "TOPLEFT", 14, y)
         row:SetPoint("TOPRIGHT", card1, "TOPRIGHT", -14, y)
@@ -12833,6 +13206,7 @@ function DynamicPrep:LayoutTab1CardRows()
     end
 
     if tr.rPingFormat then
+        tr.rPingFormat:Show()
         tr.rPingFormat:ClearAllPoints()
         tr.rPingFormat:SetPoint("TOPLEFT", card1, "TOPLEFT", 14, y)
         tr.rPingFormat:SetPoint("TOPRIGHT", card1, "TOPRIGHT", -14, y)
@@ -12868,6 +13242,7 @@ function DynamicPrep:LayoutTab1CardRows()
     end
 
     for _, row in ipairs(tr.others) do
+        row:Show()
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", card1, "TOPLEFT", 14, y)
         row:SetPoint("TOPRIGHT", card1, "TOPRIGHT", -14, y)
@@ -12983,6 +13358,40 @@ function DynamicPrep:LayoutQoLCardRows()
         row:SetPoint("TOPLEFT", cQuest, "TOPLEFT", 14, yQ)
         row:SetPoint("TOPRIGHT", cQuest, "TOPRIGHT", -14, yQ)
         yQ = yQ - 60
+    end
+    if qr.rCine then
+        qr.rCine:ClearAllPoints()
+        qr.rCine:SetPoint("TOPLEFT", cQuest, "TOPLEFT", 14, yQ)
+        qr.rCine:SetPoint("TOPRIGHT", cQuest, "TOPRIGHT", -14, yQ)
+        yQ = yQ - 60
+
+        local cineEnabled = self.db and (self.db.cinematicMode or "BOTH") ~= "OFF"
+        local tuneCine = qr.tuneCine or (qr.rCine and qr.rCine.tuneBtn)
+        if tuneCine then tuneCine:RefreshValue() end
+        if cineEnabled and tuneCine then
+            tuneCine:ClearAllPoints()
+            tuneCine:SetPoint("TOPLEFT", cQuest, "TOPLEFT", 14, yQ + 2)
+            tuneCine:SetPoint("TOPRIGHT", cQuest, "TOPRIGHT", -14, yQ + 2)
+            tuneCine:Show()
+            yQ = yQ - 28
+
+            local openCine = self:IsDrawerExpanded("cinematic")
+            for _, dr in ipairs(qr.dCineDrawers or {}) do
+                if openCine then
+                    dr:ClearAllPoints()
+                    dr:SetPoint("TOPLEFT", cQuest, "TOPLEFT", 14, yQ + 2)
+                    dr:SetPoint("TOPRIGHT", cQuest, "TOPRIGHT", -14, yQ + 2)
+                    dr:RefreshBranchAccent()
+                    dr:Show()
+                    yQ = yQ - 44
+                else
+                    dr:Hide()
+                end
+            end
+        else
+            if tuneCine then tuneCine:Hide() end
+            for _, dr in ipairs(qr.dCineDrawers or {}) do dr:Hide() end
+        end
     end
     local questH = math.abs(yQ) + 12
     cQuest:SetHeight(questH)
@@ -17567,7 +17976,7 @@ function DynamicPrep:CreateClickableBuffBar()
         DynamicPrep:ApplyBuffBarHoverVisual(true)
         if GameTooltip then
             local ar, ag, ab = GetActiveAccentRGB()
-            GameTooltip:SetOwner(selfBar, "ANCHOR_TOP")
+            GameTooltip:SetOwner(selfBar, GetSmartVerticalTooltipAnchor(selfBar))
             GameTooltip:ClearLines()
             GameTooltip:AddLine("Clickable Raid Buffs", ar, ag, ab)
             AppendPrepHudHints(GameTooltip, "Move bar", "Right-Click:", false)
@@ -17668,7 +18077,7 @@ function DynamicPrep:CreateClickableBuffBar()
             SetPixelBackdrop(selfBtn.bgFrame or selfBtn, COLORS.BgElevated, { ar, ag, ab, 1.0 }, 1)
             DynamicPrep:ApplyBuffBarHoverVisual(true)
             if GameTooltip and selfBtn._tooltipTitle and selfBtn._tooltipTitle ~= "" then
-                GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+                GameTooltip:SetOwner(selfBtn, GetSmartVerticalTooltipAnchor(selfBtn))
                 GameTooltip:AddLine(selfBtn._tooltipTitle, ar, ag, ab)
                 if selfBtn._tooltipSub and selfBtn._tooltipSub ~= "" then
                     GameTooltip:AddLine(selfBtn._tooltipSub, 0.85, 0.90, 0.96, true)

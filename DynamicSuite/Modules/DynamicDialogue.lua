@@ -152,7 +152,7 @@ local MEDIA_BASE   = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\"
 local ICON_COLOR   = MEDIA_BASE .. "Icons\\icon_mod_dialogue.tga"
 local ICON_WHITE   = ICON_COLOR
 local ICON_ACCENT  = ICON_COLOR
-local CHIME_QUEST  = MEDIA_BASE .. "Sounds\\ds_bloom.ogg"
+local CHIME_QUEST  = MEDIA_BASE .. "Sounds\\DynamicChat_ChimeBloom.ogg"
 
 local KNOWN_DIALOGUE_ADDONS = {
     { addon = "DialogueUI", label = "DialogueUI" },
@@ -177,6 +177,7 @@ local DEFAULTS = {
     showTypeBadge       = true,
     showRewardTooltips  = true,
     playCompleteChime   = true,
+    completeChimeSound  = "DC_CHIME_BLOOM",
     pos                 = { point = "CENTER", relPoint = "CENTER", x = 0, y = -90 },
 }
 
@@ -1720,6 +1721,39 @@ local function PopulateRewardsSection(yCursor, isChoiceMode, includeRequired)
     local cardIdx = 0
     local rewardsList = {}
 
+    local CURRENCY_LOOT_TYPE = (_G.Enum and _G.Enum.QuestLootType and _G.Enum.QuestLootType.Currency)
+        or _G.LOOT_LIST_CURRENCY
+        or 1
+
+    local function FormatRewardCount(val)
+        if val == nil or SafeIsSecret(val) then return "" end
+        if type(val) == "string" then
+            local trimmed = (val:gsub("^%s+", ""):gsub("%s+$", ""))
+            if trimmed == "" or trimmed == "0" or trimmed == "1" then return "" end
+            local asNum = tonumber(trimmed)
+            if not asNum then
+                return trimmed
+            end
+            val = asNum
+        end
+        if type(val) ~= "number" or val <= 1 then return "" end
+        if val >= 1000000 then
+            return (string.format("%.1fM", val / 1000000):gsub("%.0M$", "M"))
+        elseif val >= 1000 then
+            return (string.format("%.1fK", val / 1000):gsub("%.0K$", "K"))
+        end
+        return tostring(math.floor(val + 0.5))
+    end
+
+    local function IsCurrencyLootSlot(kind, idx)
+        if type(_G.GetQuestItemInfoLootType) ~= "function" then return false end
+        local okLT, lootType = pcall(_G.GetQuestItemInfoLootType, kind, idx)
+        if okLT and not SafeIsSecret(lootType) and lootType == CURRENCY_LOOT_TYPE then
+            return true
+        end
+        return false
+    end
+
     local function SafeGetQuestItemInfo(kind, idx)
         if type(_G.GetQuestItemInfo) ~= "function" then return nil end
         local ok, name, tex, count, quality = pcall(_G.GetQuestItemInfo, kind, idx)
@@ -1728,6 +1762,87 @@ local function PopulateRewardsSection(yCursor, isChoiceMode, includeRequired)
         if safeName == "" then return nil end
         local safeTex = (tex ~= nil and not SafeIsSecret(tex)) and tex or nil
         return safeName, safeTex, SafeNum(count, 1), SafeNum(quality, 1)
+    end
+
+    local function ResolveCurrencyAmount(curTbl)
+        if type(curTbl) ~= "table" or SafeIsSecret(curTbl) then return 1, nil end
+        if curTbl.displayAmount ~= nil and not SafeIsSecret(curTbl.displayAmount) then
+            if type(curTbl.displayAmount) == "number" and curTbl.displayAmount > 0 then
+                return curTbl.displayAmount, curTbl.displayAmount
+            elseif type(curTbl.displayAmount) == "string" then
+                local s = (curTbl.displayAmount:gsub("^%s+", ""):gsub("%s+$", ""))
+                if s ~= "" then
+                    return tonumber(s) or 1, s
+                end
+            end
+        end
+        local total = (not SafeIsSecret(curTbl.totalRewardAmount) and type(curTbl.totalRewardAmount) == "number") and curTbl.totalRewardAmount or nil
+        if total and total > 0 then return total, total end
+        local baseAmt = (not SafeIsSecret(curTbl.baseRewardAmount) and type(curTbl.baseRewardAmount) == "number") and curTbl.baseRewardAmount or 0
+        local bonusAmt = (not SafeIsSecret(curTbl.bonusRewardAmount) and type(curTbl.bonusRewardAmount) == "number") and curTbl.bonusRewardAmount or 0
+        local sumAmt = baseAmt + bonusAmt
+        if sumAmt > 0 then return sumAmt, sumAmt end
+        return 1, nil
+    end
+
+    local function SafeGetQuestCurrencySlotInfo(kind, idx)
+        local name, tex, count, displayCount, curID, quality = nil, nil, 1, nil, nil, 1
+        if _G.C_QuestOffer and type(_G.C_QuestOffer.GetQuestRewardCurrencyInfo) == "function" then
+            local okCO, curInfo = pcall(_G.C_QuestOffer.GetQuestRewardCurrencyInfo, kind, idx)
+            if okCO and type(curInfo) == "table" and not SafeIsSecret(curInfo) then
+                if curInfo.name ~= nil and not SafeIsSecret(curInfo.name) then
+                    name = SafeStr(curInfo.name, "")
+                end
+                if curInfo.texture ~= nil and not SafeIsSecret(curInfo.texture) then
+                    tex = curInfo.texture
+                end
+                if curInfo.currencyID ~= nil and not SafeIsSecret(curInfo.currencyID) and type(curInfo.currencyID) == "number" then
+                    curID = curInfo.currencyID
+                end
+                count, displayCount = ResolveCurrencyAmount(curInfo)
+                quality = SafeNum(curInfo.quality, 1)
+            end
+        end
+        if (not name or name == "") and type(_G.GetQuestCurrencyInfo) == "function" then
+            local okC, rName, rTex, rCount, r4, r5 = pcall(_G.GetQuestCurrencyInfo, kind, idx)
+            if okC and rName ~= nil and not SafeIsSecret(rName) then
+                local sName = SafeStr(rName, "")
+                if sName ~= "" then
+                    name = sName
+                    if rTex ~= nil and not SafeIsSecret(rTex) then tex = rTex end
+                    count = SafeNum(rCount, 1)
+                    displayCount = count
+                    if r5 ~= nil and not SafeIsSecret(r5) and type(r5) == "number" then
+                        if r4 ~= nil and not SafeIsSecret(r4) and type(r4) == "number" then curID = r4 end
+                        quality = SafeNum(r5, 1)
+                    else
+                        quality = SafeNum(r4, 1)
+                    end
+                end
+            end
+        end
+        if not curID and type(_G.GetQuestCurrencyID) == "function" then
+            local okID, rawID = pcall(_G.GetQuestCurrencyID, kind, idx)
+            if okID and not SafeIsSecret(rawID) and type(rawID) == "number" then
+                curID = rawID
+            end
+        end
+        if curID and (not name or name == "" or not tex) and _G.C_CurrencyInfo and type(_G.C_CurrencyInfo.GetCurrencyInfo) == "function" then
+            local okCI, ci = pcall(_G.C_CurrencyInfo.GetCurrencyInfo, curID)
+            if okCI and type(ci) == "table" and not SafeIsSecret(ci) then
+                if (not name or name == "") and ci.name ~= nil and not SafeIsSecret(ci.name) then
+                    name = SafeStr(ci.name, "")
+                end
+                if not tex and ci.iconFileID ~= nil and not SafeIsSecret(ci.iconFileID) then
+                    tex = ci.iconFileID
+                end
+                if quality == 1 and ci.quality ~= nil and not SafeIsSecret(ci.quality) then
+                    quality = SafeNum(ci.quality, 1)
+                end
+            end
+        end
+        if not name or name == "" then return nil end
+        return name, (tex or 133784), count, displayCount, curID, quality
     end
 
     if includeRequired then
@@ -1756,34 +1871,106 @@ local function PopulateRewardsSection(yCursor, isChoiceMode, includeRequired)
 
         if numChoices > 0 then
             for i = 1, numChoices do
-                local name, tex, count, quality = SafeGetQuestItemInfo("choice", i)
-                if name then
+                local isCurChoice = IsCurrencyLootSlot("choice", i)
+                if isCurChoice then
+                    local cName, cTex, cCount, cDisp, cID, cQual = SafeGetQuestCurrencySlotInfo("choice", i)
                     table.insert(rewardsList, {
                         kind = "choice",
+                        isCurrency = true,
                         index = i,
-                        name = name,
-                        icon = tex,
-                        count = count,
-                        quality = quality,
-                        sub = isChoiceMode and "Click to Choose" or "Choice Reward",
+                        currencyIndex = i,
+                        currencyID = cID,
+                        name = cName or ("Currency Choice " .. tostring(i)),
+                        icon = cTex or 133784,
+                        count = cCount or 1,
+                        displayCount = cDisp,
+                        quality = cQual or 1,
+                        sub = isChoiceMode and "Click to Choose" or "Currency Choice",
                     })
+                else
+                    local name, tex, count, quality = SafeGetQuestItemInfo("choice", i)
+                    if name then
+                        table.insert(rewardsList, {
+                            kind = "choice",
+                            isCurrency = false,
+                            index = i,
+                            name = name,
+                            icon = tex,
+                            count = count,
+                            quality = quality,
+                            sub = isChoiceMode and "Click to Choose" or "Choice Reward",
+                        })
+                    else
+                        -- Safety fallback: if item API returned nil on a currency/reputation choice slot, resolve as currency
+                        local cName, cTex, cCount, cDisp, cID, cQual = SafeGetQuestCurrencySlotInfo("choice", i)
+                        if cName then
+                            table.insert(rewardsList, {
+                                kind = "choice",
+                                isCurrency = true,
+                                index = i,
+                                currencyIndex = i,
+                                currencyID = cID,
+                                name = cName,
+                                icon = cTex or 133784,
+                                count = cCount or 1,
+                                displayCount = cDisp,
+                                quality = cQual or 1,
+                                sub = isChoiceMode and "Click to Choose" or "Currency Choice",
+                            })
+                        else
+                            table.insert(rewardsList, {
+                                kind = "choice",
+                                isCurrency = false,
+                                index = i,
+                                name = "Choice " .. tostring(i),
+                                icon = 134400,
+                                count = 1,
+                                quality = 1,
+                                sub = isChoiceMode and "Click to Choose" or "Choice Reward",
+                            })
+                        end
+                    end
                 end
             end
         end
 
+        local seenRewardCurIDs = {}
+        local seenRewardCurNames = {}
         if numRewards > 0 then
             for i = 1, numRewards do
-                local name, tex, count, quality = SafeGetQuestItemInfo("reward", i)
-                if name then
-                    table.insert(rewardsList, {
-                        kind = "reward",
-                        index = i,
-                        name = name,
-                        icon = tex,
-                        count = count,
-                        quality = quality,
-                        sub = "Guaranteed Reward",
-                    })
+                if IsCurrencyLootSlot("reward", i) then
+                    local cName, cTex, cCount, cDisp, cID, cQual = SafeGetQuestCurrencySlotInfo("reward", i)
+                    if cName then
+                        if cID then seenRewardCurIDs[cID] = true end
+                        seenRewardCurNames[cName] = true
+                        table.insert(rewardsList, {
+                            kind = "reward",
+                            isCurrency = true,
+                            index = i,
+                            currencyIndex = i,
+                            currencyID = cID,
+                            name = cName,
+                            icon = cTex or 133784,
+                            count = cCount or 1,
+                            displayCount = cDisp,
+                            quality = cQual or 1,
+                            sub = "Currency Reward",
+                        })
+                    end
+                else
+                    local name, tex, count, quality = SafeGetQuestItemInfo("reward", i)
+                    if name then
+                        table.insert(rewardsList, {
+                            kind = "reward",
+                            isCurrency = false,
+                            index = i,
+                            name = name,
+                            icon = tex,
+                            count = count,
+                            quality = quality,
+                            sub = "Guaranteed Reward",
+                        })
+                    end
                 end
             end
         end
@@ -1794,17 +1981,26 @@ local function PopulateRewardsSection(yCursor, isChoiceMode, includeRequired)
             if okCur and type(curList) == "table" and not SafeIsSecret(curList) then
                 for idx, cur in ipairs(curList) do
                     if type(cur) == "table" and not SafeIsSecret(cur) and cur.name and not SafeIsSecret(cur.name) then
-                        addedCurrency = true
-                        table.insert(rewardsList, {
-                            kind = "currency",
-                            currencyIndex = idx,
-                            currencyID = (not SafeIsSecret(cur.currencyID)) and cur.currencyID or nil,
-                            name = SafeStr(cur.name, "Currency"),
-                            icon = (not SafeIsSecret(cur.texture)) and cur.texture or 133784,
-                            count = SafeNum(cur.totalRewardAmount or cur.bonusRewardAmount, 1),
-                            quality = SafeNum(cur.quality, 1),
-                            sub = "Currency Reward",
-                        })
+                        local cID = (not SafeIsSecret(cur.currencyID) and type(cur.currencyID) == "number") and cur.currencyID or nil
+                        local cName = SafeStr(cur.name, "Currency")
+                        if not ((cID and seenRewardCurIDs[cID]) or seenRewardCurNames[cName]) then
+                            addedCurrency = true
+                            if cID then seenRewardCurIDs[cID] = true end
+                            seenRewardCurNames[cName] = true
+                            local cCount, cDisp = ResolveCurrencyAmount(cur)
+                            table.insert(rewardsList, {
+                                kind = "currency",
+                                isCurrency = true,
+                                currencyIndex = idx,
+                                currencyID = cID,
+                                name = cName,
+                                icon = (not SafeIsSecret(cur.texture)) and cur.texture or 133784,
+                                count = cCount,
+                                displayCount = cDisp,
+                                quality = SafeNum(cur.quality, 1),
+                                sub = "Currency Reward",
+                            })
+                        end
                     end
                 end
             end
@@ -1812,16 +2008,20 @@ local function PopulateRewardsSection(yCursor, isChoiceMode, includeRequired)
         if not addedCurrency and type(_G.GetNumRewardCurrencies) == "function" and type(_G.GetQuestCurrencyInfo) == "function" then
             local numCur = SafeNum(_G.GetNumRewardCurrencies(), 0)
             for i = 1, numCur do
-                local okC, name, tex, count, curID, quality = pcall(_G.GetQuestCurrencyInfo, "reward", i)
-                if okC and name and not SafeIsSecret(name) then
+                local cName, cTex, cCount, cDisp, cID, cQual = SafeGetQuestCurrencySlotInfo("reward", i)
+                if cName and not ((cID and seenRewardCurIDs[cID]) or seenRewardCurNames[cName]) then
+                    if cID then seenRewardCurIDs[cID] = true end
+                    seenRewardCurNames[cName] = true
                     table.insert(rewardsList, {
                         kind = "currency",
+                        isCurrency = true,
                         currencyIndex = i,
-                        currencyID = (not SafeIsSecret(curID)) and curID or nil,
-                        name = SafeStr(name, "Currency"),
-                        icon = (not SafeIsSecret(tex)) and tex or 133784,
-                        count = SafeNum(count, 1),
-                        quality = SafeNum(quality, 1),
+                        currencyID = cID,
+                        name = cName,
+                        icon = cTex or 133784,
+                        count = cCount or 1,
+                        displayCount = cDisp,
+                        quality = cQual or 1,
                         sub = "Currency Reward",
                     })
                 end
@@ -1856,7 +2056,7 @@ local function PopulateRewardsSection(yCursor, isChoiceMode, includeRequired)
         local xOff = (col == 0) and 2 or 258
         card:SetPoint("TOPLEFT", f.content, "TOPLEFT", xOff, yCursor)
         card.icon:SetTexture(item.icon or 134400)
-        card.countText:SetText((item.count and item.count > 1) and tostring(item.count) or "")
+        card.countText:SetText(FormatRewardCount(item.displayCount ~= nil and item.displayCount or item.count))
         card.nameText:SetText(item.name or "")
         local qc = QUALITY_COLORS[item.quality or 1] or QUALITY_COLORS[1]
         if item.kind == "summary" then
@@ -1879,17 +2079,22 @@ local function PopulateRewardsSection(yCursor, isChoiceMode, includeRequired)
 
         card:SetScript("OnEnter", function(self)
             if db.showRewardTooltips ~= false then
-                if item.kind == "choice" or item.kind == "reward" or item.kind == "required" then
+                if item.isCurrency then
                     GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                    pcall(GameTooltip.SetQuestItem, GameTooltip, item.kind, item.index)
-                    GameTooltip:Show()
-                elseif item.kind == "currency" then
-                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-                    if item.currencyIndex and type(GameTooltip.SetQuestCurrency) == "function" then
-                        pcall(GameTooltip.SetQuestCurrency, GameTooltip, "reward", item.currencyIndex)
-                    elseif item.currencyID and type(GameTooltip.SetCurrencyByID) == "function" then
+                    local tipKind = (item.kind == "choice") and "choice" or "reward"
+                    local tipIdx = item.currencyIndex or item.index
+                    local tipSet = false
+                    if tipIdx and type(GameTooltip.SetQuestCurrency) == "function" then
+                        local okTip = pcall(GameTooltip.SetQuestCurrency, GameTooltip, tipKind, tipIdx)
+                        if okTip then tipSet = true end
+                    end
+                    if (not tipSet) and item.currencyID and type(GameTooltip.SetCurrencyByID) == "function" then
                         pcall(GameTooltip.SetCurrencyByID, GameTooltip, item.currencyID)
                     end
+                    GameTooltip:Show()
+                elseif item.kind == "choice" or item.kind == "reward" or item.kind == "required" then
+                    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                    pcall(GameTooltip.SetQuestItem, GameTooltip, item.kind, item.index)
                     GameTooltip:Show()
                 end
             end
@@ -2642,6 +2847,20 @@ function DynamicDialogue:ShowQuestProgress()
     })
 end
 
+local function PlayQuestCompleteChime()
+    local db = EnsureDB()
+    if db.playCompleteChime == false then return end
+    local soundKey = db.completeChimeSound or "DC_CHIME_BLOOM"
+    if _G.DynamicSuite and type(_G.DynamicSuite.PlaySuiteSound) == "function" then
+        pcall(_G.DynamicSuite.PlaySuiteSound, soundKey, "Master", "DC_CHIME_BLOOM")
+        return
+    end
+    if type(_G.PlaySoundFile) == "function" then
+        pcall(_G.PlaySoundFile, CHIME_QUEST, "Master")
+    end
+end
+DynamicDialogue.PlayQuestCompleteChime = PlayQuestCompleteChime
+
 function DynamicDialogue:ShowQuestComplete()
     if not self:ShouldIntercept("QUEST") then
         HideNonPreviewReader()
@@ -2686,9 +2905,7 @@ function DynamicDialogue:ShowQuestComplete()
                 Print("Please click a reward choice before completing the quest.")
                 return
             end
-            if db.playCompleteChime ~= false and type(_G.PlaySoundFile) == "function" then
-                pcall(_G.PlaySoundFile, CHIME_QUEST, "Master")
-            end
+            PlayQuestCompleteChime()
             if type(_G.GetQuestReward) == "function" then
                 if numChoices > 0 then
                     pcall(_G.GetQuestReward, selectedChoiceIndex or 1)
@@ -2718,10 +2935,7 @@ function DynamicDialogue:ShowPreview()
         },
         primaryLabel = "Accept Preview [Space]",
         onPrimary = function()
-            local db = EnsureDB()
-            if db.playCompleteChime ~= false and type(_G.PlaySoundFile) == "function" then
-                pcall(_G.PlaySoundFile, CHIME_QUEST, "Master")
-            end
+            PlayQuestCompleteChime()
             CloseActiveInteraction()
         end,
         secondaryLabel = "Close [Esc]",
@@ -3393,13 +3607,72 @@ local function RenderDialogueEmbedded(parent)
     local sec2 = CreateFrame("Frame", nil, child)
     sec2:SetPoint("TOPLEFT", actionStrip, "BOTTOMLEFT", 0, -10)
     sec2:SetPoint("TOPRIGHT", actionStrip, "BOTTOMRIGHT", 0, -10)
-    local sec2H = 54 + (4 * 68) - 8 + 14 -- 332px
+    local sec2H = 54 + (5 * 68) - 8 + 14 -- 400px
     sec2:SetHeight(sec2H)
     sec2.bg = SolidTex(sec2, "BACKGROUND", 0, surf.CARD_BG.r, surf.CARD_BG.g, surf.CARD_BG.b, 0.96)
     sec2.bg:SetAllPoints()
     sec2.border = CreatePixelBorder(sec2, surf.CELL_BORDER.r, surf.CELL_BORDER.g, surf.CELL_BORDER.b, 0.95, 4)
 
     local sec2Hdr = CreateSectionHeader(sec2, "APPEARANCE & SOUND", "Adjust reader scale, panel opacity, body text size, and quest completion chime.", -10)
+
+    local completeChimeRow = CreateFrame("Frame", nil, sec2)
+    completeChimeRow:SetHeight(60)
+    completeChimeRow:SetPoint("TOPLEFT", sec2, "TOPLEFT", 14, -326)
+    completeChimeRow:SetPoint("TOPRIGHT", sec2, "TOPRIGHT", -14, -326)
+    completeChimeRow.bg = SolidTex(completeChimeRow, "BACKGROUND", 1, surf.PANEL_BG.r, surf.PANEL_BG.g, surf.PANEL_BG.b, 0.96)
+    completeChimeRow.bg:SetAllPoints()
+    completeChimeRow.border = CreatePixelBorder(completeChimeRow, surf.CELL_BORDER.r, surf.CELL_BORDER.g, surf.CELL_BORDER.b, 0.95, 4)
+
+    local chimePicker = nil
+    local uiHub = GetSuiteUI()
+    if uiHub and type(uiHub.CreateSoundPicker) == "function" then
+        chimePicker = uiHub.CreateSoundPicker(completeChimeRow, {
+            width           = 200,
+            playWidth       = 52,
+            includeNone     = false,
+            title           = "Quest Complete Chime",
+            soundChannel    = "Master",
+            fallbackKey     = "DC_CHIME_BLOOM",
+            getValue        = function() return db.completeChimeSound or "DC_CHIME_BLOOM" end,
+            setValue        = function(v) db.completeChimeSound = v end,
+            isMasterEnabled = function() return db.playCompleteChime ~= false end,
+        })
+        chimePicker:SetPoint("RIGHT", completeChimeRow, "RIGHT", -14, 0)
+    end
+
+    local ccTitle = completeChimeRow:CreateFontString(nil, "OVERLAY")
+    ApplyFont(ccTitle, 11.5, "")
+    ccTitle:SetPoint("TOPLEFT", completeChimeRow, "TOPLEFT", 14, -10)
+    if chimePicker then
+        ccTitle:SetPoint("RIGHT", chimePicker, "LEFT", -14, 0)
+    else
+        ccTitle:SetPoint("RIGHT", completeChimeRow, "RIGHT", -14, 0)
+    end
+    ccTitle:SetJustifyH("LEFT")
+    ccTitle:SetWordWrap(false)
+    ccTitle:SetTextColor(0.95, 0.97, 1.0, 1)
+    ccTitle:SetText("Quest Complete Chime Sound")
+
+    local ccDesc = completeChimeRow:CreateFontString(nil, "OVERLAY")
+    ApplyFont(ccDesc, 10, "")
+    ccDesc:SetPoint("TOPLEFT", ccTitle, "BOTTOMLEFT", 0, -3)
+    if chimePicker then
+        ccDesc:SetPoint("RIGHT", chimePicker, "LEFT", -14, 0)
+    else
+        ccDesc:SetPoint("RIGHT", completeChimeRow, "RIGHT", -14, 0)
+    end
+    ccDesc:SetJustifyH("LEFT")
+    ccDesc:SetWordWrap(true)
+    if ccDesc.SetMaxLines then ccDesc:SetMaxLines(2) end
+    ccDesc:SetTextColor(0.64, 0.70, 0.80, 1)
+    ccDesc:SetText("Choose any bundled, Blizzard, or SharedMedia chime played when completing a quest.")
+
+    function completeChimeRow:Refresh()
+        if chimePicker and chimePicker.RefreshValue then
+            chimePicker:RefreshValue()
+        end
+    end
+    completeChimeRow.soundPicker = chimePicker
 
     local rows2 = {
         CreateSliderRow(sec2, -54, "Reader Scale", "Adjust overall size of the Obsidian dialogue reader (70% - 140%).",
@@ -3414,9 +3687,10 @@ local function RenderDialogueEmbedded(parent)
             11, 18, 1, function(v) return string.format("%d px", math.floor(v + 0.5)) end,
             function() return db.fontSize or 13 end,
             function(v) db.fontSize = v; DynamicDialogue:ApplyReaderTheme() end),
-        CreateToggleRow(sec2, -258, "Quest Complete Signature Chime", "Play the DynamicSuite Bloom chime when completing a quest.",
+        CreateToggleRow(sec2, -258, "Quest Complete Signature Chime", "Play an alert chime when completing a quest.",
             function() return db.playCompleteChime ~= false end,
-            function(v) db.playCompleteChime = v end),
+            function(v) db.playCompleteChime = v; completeChimeRow:Refresh() end),
+        completeChimeRow,
     }
     for _, r in ipairs(rows2) do table.insert(refreshables, r) end
 

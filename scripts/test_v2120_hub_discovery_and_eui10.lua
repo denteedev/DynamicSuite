@@ -4,7 +4,7 @@
 --   1. Rebalanced 4/3/3/3 Left Suite Rail categories covering all 13 modules
 --   2. Collapsible rail category persistence (collapsedRailCategories)
 --   3. Live rail search filter, temporary expand, click-open, and search clear
---      (restoring collapse state in categorised mode & preserving custom flat-sort)
+--      (restoring collapse state and ignoring legacy custom rail order)
 --   4. Full 13-module declarative SEARCH_REGISTRY coverage
 --   5. Compact YIELD rail badge + plain-English tooltip
 --   6. DynamicDialogue smart EllesmereUI 10.0 Blizzard Skins+ Quest/Gossip probe
@@ -36,11 +36,12 @@ local function assertEqual(actual, expected, msg)
     end
 end
 
-local function MakeMockWidget(frameType, name, parent)
+local function MakeMockWidget(frameType, name, parent, inheritsTemplate)
     local w = {
         _type = frameType or "Frame",
         _name = name,
         _parent = parent,
+        _hasFont = (frameType ~= "FontString") or (type(inheritsTemplate) == "string" and inheritsTemplate ~= ""),
         _shown = true,
         _alpha = 1.0,
         _scale = 1.0,
@@ -130,7 +131,7 @@ local function MakeMockWidget(frameType, name, parent)
     function w:SetShadowColor() end
     function w:SetShadowOffset() end
     function w:SetTextInsets() end
-    function w:SetFontObject() end
+    function w:SetFontObject(fo) if fo ~= nil and fo ~= "" then self._hasFont = true end end
     function w:UpdateScrollChildRect() end
     function w:IsMouseOver() return self._mouseOver == true end
     function w:SetScript(ev, fn) self._scripts[ev] = fn end
@@ -149,9 +150,14 @@ local function MakeMockWidget(frameType, name, parent)
     function w:SetMultiLine() end
     function w:SetMaxLetters() end
     function w:SetNumeric() end
-    function w:SetText(t) self._text = tostring(t or "") end
+    function w:SetText(t)
+        if self._type == "FontString" and not self._hasFont then
+            error("FontString:SetText(): Font not set", 2)
+        end
+        self._text = tostring(t or "")
+    end
     function w:GetText() return self._text end
-    function w:SetFont() end
+    function w:SetFont() self._hasFont = true; return true end
     function w:GetFont() return "Fonts\\FRIZQT__.TTF", 11, "" end
     function w:SetTextColor() end
     function w:SetJustifyH() end
@@ -198,7 +204,7 @@ local function MakeMockWidget(frameType, name, parent)
     function w:SetAttribute() end
     function w:GetAttribute() return nil end
     function w:CreateTexture() return MakeMockWidget("Texture", nil, self) end
-    function w:CreateFontString() return MakeMockWidget("FontString", nil, self) end
+    function w:CreateFontString(fsName, _, inheritsTemplate) return MakeMockWidget("FontString", fsName, self, inheritsTemplate) end
     function w:GetChildren() return unpack(self._children) end
     function w:GetRegions() return end
     if parent and parent._children then
@@ -445,30 +451,50 @@ function tests.T02_CollapsibleRailSearchFilterCustomSortAndYieldBadge()
     end
     assertEqual(stillHidden, true, "Dialogue returns to collapsed state after clearing search")
 
-    -- 5. Guardrail #2: Custom flat-sort preserved across search + clear
+    -- 5. Returning player with legacy custom moduleOrder immediately renders 4/3/3/3 grouped rail with no Reset Sort button or reorder arrows
     env.DynamicSuiteDB.global.moduleOrder = { "zoom", "fps", "load", "prep", "talent", "marker", "cursor", "group", "chat", "mail", "bags", "vault", "dialogue" }
+    env.DynamicLoadDB = { moduleOrder = { "zoom", "fps", "load" } }
     f.RefreshLeftRailLayout()
-    assertEqual(f.railCards[1].modInfo.key, "zoom", "Custom flat-sort places zoom first")
-    assertEqual(f.railCategoryHeaders.COMBAT_RAID:IsShown(), false, "Category headers hidden in custom flat-sort")
+    assertEqual(env.DynamicSuite.UI.IsUsingCustomRailOrder(), false, "IsUsingCustomRailOrder is always false even with legacy moduleOrder saved")
+    assertEqual(f.resetSortBtn, nil, "Reset Sort button is permanently removed")
+    assertEqual(f.railCards[1].modInfo.key, "prep", "Legacy moduleOrder is ignored; canonical COMBAT & RAID places prep first")
+    assertEqual(f.railCategoryHeaders.COMBAT_RAID:IsShown(), true, "COMBAT & RAID header remains shown with legacy moduleOrder")
+    assertEqual(f.railCategoryHeaders.SOCIAL_GROUP:IsShown(), true, "SOCIAL & GROUP header remains shown with legacy moduleOrder")
+    assertEqual(f.railCategoryHeaders.CHARACTER_LOOT:IsShown(), true, "CHARACTER & LOOT header remains shown with legacy moduleOrder")
+    assertEqual(f.railCategoryHeaders.SYSTEM_VIEW:IsShown(), true, "SYSTEM & VIEW header remains shown with legacy moduleOrder")
+    for _, c in ipairs(f.railCards) do
+        assertEqual(c.upBtn, nil, "Rail card has no upBtn reorder arrow: " .. tostring(c.modInfo.key))
+        assertEqual(c.downBtn, nil, "Rail card has no downBtn reorder arrow: " .. tostring(c.modInfo.key))
+    end
 
+    -- Searching and clearing search keeps 4/3/3/3 category headers and saved collapse state
     f.railSearchBox:SetText("camera")
     f.railSearchBox:GetScript("OnTextChanged")(f.railSearchBox, true)
-    assertTrue(#f.railCards >= 1 and #f.railCards < 13, "Custom flat-sort filters live while searching")
+    assertTrue(#f.railCards >= 1 and #f.railCards < 13, "Grouped rail filters live while searching")
 
     f.railSearchBox:SetText("")
     f.railSearchBox:GetScript("OnTextChanged")(f.railSearchBox, true)
-    assertEqual(f.railCards[1].modInfo.key, "zoom", "Clearing search preserves custom flat-sort order")
-    assertEqual(f.railCategoryHeaders.COMBAT_RAID:IsShown(), false, "Category headers remain hidden in custom flat-sort after search clear")
+    assertEqual(f.railCards[1].modInfo.key, "prep", "Clearing search keeps canonical 4/3/3/3 order")
+    assertEqual(f.railCategoryHeaders.COMBAT_RAID:IsShown(), true, "Category headers remain shown after search clear")
+    assertEqual(f.IsRailCategoryCollapsed("CHARACTER_LOOT"), true, "Saved collapse state remains preserved after search clear")
 
-    -- 6. Reset Sort highlights in Live Suite Accent during custom flat-sort, shows plain-English tooltip, and restores 4/3/3/3 categories on click
-    assertEqual(f.resetSortBtn._isCustomSort, true, "Reset Sort button highlights when custom flat-sort is active")
-    f.resetSortBtn:GetScript("OnEnter")(f.resetSortBtn)
-    local resetTip = table.concat(st.getTooltipLines(), " ")
-    assertTrue(resetTip:find("4/3/3/3 collapsible categories", 1, true) ~= nil, "Reset Sort tooltip explains switching back to 4/3/3/3 collapsible categories (got: " .. resetTip .. ")")
-    f.resetSortBtn:GetScript("OnLeave")(f.resetSortBtn)
-    f.resetSortBtn:GetScript("OnClick")(f.resetSortBtn)
-    assertEqual(f.resetSortBtn._isCustomSort, false, "Reset Sort returns to neutral styling after clicking Reset Sort")
-    assertEqual(f.railCategoryHeaders.COMBAT_RAID:IsShown(), true, "Clicking Reset Sort restores collapsible category headers")
+    -- 6. Legacy !DS1! profile payload containing moduleOrder imports cleanly without error or wiping other settings
+    local pe = env.DynamicSuite and env.DynamicSuite.ProfileExchange
+    if pe and type(pe.ApplyPayload) == "function" then
+        env.DynamicSuiteDB.global.surfaceTheme = "MIDNIGHT_BLACK"
+        local legacyPayload = {
+            v = 1,
+            modules = {
+                suite = {
+                    surfaceTheme = "PITCH_OLED",
+                    moduleOrder  = { "zoom", "fps", "load" },
+                },
+            },
+        }
+        local okApply = pcall(pe.ApplyPayload, pe, legacyPayload, { suite = true }, { includeHud = false })
+        assertEqual(okApply, true, "Older !DS1! payload containing legacy moduleOrder imports cleanly without error")
+        assertEqual(env.DynamicSuiteDB.global.surfaceTheme, "PITCH_OLED", "Valid suite settings from older !DS1! payload still apply cleanly")
+    end
 end
 
 function tests.T03_DynamicDialogueSmartEUI10ProbeAndDynamicBagsCoexistence()

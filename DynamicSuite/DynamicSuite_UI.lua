@@ -167,8 +167,21 @@ local SURFACE_THEMES = {
         panel  = { r = 0.075, g = 0.090, b = 0.118, a = 0.86 },
         card   = { r = 0.102, g = 0.122, b = 0.157, a = 0.84 },
     },
+    ["PITCH_OLED"] = {
+        name   = "Pitch OLED",
+        header = { r = 0.004, g = 0.008, b = 0.012, a = 1.00 }, -- #010203
+        rail   = { r = 0.008, g = 0.012, b = 0.020, a = 1.00 }, -- #020305
+        panel  = { r = 0.015, g = 0.019, b = 0.031, a = 0.99 }, -- #040508
+        card   = { r = 0.035, g = 0.043, b = 0.063, a = 0.97 }, -- #090B10
+    },
 }
 UI.SURFACE_THEMES = SURFACE_THEMES
+
+function UI.IsTextComfortEnabled()
+    local g = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal()
+    if g and g.textComfort ~= nil then return g.textComfort == true end
+    return (_G.DynamicSuiteDB and type(_G.DynamicSuiteDB.global) == "table" and _G.DynamicSuiteDB.global.textComfort == true) or false
+end
 
 local FONT_FAMILY_ORDER = {
     { key = "EXPRESSWAY",       label = "Expressway" },
@@ -947,7 +960,14 @@ local function ApplyFontToWidget(fs, forceReflow)
 
     local baseSize = fs._dsFontSize or fs._dsBaseFontSize or 11
     local scale = (entry and entry.sizeScale) or 1.0
-    local finalSize = math.max(8, math.floor((baseSize * scale) + 0.5))
+    local comfortBoost = 0
+    if UI.IsTextComfortEnabled and UI.IsTextComfortEnabled() and baseSize >= 9 and baseSize <= 13 then
+        local bFlags = tostring(fs._dsFontFlags or fs._dsBaseFontFlags or "")
+        if not bFlags:find("OUTLINE", 1, true) then
+            comfortBoost = 1
+        end
+    end
+    local finalSize = math.max(8, math.floor(((baseSize + comfortBoost) * scale) + 0.5))
 
     local baseFlags = fs._dsFontFlags or fs._dsBaseFontFlags or ""
     local finalFlags = baseFlags
@@ -1373,6 +1393,8 @@ function UI.CreateSectionHeader(parent, arg2, arg3, subtitleText, padOverride)
     else
         title:SetPoint("LEFT", leftBar, "RIGHT", 8, 0)
     end
+    title:SetJustifyH("LEFT")
+    title:SetWordWrap(false)
     UI.SetFont(title, 11, "", ar, ag, ab, 1.0)
     if text then
         title:SetText(string.upper(text))
@@ -1410,13 +1432,16 @@ end
 _G.DynamicSuite.UI.CreateSectionHeader = UI.CreateSectionHeader
 
 function UI.IsNegativePillOption(val, label)
-    if val == false or val == 0 or val == "0" then return true end
-    local s = string.upper(tostring(val or label or ""))
+    if val == false then return true end
     local lbl = string.upper(tostring(label or ""))
+    if lbl == "OFF" or lbl == "DISABLED" or lbl == "NONE" or lbl == "MUTED" or lbl == "HIDDEN" or lbl == "NEVER" or lbl == "RESET TO PREVIOUS" then
+        return true
+    end
+    local s = string.upper(tostring(val or label or ""))
     if s == "OFF" or s == "DISABLED" or s == "NONE" or s == "MUTED" or s == "HIDDEN" or s == "NEVER" or s == "BLIZZARD_DEFAULT" then
         return true
     end
-    if lbl == "OFF" or lbl == "DISABLED" or lbl == "NONE" or lbl == "MUTED" or lbl == "HIDDEN" or lbl == "NEVER" or lbl == "RESET TO PREVIOUS" then
+    if (val == 0 or val == "0") and lbl == "" then
         return true
     end
     return false
@@ -1699,6 +1724,8 @@ UI.CloseAllPopups = function()
     if _G.DynamicSuiteHudSelectorPopup and _G.DynamicSuiteHudSelectorPopup:IsShown() then
         _G.DynamicSuiteHudSelectorPopup:Hide()
     end
+    if UI.HideSectionHelpTip then UI.HideSectionHelpTip() end
+    if UI.HideContextualGuideTour then UI.HideContextualGuideTour() end
     RunRegisteredPopupClosers()
 end
 _G.DynamicSuite.UI.CloseAllPopups = UI.CloseAllPopups
@@ -2412,8 +2439,18 @@ local function EnsureQuickGuideModal()
         modal.tipRows[i] = row
     end
 
+    local tourBtn = CreateFlatButton(modal, 122, 28, "Suite Tour", false)
+    tourBtn:SetPoint("BOTTOMLEFT", modal, "BOTTOMLEFT", 16, 14)
+    tourBtn:SetScript("OnClick", function()
+        HideQuickGuideNow()
+        if UI.StartContextualGuideTour then
+            UI.StartContextualGuideTour(1)
+        end
+    end)
+    modal.tourBtn = tourBtn
+
     local gotItBtn = CreateFlatButton(modal, 112, 28, "Got It", true)
-    gotItBtn:SetPoint("BOTTOM", modal, "BOTTOM", 0, 14)
+    gotItBtn:SetPoint("BOTTOMRIGHT", modal, "BOTTOMRIGHT", -16, 14)
     gotItBtn:SetScript("OnClick", HideQuickGuideNow)
     modal.gotItBtn = gotItBtn
 
@@ -2455,6 +2492,12 @@ local function EnsureQuickGuideModal()
         UI.SetFont(self.tipsKicker, 9.5, "", ar, ag, ab, 1.0)
         self.tipBox.bg:SetColorTexture(surf.card.r, surf.card.g, surf.card.b, 0.82)
         self.tipBox.dsBorder:SetColor(1, 1, 1, 0.08)
+
+        if self.tourBtn then
+            self.tourBtn.bg:SetColorTexture(surf.card.r, surf.card.g, surf.card.b, 0.96)
+            self.tourBtn.dsBorder:SetColor(ar, ag, ab, 0.55)
+            UI.SetFont(self.tourBtn.label, 11.5, "", 0.92, 0.96, 1.0, 1.0)
+        end
 
         self.gotItBtn.bg:SetColorTexture(ar * fa, ag * fa, ab * fa, 0.96)
         self.gotItBtn.dsBorder:SetColor(ar, ag, ab, 0.95)
@@ -3120,6 +3163,9 @@ local function CreateDSOptionSlider(parent, width, minVal, maxVal, stepVal, form
         if isDragging and IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
             isDragging = false
             holder:SetScript("OnUpdate", nil)
+            if holder.worldPeekLabel and UI.EndWorldPeek then
+                UI.EndWorldPeek()
+            end
             RefreshSliderVisual()
             return
         end
@@ -3133,6 +3179,11 @@ local function CreateDSOptionSlider(parent, width, minVal, maxVal, stepVal, form
                 lastCommittedValue = stepped
                 setValFunc(stepped)
             end
+            if holder.worldPeekLabel and UI.UpdateWorldPeek then
+                local fmt = formatFunc and formatFunc(stepped) or tostring(stepped)
+                local baseLbl = type(holder.worldPeekLabel) == "function" and holder.worldPeekLabel(stepped) or holder.worldPeekLabel
+                UI.UpdateWorldPeek(tostring(baseLbl) .. ": " .. fmt)
+            end
             RefreshSliderVisual(stepped, pct)
         end
     end
@@ -3140,6 +3191,10 @@ local function CreateDSOptionSlider(parent, width, minVal, maxVal, stepVal, form
     holder:SetScript("OnMouseDown", function(self, button)
         if button == "LeftButton" then
             isDragging = true
+            if self.worldPeekLabel and UI.BeginWorldPeek then
+                local lbl = type(self.worldPeekLabel) == "function" and self.worldPeekLabel(getValFunc and getValFunc()) or self.worldPeekLabel
+                UI.BeginWorldPeek(lbl)
+            end
             UpdateFromCursor()
             self:SetScript("OnUpdate", UpdateFromCursor)
         end
@@ -3147,11 +3202,17 @@ local function CreateDSOptionSlider(parent, width, minVal, maxVal, stepVal, form
     holder:SetScript("OnMouseUp", function(self)
         isDragging = false
         self:SetScript("OnUpdate", nil)
+        if self.worldPeekLabel and UI.EndWorldPeek then
+            UI.EndWorldPeek()
+        end
         RefreshSliderVisual()
     end)
     holder:SetScript("OnHide", function(self)
         isDragging = false
         self:SetScript("OnUpdate", nil)
+        if self.worldPeekLabel and UI.EndWorldPeek then
+            UI.EndWorldPeek()
+        end
     end)
     holder:SetScript("OnEnter", function(self)
         RefreshSliderVisual()
@@ -3323,6 +3384,1742 @@ UI.OpenDSColorPicker = OpenDSColorPicker
 UI.OpenColorPicker = OpenDSColorPicker
 _G.DynamicSuite = _G.DynamicSuite or {}
 _G.DynamicSuite.OpenColorPicker = OpenDSColorPicker
+
+--------------------------------------------------------------------------------
+-- Shared Standard Factories: 3-Way Obsidian Scrollbar & Binary Switch
+--------------------------------------------------------------------------------
+function UI.CreateObsidianScrollArea(parent, opts)
+    opts = type(opts) == "table" and opts or {}
+    local rightPad = tonumber(opts.rightPad) or 14
+    local trackWidth = 4
+    local wheelStep = tonumber(opts.wheelStep) or 40
+
+    local scroll = CreateFrame("ScrollFrame", nil, parent)
+    if opts.fill ~= false then
+        scroll:SetPoint("TOPLEFT", parent, "TOPLEFT", tonumber(opts.leftPad) or 0, -(tonumber(opts.topPad) or 0))
+        scroll:SetPoint("BOTTOMRIGHT", parent, "BOTTOMRIGHT", -rightPad, tonumber(opts.bottomPad) or 0)
+    end
+    scroll:SetClipsChildren(true)
+    scroll:EnableMouseWheel(true)
+
+    local content = CreateFrame("Frame", nil, scroll)
+    content:SetSize(tonumber(opts.contentWidth) or 600, tonumber(opts.contentHeight) or 400)
+    scroll:SetScrollChild(content)
+
+    local track = CreateFrame("Frame", nil, parent)
+    track:SetWidth(trackWidth)
+    track:SetPoint("TOPRIGHT", scroll, "TOPRIGHT", tonumber(opts.trackGap) or 8, -2)
+    track:SetPoint("BOTTOMRIGHT", scroll, "BOTTOMRIGHT", tonumber(opts.trackGap) or 8, 2)
+    track:EnableMouse(true)
+    track:EnableMouseWheel(true)
+    track:SetHitRectInsets(-5, -5, 0, 0)
+    track.bg = UI.SolidTex(track, "BACKGROUND", 0, 0.035, 0.039, 0.051, 0.92)
+    track.bg:SetAllPoints()
+
+    local thumb = CreateFrame("Button", nil, track)
+    thumb:SetWidth(trackWidth)
+    thumb:SetHeight(48)
+    thumb:SetPoint("TOP", track, "TOP", 0, 0)
+    thumb:EnableMouse(true)
+    thumb:EnableMouseWheel(true)
+    thumb:SetHitRectInsets(-5, -5, 0, 0)
+    thumb.tex = UI.SolidTex(thumb, "OVERLAY", 2, 0.38, 0.45, 0.56, 0.85)
+    thumb.tex:SetAllPoints()
+
+    local function RefreshThumbColor()
+        if thumb.isDragging or thumb.isHovered then
+            local ar, ag, ab = UI.GetActiveAccentColor()
+            thumb.tex:SetColorTexture(ar, ag, ab, thumb.isDragging and 1.0 or 0.92)
+        else
+            thumb.tex:SetColorTexture(0.38, 0.45, 0.56, 0.85)
+        end
+    end
+
+    local function UpdateScrollbar()
+        if scroll.UpdateScrollChildRect then
+            pcall(scroll.UpdateScrollChildRect, scroll)
+        end
+        local viewH = scroll:GetHeight() or 0
+        local contentH = content:GetHeight() or 0
+        local trackH = track:GetHeight() or viewH
+        if viewH <= 1 or trackH <= 1 then return end
+        local maxScroll = math.max(0, contentH - viewH)
+        if maxScroll <= 1 then
+            track:Hide()
+            thumb:Hide()
+            if (scroll:GetVerticalScroll() or 0) ~= 0 then
+                scroll:SetVerticalScroll(0)
+            end
+            return
+        end
+        track:Show()
+        thumb:Show()
+        local ratio = math.max(0.10, math.min(1, viewH / contentH))
+        local thumbH = math.max(24, math.floor(trackH * ratio + 0.5))
+        thumb:SetHeight(thumbH)
+        local cur = math.max(0, math.min(maxScroll, scroll:GetVerticalScroll() or 0))
+        if cur ~= (scroll:GetVerticalScroll() or 0) then
+            scroll:SetVerticalScroll(cur)
+        end
+        local travel = math.max(1, trackH - thumbH)
+        local yOff = -(cur / maxScroll) * travel
+        thumb:ClearAllPoints()
+        thumb:SetPoint("TOP", track, "TOP", 0, yOff)
+        RefreshThumbColor()
+    end
+
+    local function ScrollFromCursor()
+        if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
+            thumb.isDragging = false
+            thumb:SetScript("OnUpdate", nil)
+            track:SetScript("OnUpdate", nil)
+            RefreshThumbColor()
+            return
+        end
+        local viewH = scroll:GetHeight() or 0
+        local contentH = content:GetHeight() or 0
+        local maxScroll = math.max(0, contentH - viewH)
+        if maxScroll <= 0 then return end
+        local eff = track:GetEffectiveScale() or 1
+        if eff <= 0 then eff = 1 end
+        local _, cy = GetCursorPosition()
+        cy = (cy or 0) / eff
+        local top = track:GetTop()
+        local bottom = track:GetBottom()
+        if top and bottom and top > bottom then
+            local trackH = top - bottom
+            local thumbH = thumb:GetHeight() or 24
+            local usableH = math.max(1, trackH - thumbH)
+            local offsetFromTop = (top - cy) - (thumbH * 0.5)
+            local ratio = math.max(0, math.min(1, offsetFromTop / usableH))
+            scroll:SetVerticalScroll(ratio * maxScroll)
+            UpdateScrollbar()
+        end
+    end
+
+    local function OnWheel(_, delta)
+        if UI.CloseAllPopups then UI.CloseAllPopups() end
+        local viewH = scroll:GetHeight() or 0
+        local contentH = content:GetHeight() or 0
+        local maxScroll = math.max(0, contentH - viewH)
+        if maxScroll <= 1 then return end
+        local cur = scroll:GetVerticalScroll() or 0
+        scroll:SetVerticalScroll(math.max(0, math.min(maxScroll, cur - (delta * wheelStep))))
+        UpdateScrollbar()
+    end
+
+    scroll:SetScript("OnMouseWheel", OnWheel)
+    track:SetScript("OnMouseWheel", OnWheel)
+    thumb:SetScript("OnMouseWheel", OnWheel)
+    scroll:SetScript("OnVerticalScroll", UpdateScrollbar)
+    scroll:SetScript("OnScrollRangeChanged", UpdateScrollbar)
+    scroll:SetScript("OnSizeChanged", function(_, w)
+        if w and w > 20 and opts.autoSyncWidth ~= false then
+            content:SetWidth(w)
+        end
+        UpdateScrollbar()
+    end)
+
+    thumb:SetScript("OnEnter", function(self)
+        self.isHovered = true
+        RefreshThumbColor()
+    end)
+    thumb:SetScript("OnLeave", function(self)
+        self.isHovered = false
+        RefreshThumbColor()
+    end)
+    thumb:SetScript("OnMouseDown", function(self, button)
+        if button == "LeftButton" then
+            if UI.CloseAllPopups then UI.CloseAllPopups() end
+            self.isDragging = true
+            RefreshThumbColor()
+            ScrollFromCursor()
+            self:SetScript("OnUpdate", ScrollFromCursor)
+        end
+    end)
+    thumb:SetScript("OnMouseUp", function(self)
+        self.isDragging = false
+        self:SetScript("OnUpdate", nil)
+        RefreshThumbColor()
+    end)
+    thumb:SetScript("OnHide", function(self)
+        self.isDragging = false
+        self:SetScript("OnUpdate", nil)
+    end)
+    track:SetScript("OnMouseDown", function(self, button)
+        if button == "LeftButton" then
+            if UI.CloseAllPopups then UI.CloseAllPopups() end
+            thumb.isDragging = true
+            RefreshThumbColor()
+            ScrollFromCursor()
+            self:SetScript("OnUpdate", ScrollFromCursor)
+        end
+    end)
+    track:SetScript("OnMouseUp", function(self)
+        thumb.isDragging = false
+        self:SetScript("OnUpdate", nil)
+        RefreshThumbColor()
+    end)
+    track:SetScript("OnHide", function(self)
+        thumb.isDragging = false
+        self:SetScript("OnUpdate", nil)
+    end)
+
+    return {
+        scrollFrame = scroll,
+        content = content,
+        track = track,
+        thumb = thumb,
+        UpdateScrollbar = UpdateScrollbar,
+        RefreshAccent = RefreshThumbColor,
+    }
+end
+
+function UI.CreateBinarySwitch(parent, getValFn, setValFn, opts)
+    opts = type(opts) == "table" and opts or {}
+    local offLabel = opts.offLabel or "Off"
+    local onLabel  = opts.onLabel or "Enabled"
+    local offWidth = tonumber(opts.offWidth) or 68
+    local onWidth  = tonumber(opts.onWidth) or 84
+    return UI.CreateSegmentedPills(parent, {
+        { value = false, label = offLabel, width = offWidth },
+        { value = true,  label = onLabel,  width = onWidth },
+    }, getValFn, setValFn)
+end
+
+--------------------------------------------------------------------------------
+-- Shared Obsidian Core Searchable Sound Picker & Popover
+--------------------------------------------------------------------------------
+do
+    local soundPickerPopover = nil
+    local soundPickerClickCatcher = nil
+
+    local function SafeRegisterSoundSpecialFrame(frameName)
+        if type(_G.UISpecialFrames) ~= "table" or type(frameName) ~= "string" then return end
+        for _, nm in ipairs(_G.UISpecialFrames) do
+            if nm == frameName then return end
+        end
+        table.insert(_G.UISpecialFrames, frameName)
+    end
+
+    local function GetPillFillAlpha()
+        local g = _G.DynamicSuiteDB and type(_G.DynamicSuiteDB.global) == "table" and _G.DynamicSuiteDB.global
+        local a = g and tonumber(g.pillFillAlpha)
+        return a or 0.42
+    end
+
+    local function NormalizeKey(k)
+        if _G.DynamicSuite and type(_G.DynamicSuite.NormalizeSoundKey) == "function" then
+            return _G.DynamicSuite.NormalizeSoundKey(k)
+        end
+        return k
+    end
+
+    local function ResolveLabel(k, fallbackKey)
+        if _G.DynamicSuite and type(_G.DynamicSuite.GetSoundLabel) == "function" then
+            return _G.DynamicSuite.GetSoundLabel(k, fallbackKey)
+        end
+        if k == "NONE" then return "None (Muted)" end
+        return tostring(k or "Blizzard Battle.net")
+    end
+
+    local function PlayPreview(k, chan, fallbackKey)
+        if not k or k == "" or k == "NONE" then return false end
+        if _G.DynamicSuite and type(_G.DynamicSuite.PlaySuiteSound) == "function" then
+            return _G.DynamicSuite.PlaySuiteSound(k, chan or "Master", fallbackKey)
+        elseif _G.DynamicSuite and type(_G.DynamicSuite.PreviewToastSound) == "function" then
+            _G.DynamicSuite.PreviewToastSound(k)
+            return true
+        end
+        return false
+    end
+
+    function UI.CloseSoundPickerPopover()
+        if soundPickerPopover then
+            if soundPickerPopover.searchBox then
+                soundPickerPopover.searchBox:ClearFocus()
+            end
+            local prevOwner = soundPickerPopover.ownerBtn
+            soundPickerPopover.ownerBtn = nil
+            soundPickerPopover._activeOpts = nil
+            if soundPickerPopover:IsShown() then
+                soundPickerPopover:Hide()
+            end
+            if prevOwner then
+                if prevOwner.chevron then
+                    UI.SetChevronState(prevOwner, false)
+                end
+                if prevOwner.RefreshValue then
+                    prevOwner:RefreshValue()
+                end
+            end
+        end
+        if soundPickerClickCatcher and soundPickerClickCatcher:IsShown() then
+            soundPickerClickCatcher:Hide()
+        end
+    end
+
+    function UI.IsSoundPickerPopoverShown()
+        return (soundPickerPopover and soundPickerPopover:IsShown()) and true or false
+    end
+
+    UI.RegisterPopupCloser("DynamicSuiteSoundPicker", UI.CloseSoundPickerPopover)
+
+    local function EnsureSoundPickerClickCatcher()
+        if soundPickerClickCatcher then return soundPickerClickCatcher end
+        local cc = CreateFrame("Button", "DynamicSuiteSoundPickerClickCatcher", UIParent)
+        cc:SetAllPoints(UIParent)
+        cc:SetFrameStrata("FULLSCREEN_DIALOG")
+        cc:SetFrameLevel(180)
+        cc:EnableMouse(true)
+        cc:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        cc:SetScript("OnClick", function()
+            UI.CloseSoundPickerPopover()
+        end)
+        cc:Hide()
+        soundPickerClickCatcher = cc
+        return cc
+    end
+
+    local function EnsureSoundPickerPopover()
+        if soundPickerPopover then return soundPickerPopover end
+        local menu = CreateFrame("Frame", "DynamicSuiteSoundPickerPopover", UIParent, "BackdropTemplate")
+        menu:SetFrameStrata("TOOLTIP")
+        menu:SetFrameLevel(250)
+        menu:SetToplevel(true)
+        menu:SetClampedToScreen(true)
+        menu:SetWidth(316)
+        menu:SetBackdrop({
+            bgFile = "Interface\\Buttons\\WHITE8x8",
+            edgeFile = "Interface\\Buttons\\WHITE8x8",
+            edgeSize = 1,
+        })
+        local ar0, ag0, ab0 = UI.GetActiveAccentColor()
+        menu:SetBackdropColor(0.043, 0.051, 0.071, 0.99)
+        menu:SetBackdropBorderColor(ar0, ag0, ab0, 0.92)
+        menu:EnableMouse(true)
+        SafeRegisterSoundSpecialFrame("DynamicSuiteSoundPickerPopover")
+
+        local borderOverlay = CreateFrame("Frame", nil, menu, "BackdropTemplate")
+        borderOverlay:SetAllPoints(menu)
+        borderOverlay:SetFrameLevel(menu:GetFrameLevel() + 10)
+        borderOverlay:SetBackdrop({ edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
+        borderOverlay:SetBackdropBorderColor(ar0, ag0, ab0, 0.92)
+        menu.borderOverlay = borderOverlay
+
+        local searchWrap = CreateFrame("Frame", nil, menu, "BackdropTemplate")
+        searchWrap:SetHeight(24)
+        searchWrap:SetPoint("TOPLEFT", menu, "TOPLEFT", 6, -5)
+        searchWrap:SetPoint("TOPRIGHT", menu, "TOPRIGHT", -6, -5)
+        searchWrap:SetBackdrop({
+            bgFile = "Interface\\Buttons\\WHITE8x8",
+            edgeFile = "Interface\\Buttons\\WHITE8x8",
+            edgeSize = 1,
+        })
+        searchWrap:SetBackdropColor(0.035, 0.042, 0.060, 0.98)
+        searchWrap:SetBackdropBorderColor(0.16, 0.19, 0.25, 0.90)
+        menu.searchWrap = searchWrap
+
+        local sb = CreateFrame("EditBox", nil, searchWrap)
+        sb:SetPoint("TOPLEFT", searchWrap, "TOPLEFT", 8, -2)
+        sb:SetPoint("BOTTOMRIGHT", searchWrap, "BOTTOMRIGHT", -24, 2)
+        sb:SetAutoFocus(false)
+        sb:SetMaxLetters(64)
+        UI.SetFont(sb, 10.5, "", 0.95, 0.97, 1.0, 1.0)
+        menu.searchBox = sb
+
+        local ph = searchWrap:CreateFontString(nil, "OVERLAY")
+        ph:SetPoint("LEFT", sb, "LEFT", 0, 0)
+        UI.SetFont(ph, 10.5, "", 0.48, 0.54, 0.64, 0.90)
+        ph:SetText("Search sounds...")
+        menu.searchPlaceholder = ph
+
+        local clrBtn = CreateFrame("Button", nil, searchWrap)
+        clrBtn:SetSize(18, 18)
+        clrBtn:SetPoint("RIGHT", searchWrap, "RIGHT", -3, 0)
+        local clrTxt = clrBtn:CreateFontString(nil, "OVERLAY")
+        clrTxt:SetPoint("CENTER", 0, 0)
+        UI.SetFont(clrTxt, 9.5, "", 0.62, 0.68, 0.78, 0.95)
+        clrTxt:SetText("X")
+        clrBtn.txt = clrTxt
+        clrBtn:Hide()
+        clrBtn:SetScript("OnEnter", function(cb)
+            local ar, ag, ab = UI.GetActiveAccentColor()
+            cb.txt:SetTextColor(ar, ag, ab, 1.0)
+        end)
+        clrBtn:SetScript("OnLeave", function(cb)
+            cb.txt:SetTextColor(0.62, 0.68, 0.78, 0.95)
+        end)
+        clrBtn:SetScript("OnClick", function()
+            sb:SetText("")
+            sb:ClearFocus()
+        end)
+        menu.searchClear = clrBtn
+
+        sb:SetScript("OnEscapePressed", function()
+            UI.CloseSoundPickerPopover()
+        end)
+
+        local sf = CreateFrame("ScrollFrame", nil, menu)
+        sf:SetPoint("TOPLEFT", menu, "TOPLEFT", 4, -33)
+        sf:SetPoint("BOTTOMRIGHT", menu, "BOTTOMRIGHT", -10, 4)
+        sf:SetClipsChildren(true)
+
+        local content = CreateFrame("Frame", nil, sf)
+        content:SetSize(300, 100)
+        sf:SetScrollChild(content)
+
+        local track = CreateFrame("Frame", nil, menu, "BackdropTemplate")
+        track:SetWidth(4)
+        track:SetPoint("TOPRIGHT", menu, "TOPRIGHT", -3, -34)
+        track:SetPoint("BOTTOMRIGHT", menu, "BOTTOMRIGHT", -3, 5)
+        track:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
+        track:SetBackdropColor(0.035, 0.039, 0.051, 0.90)
+        track:EnableMouse(true)
+
+        local thumb = CreateFrame("Button", nil, track, "BackdropTemplate")
+        thumb:SetWidth(4)
+        thumb:SetHeight(32)
+        thumb:SetPoint("TOP", track, "TOP", 0, 0)
+        thumb:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
+        thumb:SetBackdropColor(0.38, 0.45, 0.56, 0.90)
+        thumb:EnableMouse(true)
+        thumb:RegisterForClicks("LeftButtonUp", "LeftButtonDown")
+
+        local function RefreshMenuThumbColor()
+            if thumb._isDragging or thumb._isHovered then
+                local ar, ag, ab = UI.GetActiveAccentColor()
+                thumb:SetBackdropColor(ar, ag, ab, 1.0)
+            else
+                thumb:SetBackdropColor(0.38, 0.45, 0.56, 0.90)
+            end
+        end
+
+        local function UpdateMenuThumb()
+            local maxScroll = math.max(0, (content:GetHeight() or 0) - (sf:GetHeight() or 0))
+            if maxScroll <= 1 then
+                track:Hide()
+                sf:SetVerticalScroll(0)
+                return
+            end
+            track:Show()
+            thumb:Show()
+            local trackH = math.max(20, track:GetHeight() or 180)
+            local ratio = math.min(1, (sf:GetHeight() or 1) / math.max(1, content:GetHeight() or 1))
+            local thumbH = math.max(24, math.floor(trackH * ratio))
+            thumb:SetHeight(thumbH)
+
+            local cur = math.min(maxScroll, math.max(0, sf:GetVerticalScroll() or 0))
+            local travel = math.max(1, trackH - thumbH)
+            local yOff = -(cur / maxScroll) * travel
+            thumb:ClearAllPoints()
+            thumb:SetPoint("TOP", track, "TOP", 0, yOff)
+            RefreshMenuThumbColor()
+        end
+
+        local function StepSoundMenuScroll(delta)
+            local maxScroll = math.max(0, (content:GetHeight() or 0) - (sf:GetHeight() or 0))
+            local nextScroll = math.min(maxScroll, math.max(0, (sf:GetVerticalScroll() or 0) - (delta * 26)))
+            sf:SetVerticalScroll(nextScroll)
+            UpdateMenuThumb()
+        end
+
+        sf:EnableMouseWheel(true)
+        sf:SetScript("OnMouseWheel", function(_, delta) StepSoundMenuScroll(delta) end)
+        track:EnableMouseWheel(true)
+        track:SetScript("OnMouseWheel", function(_, delta) StepSoundMenuScroll(delta) end)
+        thumb:EnableMouseWheel(true)
+        thumb:SetScript("OnMouseWheel", function(_, delta) StepSoundMenuScroll(delta) end)
+
+        track:SetScript("OnMouseDown", function(selfT, button)
+            if button ~= "LeftButton" then return end
+            local maxScroll = math.max(0, (content:GetHeight() or 0) - (sf:GetHeight() or 0))
+            if maxScroll <= 1 then return end
+            local top = selfT:GetTop()
+            local bot = selfT:GetBottom()
+            if not top or not bot or top <= bot then return end
+            local scale = selfT:GetEffectiveScale() or 1
+            local curY = select(2, GetCursorPosition()) / scale
+            local trackH = top - bot
+            local thumbH = thumb:GetHeight() or 24
+            local travel = math.max(1, trackH - thumbH)
+            local clickOff = (top - curY) - (thumbH * 0.5)
+            local pct = math.max(0, math.min(1, clickOff / travel))
+            sf:SetVerticalScroll(pct * maxScroll)
+            UpdateMenuThumb()
+        end)
+
+        thumb:SetScript("OnEnter", function(self)
+            self._isHovered = true
+            RefreshMenuThumbColor()
+        end)
+        thumb:SetScript("OnLeave", function(self)
+            self._isHovered = false
+            RefreshMenuThumbColor()
+        end)
+
+        thumb:SetScript("OnMouseDown", function(self, button)
+            if button ~= "LeftButton" then return end
+            self._isDragging = true
+            RefreshMenuThumbColor()
+            local startY = select(2, GetCursorPosition()) / (self:GetEffectiveScale() or 1)
+            local lastY = startY
+            local startScroll = sf:GetVerticalScroll() or 0
+            local elapsedAcc = 0
+            self:SetScript("OnUpdate", function(_, elapsed)
+                if not IsMouseButtonDown("LeftButton") then
+                    self._isDragging = false
+                    self:SetScript("OnUpdate", nil)
+                    RefreshMenuThumbColor()
+                    return
+                end
+                elapsedAcc = elapsedAcc + (elapsed or 0)
+                if elapsedAcc < 0.016 then return end
+                elapsedAcc = 0
+                local curY = select(2, GetCursorPosition()) / (self:GetEffectiveScale() or 1)
+                if math.abs(curY - lastY) < 0.5 then return end
+                lastY = curY
+                local dy = startY - curY
+                local maxScroll = math.max(0, (content:GetHeight() or 0) - (sf:GetHeight() or 0))
+                local trackH = math.max(20, track:GetHeight() or 180)
+                local travel = math.max(1, trackH - (self:GetHeight() or 24))
+                local nextScroll = math.min(maxScroll, math.max(0, startScroll + (dy / travel) * maxScroll))
+                sf:SetVerticalScroll(nextScroll)
+                UpdateMenuThumb()
+            end)
+        end)
+        thumb:SetScript("OnMouseUp", function(self)
+            self._isDragging = false
+            self:SetScript("OnUpdate", nil)
+            RefreshMenuThumbColor()
+        end)
+        thumb:SetScript("OnHide", function(self)
+            self._isDragging = false
+            self._isHovered = false
+            self:SetScript("OnUpdate", nil)
+            RefreshMenuThumbColor()
+        end)
+
+        menu.scrollFrame = sf
+        menu.content = content
+        menu.track = track
+        menu.thumb = thumb
+        menu.UpdateMenuThumb = UpdateMenuThumb
+        menu.rows = {}
+        menu:Hide()
+
+        menu:SetScript("OnHide", function(self)
+            if self.searchBox then self.searchBox:ClearFocus() end
+            if soundPickerClickCatcher and soundPickerClickCatcher:IsShown() then
+                soundPickerClickCatcher:Hide()
+            end
+            local prevOwner = self.ownerBtn
+            self.ownerBtn = nil
+            self._activeOpts = nil
+            if prevOwner then
+                if prevOwner.chevron then
+                    UI.SetChevronState(prevOwner, false)
+                end
+                if prevOwner.RefreshValue then
+                    prevOwner:RefreshValue()
+                end
+            end
+        end)
+
+        soundPickerPopover = menu
+        return menu
+    end
+
+    function UI.OpenSoundPickerPopover(ownerBtn, opts)
+        opts = type(opts) == "table" and opts or {}
+        local menu = EnsureSoundPickerPopover()
+        if menu:IsShown() and menu.ownerBtn == ownerBtn then
+            UI.CloseSoundPickerPopover()
+            return
+        end
+        if UI.CloseAllPopups then
+            UI.CloseAllPopups()
+        else
+            UI.CloseSoundPickerPopover()
+        end
+
+        if ownerBtn and not ownerBtn._dsSoundPickerOnHideHooked then
+            ownerBtn._dsSoundPickerOnHideHooked = true
+            ownerBtn:HookScript("OnHide", function(selfBtn)
+                if soundPickerPopover and soundPickerPopover:IsShown() and soundPickerPopover.ownerBtn == selfBtn then
+                    UI.CloseSoundPickerPopover()
+                end
+            end)
+        end
+
+        local ar, ag, ab = UI.GetActiveAccentColor()
+        local fillAlpha = GetPillFillAlpha()
+        menu:SetBackdropBorderColor(ar, ag, ab, 0.92)
+        if menu.borderOverlay then
+            menu.borderOverlay:SetBackdropBorderColor(ar, ag, ab, 0.92)
+        end
+        menu.ownerBtn = ownerBtn
+        menu._activeOpts = opts
+        if menu.searchWrap then
+            menu.searchWrap:SetBackdropBorderColor(ar, ag, ab, 0.40)
+        end
+
+        local rawOptions
+        if type(opts.getOptions) == "function" then
+            rawOptions = opts.getOptions() or {}
+        elseif _G.DynamicSuite and type(_G.DynamicSuite.GetAvailableSounds) == "function" then
+            rawOptions = _G.DynamicSuite.GetAvailableSounds({
+                includeNone = (opts.includeNone == true),
+                noneLabel   = opts.noneLabel,
+                force       = true,
+            })
+        else
+            rawOptions = {}
+        end
+        menu._rawOptions = rawOptions
+
+        local maxTextW = 240
+        for _, opt in ipairs(rawOptions) do
+            if not opt.isHeader and not opt.isEmptyNotice then
+                maxTextW = math.max(maxTextW, #(tostring(opt.label or "")) * 6.5)
+            end
+        end
+        local popW = math.max(316, math.min(440, math.ceil(maxTextW + 78)))
+
+        local curVal = (type(opts.getValue) == "function" and opts.getValue()) or ""
+        local normCurVal = NormalizeKey(curVal)
+
+        local showSearch = (#rawOptions > 8)
+        local searchAreaH = showSearch and 29 or 0
+        menu.searchWrap:SetShown(showSearch)
+        local maxVisH = 286
+
+        local function ResolveChannel()
+            if type(opts.getChannel) == "function" then
+                return opts.getChannel() or "Master"
+            end
+            return opts.soundChannel or "Master"
+        end
+
+        local function TriggerPreview(val)
+            if type(opts.onPreview) == "function" then
+                opts.onPreview(val)
+            else
+                PlayPreview(val, ResolveChannel(), opts.fallbackKey)
+            end
+        end
+
+        local function RenderSoundRows(query)
+            local qLower = tostring(query or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+            if menu.searchPlaceholder then
+                menu.searchPlaceholder:SetShown(qLower == "" and not menu.searchBox:HasFocus())
+            end
+            if menu.searchClear then
+                menu.searchClear:SetShown(qLower ~= "")
+            end
+
+            local options = {}
+            if qLower == "" then
+                options = rawOptions
+            else
+                local pendingHdr = nil
+                for _, opt in ipairs(rawOptions) do
+                    if opt.isHeader then
+                        pendingHdr = opt
+                    elseif not opt.isEmptyNotice then
+                        local lStr = tostring(opt.label or "")
+                        local vStr = tostring(opt.value or "")
+                        if lStr:lower():find(qLower, 1, true) or vStr:lower():find(qLower, 1, true) then
+                            if pendingHdr then
+                                table.insert(options, pendingHdr)
+                                pendingHdr = nil
+                            end
+                            table.insert(options, opt)
+                        end
+                    end
+                end
+                if #options == 0 then
+                    table.insert(options, { isEmptyNotice = true, label = "No matching sounds" })
+                end
+            end
+
+            local totalContentH = 0
+            for _, opt in ipairs(options) do
+                totalContentH = totalContentH + (opt.isHeader and 20 or 26)
+            end
+            local viewH = math.min(maxVisH, math.max(26, totalContentH))
+            local hasScrollbar = (totalContentH > viewH + 1)
+            local rowWidth = popW - (hasScrollbar and 16 or 8)
+            local menuH = searchAreaH + viewH + 8
+
+            menu:SetSize(popW, menuH)
+            local topOff = 4 + searchAreaH
+            menu.scrollFrame:ClearAllPoints()
+            menu.scrollFrame:SetPoint("TOPLEFT", menu, "TOPLEFT", 4, -topOff)
+            menu.scrollFrame:SetPoint("BOTTOMRIGHT", menu, "BOTTOMRIGHT", hasScrollbar and -12 or -4, 4)
+            menu.track:ClearAllPoints()
+            menu.track:SetPoint("TOPRIGHT", menu, "TOPRIGHT", -3, -(topOff + 1))
+            menu.track:SetPoint("BOTTOMRIGHT", menu, "BOTTOMRIGHT", -3, 5)
+            menu.content:SetSize(rowWidth, math.max(26, totalContentH))
+
+            local yOff = 0
+            for i = 1, math.max(#options, #menu.rows) do
+                local row = menu.rows[i]
+                local opt = options[i]
+                if opt then
+                    if not row then
+                        row = CreateFrame("Frame", nil, menu.content, "BackdropTemplate")
+                        row:SetBackdrop({
+                            bgFile = "Interface\\Buttons\\WHITE8x8",
+                            edgeFile = "Interface\\Buttons\\WHITE8x8",
+                            edgeSize = 1,
+                        })
+
+                        local hdrLine = row:CreateTexture(nil, "ARTWORK")
+                        hdrLine:SetHeight(1)
+                        hdrLine:SetPoint("BOTTOMLEFT", row, "BOTTOMLEFT", 4, 1)
+                        hdrLine:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -4, 1)
+                        hdrLine:Hide()
+                        row.hdrLine = hdrLine
+
+                        local selBtn = CreateFrame("Button", nil, row)
+                        selBtn:SetPoint("TOPLEFT", row, "TOPLEFT", 0, 0)
+                        selBtn:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -26, 0)
+                        selBtn:RegisterForClicks("LeftButtonUp")
+
+                        local checkTex = selBtn:CreateTexture(nil, "ARTWORK")
+                        checkTex:SetSize(6, 6)
+                        checkTex:SetPoint("LEFT", selBtn, "LEFT", 9, 0)
+                        checkTex:SetColorTexture(1, 1, 1, 1)
+                        UI.DisablePixelSnap(checkTex)
+                        row.checkTex = checkTex
+
+                        local lbl = selBtn:CreateFontString(nil, "OVERLAY")
+                        UI.SetFont(lbl, 10.5, "")
+                        lbl:SetPoint("LEFT", selBtn, "LEFT", 22, 0)
+                        lbl:SetPoint("RIGHT", selBtn, "RIGHT", -4, 0)
+                        lbl:SetJustifyH("LEFT")
+                        lbl:SetWordWrap(false)
+                        row.label = lbl
+                        row.selBtn = selBtn
+
+                        local prevBtn = CreateFrame("Button", nil, row, "BackdropTemplate")
+                        prevBtn:SetSize(20, 20)
+                        prevBtn:SetPoint("RIGHT", row, "RIGHT", -3, 0)
+                        prevBtn:SetBackdrop({
+                            bgFile = "Interface\\Buttons\\WHITE8x8",
+                            edgeFile = "Interface\\Buttons\\WHITE8x8",
+                            edgeSize = 1,
+                        })
+                        prevBtn:RegisterForClicks("LeftButtonUp")
+                        local pTxt = prevBtn:CreateFontString(nil, "OVERLAY")
+                        UI.SetFont(pTxt, 9.5, "")
+                        pTxt:SetPoint("CENTER", prevBtn, "CENTER", 0, 0)
+                        pTxt:SetText(">")
+                        prevBtn.text = pTxt
+                        row.prevBtn = prevBtn
+
+                        menu.rows[i] = row
+                    end
+
+                    local rH = opt.isHeader and 20 or 26
+                    row:SetHeight(rH - 2)
+                    row:ClearAllPoints()
+                    row:SetPoint("TOPLEFT", menu.content, "TOPLEFT", 0, -yOff - 1)
+                    row:SetWidth(rowWidth)
+                    yOff = yOff + rH
+                    row._option = opt
+
+                    if opt.isHeader then
+                        row.selBtn:Hide()
+                        row.prevBtn:Hide()
+                        row.checkTex:Hide()
+                        row.hdrLine:Show()
+                        row.hdrLine:SetColorTexture(ar, ag, ab, 0.45)
+                        row:SetBackdropColor(0.082, 0.098, 0.137, 0.90)
+                        row:SetBackdropBorderColor(0, 0, 0, 0)
+                        if not row.hdrLbl then
+                            local hl = row:CreateFontString(nil, "OVERLAY")
+                            hl:SetPoint("LEFT", row, "LEFT", 8, 0)
+                            hl:SetPoint("RIGHT", row, "RIGHT", -8, 0)
+                            hl:SetJustifyH("LEFT")
+                            hl:SetWordWrap(false)
+                            row.hdrLbl = hl
+                        end
+                        UI.SetFont(row.hdrLbl, 9.5, "", ar, ag, ab, 0.95)
+                        row.hdrLbl:SetText(tostring(opt.label or ""):upper())
+                        row.hdrLbl:Show()
+                    elseif opt.isEmptyNotice then
+                        row.hdrLine:Hide()
+                        row.selBtn:Hide()
+                        row.prevBtn:Hide()
+                        row.checkTex:Hide()
+                        row:SetBackdropColor(0.055, 0.063, 0.082, 0.70)
+                        row:SetBackdropBorderColor(0, 0, 0, 0)
+                        if not row.hdrLbl then
+                            local hl = row:CreateFontString(nil, "OVERLAY")
+                            hl:SetPoint("LEFT", row, "LEFT", 10, 0)
+                            hl:SetPoint("RIGHT", row, "RIGHT", -8, 0)
+                            hl:SetJustifyH("LEFT")
+                            row.hdrLbl = hl
+                        end
+                        UI.SetFont(row.hdrLbl, 10.5, "", 0.55, 0.62, 0.72, 0.90)
+                        row.hdrLbl:SetText(tostring(opt.label or "No matching sounds"))
+                        row.hdrLbl:Show()
+                    else
+                        if row.hdrLbl then row.hdrLbl:Hide() end
+                        row.hdrLine:Hide()
+                        row.selBtn:Show()
+
+                        local isSel = (NormalizeKey(opt.value) == normCurVal)
+                        local canPreview = (opt.value ~= "NONE")
+                        UI.SetFont(row.label, 10.5, "")
+                        row.label:SetText(opt.label or tostring(opt.value or ""))
+
+                        local function RefreshRowStyle(hoverMain, hoverPrev)
+                            local r1, g1, b1 = UI.GetActiveAccentColor()
+                            if isSel then
+                                row:SetBackdropColor(r1 * fillAlpha, g1 * fillAlpha, b1 * fillAlpha, 0.96)
+                                row:SetBackdropBorderColor(r1, g1, b1, 0.90)
+                                row.label:SetTextColor(1, 1, 1, 1)
+                                row.checkTex:SetVertexColor(r1, g1, b1, 1)
+                                row.checkTex:Show()
+                            elseif hoverMain then
+                                row:SetBackdropColor(0.118, 0.141, 0.188, 0.96)
+                                row:SetBackdropBorderColor(r1, g1, b1, 0.65)
+                                row.label:SetTextColor(0.98, 0.99, 1.00, 1)
+                                row.checkTex:Hide()
+                            else
+                                row:SetBackdropColor(0.065, 0.075, 0.098, 0.90)
+                                row:SetBackdropBorderColor(0.145, 0.165, 0.212, 0.65)
+                                row.label:SetTextColor(0.82, 0.86, 0.92, 1)
+                                row.checkTex:Hide()
+                            end
+
+                            if canPreview then
+                                row.prevBtn:Show()
+                                UI.SetFont(row.prevBtn.text, 9.5, "")
+                                if hoverPrev then
+                                    row.prevBtn:SetBackdropColor(r1 * 0.45, g1 * 0.45, b1 * 0.45, 0.98)
+                                    row.prevBtn:SetBackdropBorderColor(r1, g1, b1, 0.98)
+                                    row.prevBtn.text:SetTextColor(1, 1, 1, 1)
+                                else
+                                    row.prevBtn:SetBackdropColor(0.043, 0.051, 0.071, 0.95)
+                                    row.prevBtn:SetBackdropBorderColor(0.24, 0.28, 0.36, 0.90)
+                                    row.prevBtn.text:SetTextColor(r1, g1, b1, 0.95)
+                                end
+                            else
+                                row.prevBtn:Hide()
+                            end
+                        end
+
+                        RefreshRowStyle(false, false)
+
+                        row.selBtn:SetScript("OnEnter", function(selfBtn)
+                            RefreshRowStyle(true, false)
+                            if _G.GameTooltip then
+                                _G.GameTooltip:SetOwner(selfBtn, "ANCHOR_RIGHT")
+                                _G.GameTooltip:ClearLines()
+                                _G.GameTooltip:AddLine(opt.label or tostring(opt.value or ""), 1, 1, 1)
+                                if opt.source then
+                                    _G.GameTooltip:AddLine("Source: " .. tostring(opt.source), 0.68, 0.74, 0.82)
+                                end
+                                _G.GameTooltip:AddLine(UI.FormatTooltipCommand("Left-Click:", "Select this alert sound and play a preview.", "34D399"), 0.886, 0.910, 0.941)
+                                _G.GameTooltip:Show()
+                            end
+                        end)
+                        row.selBtn:SetScript("OnLeave", function()
+                            RefreshRowStyle(false, false)
+                            if _G.GameTooltip then _G.GameTooltip:Hide() end
+                        end)
+                        row.selBtn:SetScript("OnClick", function()
+                            if type(opts.setValue) == "function" then
+                                opts.setValue(opt.value)
+                            end
+                            if opts.previewOnSelect ~= false and opt.value ~= "NONE" then
+                                TriggerPreview(opt.value)
+                            end
+                            if type(opts.onAfterSelect) == "function" then
+                                opts.onAfterSelect(opt.value)
+                            end
+                            if ownerBtn and ownerBtn.RefreshValue then
+                                ownerBtn:RefreshValue()
+                            end
+                            UI.CloseSoundPickerPopover()
+                        end)
+
+                        row.prevBtn:SetScript("OnEnter", function(selfBtn)
+                            RefreshRowStyle(false, true)
+                            if _G.GameTooltip then
+                                _G.GameTooltip:SetOwner(selfBtn, "ANCHOR_RIGHT")
+                                _G.GameTooltip:ClearLines()
+                                _G.GameTooltip:AddLine("Preview: " .. (opt.label or tostring(opt.value or "")), 1, 1, 1)
+                                _G.GameTooltip:AddLine(UI.FormatTooltipCommand("Left-Click:", "Play sound preview without closing this menu.", "38BDF8"), 0.886, 0.910, 0.941)
+                                _G.GameTooltip:Show()
+                            end
+                        end)
+                        row.prevBtn:SetScript("OnLeave", function()
+                            RefreshRowStyle(false, false)
+                            if _G.GameTooltip then _G.GameTooltip:Hide() end
+                        end)
+                        row.prevBtn:SetScript("OnClick", function()
+                            TriggerPreview(opt.value)
+                        end)
+                    end
+                    row:Show()
+                elseif row then
+                    row:Hide()
+                end
+            end
+
+            menu.scrollFrame:SetVerticalScroll(0)
+            menu.UpdateMenuThumb()
+        end
+
+        menu.searchBox:SetScript("OnTextChanged", function(sbEdit)
+            if menu:IsShown() and menu.ownerBtn == ownerBtn then
+                RenderSoundRows(sbEdit:GetText())
+            end
+        end)
+        menu.searchBox:SetScript("OnEditFocusGained", function()
+            if menu.searchPlaceholder then menu.searchPlaceholder:Hide() end
+        end)
+        menu.searchBox:SetScript("OnEditFocusLost", function(sbEdit)
+            if menu.searchPlaceholder then menu.searchPlaceholder:SetShown((sbEdit:GetText() or "") == "") end
+        end)
+
+        menu.searchBox:SetText("")
+        menu.searchBox:ClearFocus()
+        RenderSoundRows("")
+
+        local cc = EnsureSoundPickerClickCatcher()
+        cc:Show()
+
+        menu:ClearAllPoints()
+        local menuH = menu:GetHeight() or 280
+        local btnBottom = ownerBtn and ownerBtn.GetBottom and ownerBtn:GetBottom() or 300
+        if btnBottom and btnBottom < (menuH + 24) then
+            menu:SetPoint("BOTTOMRIGHT", ownerBtn, "TOPRIGHT", 0, 2)
+        else
+            menu:SetPoint("TOPRIGHT", ownerBtn, "BOTTOMRIGHT", 0, -2)
+        end
+
+        menu:Show()
+        menu:Raise()
+        menu.UpdateMenuThumb()
+        if ownerBtn and ownerBtn.chevron then
+            UI.SetChevronState(ownerBtn, true)
+        end
+        if ownerBtn and ownerBtn.RefreshValue then
+            ownerBtn:RefreshValue()
+        end
+        return menu
+    end
+
+    function UI.CreateSoundPicker(parent, opts)
+        opts = type(opts) == "table" and opts or {}
+        local ddW = tonumber(opts.width) or 200
+        local playW = tonumber(opts.playWidth) or 52
+
+        local holder = CreateFrame("Frame", nil, parent)
+        holder:SetSize(ddW + 6 + playW, 26)
+        holder._soundPicker = true
+
+        local playBtn = CreateFrame("Button", nil, holder, "BackdropTemplate")
+        playBtn:SetSize(playW, 26)
+        playBtn:SetPoint("RIGHT", holder, "RIGHT", 0, 0)
+        playBtn:SetBackdrop({
+            bgFile = "Interface\\Buttons\\WHITE8x8",
+            edgeFile = "Interface\\Buttons\\WHITE8x8",
+            edgeSize = 1,
+        })
+        playBtn:RegisterForClicks("LeftButtonUp")
+        local playTxt = playBtn:CreateFontString(nil, "OVERLAY")
+        UI.SetFont(playTxt, 10.5, "")
+        playTxt:SetPoint("CENTER", playBtn, "CENTER", 0, 0)
+        playTxt:SetText("Play")
+        playBtn.label = playTxt
+
+        local btn = CreateFrame("Button", nil, holder, "BackdropTemplate")
+        btn:SetSize(ddW, 26)
+        btn:SetPoint("RIGHT", playBtn, "LEFT", -6, 0)
+        btn:SetBackdrop({
+            bgFile = "Interface\\Buttons\\WHITE8x8",
+            edgeFile = "Interface\\Buttons\\WHITE8x8",
+            edgeSize = 1,
+        })
+        btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+
+        local lbl = btn:CreateFontString(nil, "OVERLAY")
+        UI.SetFont(lbl, 10.5, "")
+        lbl:SetPoint("LEFT", btn, "LEFT", 10, 0)
+        lbl:SetPoint("RIGHT", btn, "RIGHT", -24, 0)
+        lbl:SetJustifyH("LEFT")
+        lbl:SetWordWrap(false)
+        btn.label = lbl
+
+        btn.chevron = UI.CreateChevronDown(btn, "RIGHT", btn, "RIGHT", -8, 0, nil, nil, nil, 0.90)
+
+        local bar = btn:CreateTexture(nil, "OVERLAY")
+        bar:SetHeight(1.5)
+        bar:SetPoint("BOTTOMLEFT", btn, "BOTTOMLEFT", 1, 1)
+        bar:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -1, 1)
+        UI.DisablePixelSnap(bar)
+        btn.tierBar = bar
+
+        local function GetCurVal()
+            if type(opts.getValue) == "function" then
+                return opts.getValue() or (opts.includeNone and "NONE" or "BLIZZ_BNET_TOAST")
+            end
+            return opts.includeNone and "NONE" or "BLIZZ_BNET_TOAST"
+        end
+
+        local function GetChan()
+            if type(opts.getChannel) == "function" then
+                return opts.getChannel() or "Master"
+            end
+            return opts.soundChannel or "Master"
+        end
+
+        local function RefreshPlayVisual(isHovered)
+            local curVal = GetCurVal()
+            local ar, ag, ab = UI.GetActiveAccentColor()
+            local isMuted = (curVal == "NONE" or curVal == "")
+            UI.SetFont(playBtn.label, 10.5, "")
+            if isMuted then
+                playBtn:SetBackdropColor(0.043, 0.051, 0.071, 0.72)
+                playBtn:SetBackdropBorderColor(0.16, 0.19, 0.24, 0.70)
+                playBtn.label:SetTextColor(0.42, 0.48, 0.56, 0.70)
+            elseif isHovered then
+                playBtn:SetBackdropColor(ar * 0.24, ag * 0.24, ab * 0.24, 0.98)
+                playBtn:SetBackdropBorderColor(ar, ag, ab, 1.0)
+                playBtn.label:SetTextColor(1, 1, 1, 1)
+            else
+                playBtn:SetBackdropColor(0.043, 0.051, 0.071, 0.96)
+                playBtn:SetBackdropBorderColor(ar, ag, ab, 0.72)
+                playBtn.label:SetTextColor(ar, ag, ab, 1.0)
+            end
+        end
+
+        function btn:RefreshValue()
+            local curVal = GetCurVal()
+            local textLabel = ResolveLabel(curVal, opts.fallbackKey)
+            local ar, ag, ab = UI.GetActiveAccentColor()
+            local fillAlpha = GetPillFillAlpha()
+            local isOpen = (soundPickerPopover and soundPickerPopover:IsShown() and soundPickerPopover.ownerBtn == self) and true or false
+            local masterOn = true
+            if type(opts.isMasterEnabled) == "function" then
+                masterOn = (opts.isMasterEnabled() ~= false)
+            end
+
+            UI.SetFont(self.label, 10.5, "")
+            self.label:SetText(textLabel)
+            UI.SetChevronState(self, isOpen)
+
+            if curVal == "NONE" then
+                self:SetBackdropColor(0.078, 0.090, 0.122, 0.96)
+                self:SetBackdropBorderColor(isOpen and ar or 0.22, isOpen and ag or 0.26, isOpen and ab or 0.34, 0.92)
+                self.label:SetTextColor(0.68, 0.74, 0.82, 0.95)
+                self.tierBar:SetColorTexture(0.973, 0.443, 0.443, 0.85)
+                self.tierBar:Show()
+            else
+                self:SetBackdropColor(ar * (fillAlpha * 0.65), ag * (fillAlpha * 0.65), ab * (fillAlpha * 0.65), 0.96)
+                self:SetBackdropBorderColor(ar, ag, ab, 0.95)
+                self.label:SetTextColor(0.98, 0.99, 1.00, 1.0)
+                self.tierBar:SetColorTexture(ar, ag, ab, 0.95)
+                self.tierBar:Show()
+            end
+
+            self:SetAlpha(masterOn and 1.0 or 0.58)
+            playBtn:SetAlpha(masterOn and 1.0 or 0.58)
+            RefreshPlayVisual(false)
+        end
+
+        playBtn:SetScript("OnEnter", function(selfBtn)
+            RefreshPlayVisual(true)
+            if not _G.GameTooltip then return end
+            local curVal = GetCurVal()
+            local curLabel = ResolveLabel(curVal, opts.fallbackKey)
+            local hex = UI.GetActiveAccentHex()
+            _G.GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+            _G.GameTooltip:ClearLines()
+            _G.GameTooltip:AddLine("Preview: " .. (opts.title or "Alert Sound"), 1, 1, 1)
+            if curVal == "NONE" then
+                _G.GameTooltip:AddLine("Currently set to None (Muted). Choose a sound in the picker to preview.", 0.82, 0.86, 0.92, true)
+            else
+                _G.GameTooltip:AddLine("Selected Sound: |cFF" .. hex .. curLabel .. "|r", 0.82, 0.86, 0.92)
+                _G.GameTooltip:AddLine(UI.FormatTooltipCommand("Left-Click:", "Play '" .. curLabel .. "' preview now.", "38BDF8"), 0.886, 0.910, 0.941)
+            end
+            _G.GameTooltip:Show()
+        end)
+        playBtn:SetScript("OnLeave", function()
+            RefreshPlayVisual(false)
+            if _G.GameTooltip then _G.GameTooltip:Hide() end
+        end)
+        playBtn:SetScript("OnClick", function()
+            local curVal = GetCurVal()
+            if curVal and curVal ~= "NONE" then
+                if type(opts.onPreview) == "function" then
+                    opts.onPreview(curVal)
+                else
+                    PlayPreview(curVal, GetChan(), opts.fallbackKey)
+                end
+            end
+        end)
+
+        btn:SetScript("OnEnter", function(selfBtn)
+            if not _G.GameTooltip then return end
+            local curVal = GetCurVal()
+            local curLabel = ResolveLabel(curVal, opts.fallbackKey)
+            local hex = UI.GetActiveAccentHex()
+            _G.GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
+            _G.GameTooltip:ClearLines()
+            _G.GameTooltip:AddLine(opts.title or "Alert Sound", 1, 1, 1)
+            _G.GameTooltip:AddLine("Current Sound: |cFF" .. hex .. curLabel .. "|r", 0.82, 0.86, 0.92)
+            _G.GameTooltip:AddLine(UI.FormatTooltipCommand("Left-Click:", "Open searchable sound picker (selecting plays a preview).", "34D399"), 0.886, 0.910, 0.941)
+            _G.GameTooltip:AddLine(UI.FormatTooltipCommand("Right-Click:", "Replay current sound.", "38BDF8"), 0.886, 0.910, 0.941)
+            _G.GameTooltip:Show()
+        end)
+        btn:SetScript("OnLeave", function()
+            if _G.GameTooltip then _G.GameTooltip:Hide() end
+        end)
+        btn:SetScript("OnClick", function(selfBtn, mouseBtn)
+            if mouseBtn == "RightButton" then
+                local curVal = GetCurVal()
+                if curVal and curVal ~= "NONE" then
+                    if type(opts.onPreview) == "function" then
+                        opts.onPreview(curVal)
+                    else
+                        PlayPreview(curVal, GetChan(), opts.fallbackKey)
+                    end
+                end
+                return
+            end
+            UI.OpenSoundPickerPopover(selfBtn, opts)
+        end)
+
+        function holder:RefreshValue()
+            btn:RefreshValue()
+        end
+        function holder:GetValue()
+            return GetCurVal()
+        end
+        function holder:OpenMenu()
+            return UI.OpenSoundPickerPopover(btn, opts)
+        end
+        holder.dropdownBtn = btn
+        holder.playBtn = playBtn
+        holder:RefreshValue()
+        return holder
+    end
+end
+
+--------------------------------------------------------------------------------
+-- Slider World-Peek Controller (Fades Hub to 15% While Dragging Visual Sliders)
+--------------------------------------------------------------------------------
+do
+    local peekActive = false
+    local peekBanner = nil
+    local peekSavedAlpha = nil
+
+    local function EnsureWorldPeekBanner()
+        if peekBanner then return peekBanner end
+        local b = CreateFrame("Frame", "DynamicSuiteWorldPeekBanner", UIParent)
+        b:SetSize(300, 26)
+        b:SetPoint("TOP", UIParent, "TOP", 0, -28)
+        b:SetFrameStrata("TOOLTIP")
+        b:SetFrameLevel(280)
+        b:SetIgnoreParentAlpha(true)
+        b.bg = UI.SolidTex(b, "BACKGROUND", 0, 0.016, 0.020, 0.024, 0.96)
+        b.bg:SetAllPoints()
+        UI.CreatePixelBorder(b, 0.22, 0.74, 0.97, 0.95, 3)
+
+        b.pip = UI.SolidTex(b, "OVERLAY", 4, 0.22, 0.74, 0.97, 1.0)
+        b.pip:SetSize(6, 6)
+        b.pip:SetPoint("LEFT", b, "LEFT", 10, 0)
+
+        b.label = b:CreateFontString(nil, "OVERLAY")
+        b.label:SetPoint("LEFT", b.pip, "RIGHT", 8, 0)
+        b.label:SetPoint("RIGHT", b, "RIGHT", -10, 0)
+        b.label:SetJustifyH("LEFT")
+        b.label:SetWordWrap(false)
+        UI.SetFont(b.label, 10.5, "", 0.96, 0.98, 1.0, 1.0)
+        b:Hide()
+        peekBanner = b
+        return b
+    end
+
+    function UI.IsWorldPeekEnabled()
+        local g = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal()
+        if g and g.worldPeekEnabled ~= nil then return g.worldPeekEnabled ~= false end
+        return not (_G.DynamicSuiteDB and type(_G.DynamicSuiteDB.global) == "table" and _G.DynamicSuiteDB.global.worldPeekEnabled == false)
+    end
+
+    function UI.IsWorldPeekActive()
+        return peekActive == true
+    end
+
+    function UI.BeginWorldPeek(labelText)
+        if not UI.IsWorldPeekEnabled() then return false end
+        local mf = mainFrame or _G.DynamicSuiteMainFrame
+        if not mf or (mf.IsShown and not mf:IsShown()) then return false end
+        if not peekActive then
+            peekSavedAlpha = (mf.GetAlpha and mf:GetAlpha()) or 0.98
+        end
+        peekActive = true
+        if mf.SetAlpha then
+            mf:SetAlpha(0.15)
+        end
+        local b = EnsureWorldPeekBanner()
+        local ar, ag, ab = UI.GetActiveAccentColor()
+        b.pip:SetColorTexture(ar, ag, ab, 1.0)
+        b.dsBorder:SetColor(ar, ag, ab, 0.95)
+        b.label:SetText(string.format("World-Peek  |cFF475569-|r  |cFFFFFFFF%s|r", tostring(labelText or "Live Preview")))
+        local tw = (b.label.GetStringWidth and b.label:GetStringWidth()) or 180
+        b:SetWidth(math.max(220, math.min(460, math.ceil(tw + 40))))
+        b:Show()
+        return true
+    end
+
+    function UI.UpdateWorldPeek(labelText)
+        if not peekActive then return end
+        local b = peekBanner or EnsureWorldPeekBanner()
+        if b and b.label and labelText then
+            b.label:SetText(string.format("World-Peek  |cFF475569-|r  |cFFFFFFFF%s|r", tostring(labelText)))
+            local tw = (b.label.GetStringWidth and b.label:GetStringWidth()) or 180
+            b:SetWidth(math.max(220, math.min(460, math.ceil(tw + 40))))
+        end
+    end
+
+    function UI.EndWorldPeek()
+        if not peekActive and not (peekBanner and peekBanner:IsShown()) then return end
+        peekActive = false
+        local mf = mainFrame or _G.DynamicSuiteMainFrame
+        local g = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or {}
+        local restAlpha = math.max(0.50, math.min(1.00, g.windowAlpha or (DynamicLoadDB and DynamicLoadDB.windowAlpha) or peekSavedAlpha or 0.98))
+        peekSavedAlpha = nil
+        if mf and mf.SetAlpha then
+            mf:SetAlpha(restAlpha)
+        end
+        if peekBanner then
+            peekBanner:Hide()
+        end
+    end
+end
+
+--------------------------------------------------------------------------------
+-- Unified Top-Anchored 1:1 Live Bar Preview (Cleanly Above Hub Window)
+--------------------------------------------------------------------------------
+do
+    local activePreviews = {}
+    local specHosts = {}
+    local captionPill = nil
+
+    local function EnsurePreviewCaption()
+        if captionPill then return captionPill end
+        local c = CreateFrame("Frame", "DynamicSuiteLivePreviewCaption", UIParent)
+        c:SetSize(250, 18)
+        c:SetFrameStrata("TOOLTIP")
+        c:SetFrameLevel(260)
+        c.bg = UI.SolidTex(c, "BACKGROUND", 0, 0.016, 0.020, 0.024, 0.96)
+        c.bg:SetAllPoints()
+        UI.CreatePixelBorder(c, 0.22, 0.74, 0.97, 0.85, 2)
+        c.text = c:CreateFontString(nil, "OVERLAY")
+        c.text:SetPoint("CENTER", c, "CENTER", 0, 0)
+        UI.SetFont(c.text, 9.5, "", 0.86, 0.90, 0.96, 1.0)
+        c.text:SetText("Live 1:1 Preview (True In-Game Size)")
+        c:Hide()
+        captionPill = c
+        return c
+    end
+
+    local function EnsureSpecHost(key, spec)
+        local host = specHosts[key]
+        local surf = UI.GetActiveSurfaceColors()
+        local bgCol = (surf and (surf.panel or surf.card)) or { r = 0.015, g = 0.019, b = 0.031 }
+        local ar, ag, ab = UI.GetActiveAccentColor()
+        local mf = mainFrame or _G.DynamicSuiteMainFrame
+        local mfW = (mf and mf.GetWidth and mf:GetWidth()) or 720
+        local targetW = (type(spec.width) == "number" and spec.width) or math.max(520, math.min(760, mfW - 24))
+        local targetH = (type(spec.height) == "number" and spec.height) or 70
+
+        if not host then
+            host = CreateFrame("Frame", nil, UIParent)
+            host:EnableMouse(true)
+            host:SetClampedToScreen(true)
+            host.bg = UI.SolidTex(host, "BACKGROUND", 0, bgCol.r, bgCol.g, bgCol.b, 0.97)
+            host.bg:SetAllPoints()
+            UI.CreatePixelBorder(host, ar, ag, ab, 0.85, 2)
+            host:Hide()
+            specHosts[key] = host
+        else
+            if host.bg then host.bg:SetColorTexture(bgCol.r, bgCol.g, bgCol.b, 0.97) end
+            if host.dsBorder then host.dsBorder:SetColor(ar, ag, ab, 0.85) end
+        end
+        host:SetSize(targetW, targetH)
+        return host
+    end
+
+    function UI.IsTopLivePreviewActive(key)
+        if not key then
+            return next(activePreviews) ~= nil
+        end
+        return activePreviews[key] ~= nil
+    end
+
+    function UI.DetachTopLivePreview(key)
+        if not key then
+            local keys = {}
+            for k in pairs(activePreviews) do keys[#keys + 1] = k end
+            for _, k in ipairs(keys) do UI.DetachTopLivePreview(k) end
+            return
+        end
+        local rec = activePreviews[key]
+        if not rec then return end
+        activePreviews[key] = nil
+        local fr = rec.frame
+        if fr and (not IsPlayerInCombat()) then
+            if rec.isSpecHost then
+                if fr.Hide then pcall(fr.Hide, fr) end
+            else
+                if fr.ClearAllPoints and type(rec.points) == "table" and #rec.points > 0 then
+                    fr:ClearAllPoints()
+                    for _, pt in ipairs(rec.points) do
+                        pcall(fr.SetPoint, fr, unpack(pt))
+                    end
+                end
+                if fr.SetFrameStrata and rec.strata then
+                    pcall(fr.SetFrameStrata, fr, rec.strata)
+                end
+                if fr.SetShown and rec.wasShown ~= nil then
+                    pcall(fr.SetShown, fr, rec.wasShown)
+                end
+            end
+        end
+        if type(rec.onRestore) == "function" then
+            pcall(rec.onRestore)
+        end
+        if next(activePreviews) == nil and captionPill then
+            captionPill:Hide()
+        end
+    end
+
+    function UI.AttachTopLivePreview(key, targetOrSpec, opts)
+        if not key or not targetOrSpec then return false end
+        if IsPlayerInCombat() then return false end
+        opts = type(opts) == "table" and opts or {}
+
+        local isSpec = (type(targetOrSpec) == "table" and type(targetOrSpec.ClearAllPoints) ~= "function")
+        local targetFrame = targetOrSpec
+        local captionTitle = opts.caption
+        local onRestore = opts.onRestore
+        if isSpec then
+            targetFrame = EnsureSpecHost(key, targetOrSpec)
+            captionTitle = captionTitle or targetOrSpec.title
+            onRestore = onRestore or targetOrSpec.onRestore
+        end
+
+        -- Only one top-anchored live preview active at once so bars never stack over each other
+        for existingKey in pairs(activePreviews) do
+            if existingKey ~= key then
+                UI.DetachTopLivePreview(existingKey)
+            end
+        end
+
+        if not activePreviews[key] then
+            local pts = {}
+            local numPts = targetFrame.GetNumPoints and targetFrame:GetNumPoints() or 0
+            for i = 1, numPts do
+                local a, b, c, d, e = targetFrame:GetPoint(i)
+                if a then pts[#pts + 1] = { a, b, c, d, e } end
+            end
+            activePreviews[key] = {
+                frame = targetFrame,
+                isSpecHost = isSpec,
+                points = pts,
+                strata = targetFrame.GetFrameStrata and targetFrame:GetFrameStrata() or "MEDIUM",
+                wasShown = targetFrame.IsShown and targetFrame:IsShown() or false,
+                onRestore = onRestore,
+            }
+        end
+
+        if isSpec and type(targetOrSpec.build) == "function" then
+            pcall(targetOrSpec.build, targetFrame)
+        end
+
+        local mf = mainFrame or _G.DynamicSuiteMainFrame
+        if targetFrame.ClearAllPoints then
+            targetFrame:ClearAllPoints()
+            if mf and mf.IsShown and mf:IsShown() then
+                local uiH = (UIParent and UIParent.GetHeight and UIParent:GetHeight()) or 1080
+                local mfTop = (mf.GetTop and mf:GetTop()) or (uiH * 0.75)
+                local barH = (targetFrame.GetHeight and targetFrame:GetHeight()) or 36
+                local placeAbove = (uiH - mfTop) >= (barH + 42)
+                if placeAbove then
+                    targetFrame:SetPoint("BOTTOM", mf, "TOP", 0, 12)
+                else
+                    targetFrame:SetPoint("TOP", mf, "BOTTOM", 0, -12)
+                end
+            else
+                targetFrame:SetPoint("TOP", UIParent, "TOP", 0, -64)
+            end
+        end
+        if targetFrame.SetFrameStrata then
+            pcall(targetFrame.SetFrameStrata, targetFrame, "DIALOG")
+        end
+        if targetFrame.Show then
+            pcall(targetFrame.Show, targetFrame)
+        end
+
+        local cap = EnsurePreviewCaption()
+        local ar, ag, ab = UI.GetActiveAccentColor()
+        cap.dsBorder:SetColor(ar, ag, ab, 0.85)
+        cap.text:SetText(captionTitle or "Live 1:1 Preview (True In-Game Size)")
+        local cw = (cap.text.GetStringWidth and cap.text:GetStringWidth()) or 190
+        cap:SetWidth(math.max(190, math.ceil(cw + 20)))
+        cap:ClearAllPoints()
+        cap:SetPoint("BOTTOM", targetFrame, "TOP", 0, 4)
+        cap:Show()
+        return true
+    end
+end
+
+--------------------------------------------------------------------------------
+-- Suite-Wide Contextual Help (? Micro-Badges, Single-Card Popover & 5-Step Tour)
+--------------------------------------------------------------------------------
+do
+    local SECTION_TIPS = {
+        studio_theme   = { title = "Surface Contrast & Readability", body = "Pick Pitch Black, Pitch OLED, or Slate Steel to match your UI, and turn on Comfortable Readability (+1pt) if text feels small." },
+        studio_toast   = { title = "Shared Alert Toasts & Sounds", body = "Control one shared banner style, turn noisy modules off individually, and test custom alert chimes here." },
+        studio_resets  = { title = "Safe Defaults & Backups", body = "Automatically saves a restore backup before resetting either the current module or the full suite." },
+        prep_presets   = { title = "Quick Bar Presets", body = "Apply a ready-made Top Info Bar layout in one click, then fine-tune individual items below." },
+        prep_capsules  = { title = "Visible Bar Items & Order", body = "Click items to show or hide them on your Top Info Bar, and drag tiles to reorder them." },
+        prep_style     = { title = "Bar Style & Behaviour", body = "Open Customise to tweak border style, combat fade, size, opacity, and stat sorting." },
+        prep_buffs     = { title = "Clickable Raid Buffs Bar", body = "Shows only the group buffs, flask, food, or weapon oils you are missing. Click Preview Raid Buffs to inspect it above the window." },
+        marker_zones   = { title = "Auto-Hide Focus Icons by Zone", body = "Untick Raids so Focus Icons stay out of the way on raid bosses while showing automatically in Dungeons and Delves." },
+        marker_preview = { title = "1:1 Live Bar Preview", body = "Preview Focus Icons or World Flares at true in-game size above the window, or simulate how zone hiding behaves." },
+        talent_save    = { title = "Save or Import Builds", body = "Open Edit & Binds in the Talent Dock (or Right-Click Talents on the Top Info Bar) to capture your active tree or paste an import string." },
+        talent_binds   = { title = "Auto-Swap Binds", body = "Link a saved build to Raid bosses, Mythic+ dungeons, PvP, or zones in the Edit & Binds dock to get a 1-click swap prompt on arrival." },
+        cursor_ring    = { title = "Cursor Ring & World-Peek", body = "Drag any size or opacity slider to fade this window gently so you can see your cursor ring directly in the game world." },
+        fps_perf       = { title = "Recommended Performance Settings", body = "Keep heavy extras like Ray Traced Shadows Off or Low in raids to keep frame rates smooth and steady." },
+        mail_inbox     = { title = "Fast Inbox & Safe Alt Sending", body = "Open all mail in one click, and safely tidy empty letters while keeping gold, items, COD, and GM mail untouched." },
+        bags_view      = { title = "One-Bag View & Saved Alt Vault", body = "Combine all bags into one clean grid, search across alts, and auto-sell grey junk safely at vendors." },
+        group_finder   = { title = "Premade Group Filters & Invites", body = "Highlight matching groups cleanly without altering Blizzard buttons, and set up whisper keyword auto-invites." },
+    }
+    UI.SECTION_TIPS = SECTION_TIPS
+
+    local registeredHelpBadges = setmetatable({}, { __mode = "k" })
+    local tipCard = nil
+    local tipCatcher = nil
+    local tourCard = nil
+    local activeTourStep = 1
+
+    function UI.AreHelpBadgesEnabled()
+        local g = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal()
+        if g and g.showHelpBadges ~= nil then return g.showHelpBadges ~= false end
+        return not (_G.DynamicSuiteDB and type(_G.DynamicSuiteDB.global) == "table" and _G.DynamicSuiteDB.global.showHelpBadges == false)
+    end
+
+    function UI.HideSectionHelpTip()
+        if tipCard then tipCard:Hide() end
+        if tipCatcher then tipCatcher:Hide() end
+    end
+
+    function UI.HideContextualGuideTour()
+        if tourCard then tourCard:Hide() end
+    end
+
+    local function EnsureTipPopover()
+        if tipCard then return tipCard end
+        local catcher = CreateFrame("Button", "DynamicSuiteHelpTipCatcher", UIParent)
+        catcher:SetAllPoints(UIParent)
+        catcher:SetFrameStrata("DIALOG")
+        catcher:SetFrameLevel(275)
+        catcher:EnableMouse(true)
+        catcher:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+        catcher:SetScript("OnClick", UI.HideSectionHelpTip)
+        catcher:Hide()
+        tipCatcher = catcher
+
+        local c = CreateFrame("Frame", "DynamicSuiteSectionTipCard", UIParent)
+        c:SetSize(310, 142)
+        c:SetFrameStrata("DIALOG")
+        c:SetFrameLevel(280)
+        c:SetClampedToScreen(true)
+        c:EnableMouse(true)
+        c:EnableKeyboard(true)
+        c:SetPropagateKeyboardInput(true)
+        c:SetScript("OnKeyDown", function(self, key)
+            if key == "ESCAPE" then
+                if self.SetPropagateKeyboardInput then self:SetPropagateKeyboardInput(false) end
+                UI.HideSectionHelpTip()
+            elseif self.SetPropagateKeyboardInput then
+                self:SetPropagateKeyboardInput(true)
+            end
+        end)
+        c:SetScript("OnHide", function()
+            if tipCatcher then tipCatcher:Hide() end
+        end)
+        c.bg = UI.SolidTex(c, "BACKGROUND", 0, 0.024, 0.028, 0.039, 0.985)
+        c.bg:SetAllPoints()
+        UI.CreatePixelBorder(c, 0.22, 0.74, 0.97, 0.95, 3)
+
+        c.topAccent = UI.SolidTex(c, "OVERLAY", 4, 0.22, 0.74, 0.97, 1.0)
+        c.topAccent:SetPoint("TOPLEFT", c, "TOPLEFT", 1, -1)
+        c.topAccent:SetPoint("TOPRIGHT", c, "TOPRIGHT", -1, -1)
+        c.topAccent:SetHeight(2)
+
+        c.closeBtn = CreateFlatButton(c, 22, 20, "X", false)
+        c.closeBtn:SetPoint("TOPRIGHT", c, "TOPRIGHT", -8, -8)
+        c.closeBtn:SetScript("OnClick", UI.HideSectionHelpTip)
+
+        c.titleFS = c:CreateFontString(nil, "OVERLAY")
+        c.titleFS:SetPoint("TOPLEFT", c, "TOPLEFT", 12, -10)
+        c.titleFS:SetPoint("RIGHT", c.closeBtn, "LEFT", -6, 0)
+        c.titleFS:SetJustifyH("LEFT")
+        c.titleFS:SetWordWrap(false)
+        UI.SetFont(c.titleFS, 11.5, "", 1, 1, 1, 1.0)
+
+        c.bodyFS = c:CreateFontString(nil, "OVERLAY")
+        c.bodyFS:SetPoint("TOPLEFT", c.titleFS, "BOTTOMLEFT", 0, -6)
+        c.bodyFS:SetPoint("RIGHT", c, "RIGHT", -12, 0)
+        c.bodyFS:SetJustifyH("LEFT")
+        c.bodyFS:SetWordWrap(true)
+        UI.SetFont(c.bodyFS, 10.5, "", 0.84, 0.88, 0.94, 0.98)
+
+        c.tourBtn = CreateFlatButton(c, 122, 22, "Start Suite Tour", false)
+        c.tourBtn:SetPoint("BOTTOMRIGHT", c, "BOTTOMRIGHT", -10, 8)
+        c.tourBtn:SetScript("OnClick", function()
+            UI.HideSectionHelpTip()
+            UI.StartContextualGuideTour(1)
+        end)
+
+        c:Hide()
+        if UISpecialFrames then
+            local found = false
+            for _, n in ipairs(UISpecialFrames) do
+                if n == "DynamicSuiteSectionTipCard" then found = true; break end
+            end
+            if not found then table.insert(UISpecialFrames, "DynamicSuiteSectionTipCard") end
+        end
+        tipCard = c
+        return c
+    end
+
+    function UI.ShowSectionHelpTip(ownerBtn, tipKey, titleOpt, bodyOpt)
+        local def = (tipKey and SECTION_TIPS[tipKey]) or {}
+        local title = titleOpt or def.title or "Quick Tip"
+        local body  = bodyOpt  or def.body  or "Hover or adjust settings here to customise this section."
+        local c = EnsureTipPopover()
+        if c:IsShown() and c._ownerBtn == ownerBtn then
+            UI.HideSectionHelpTip()
+            return
+        end
+        c._ownerBtn = ownerBtn
+        local ar, ag, ab = UI.GetActiveAccentColor()
+        local surf = UI.GetActiveSurfaceColors()
+        c.bg:SetColorTexture(surf.panel.r, surf.panel.g, surf.panel.b, 0.985)
+        c.dsBorder:SetColor(ar, ag, ab, 0.95)
+        c.topAccent:SetColorTexture(ar, ag, ab, 1.0)
+        c.titleFS:SetText(title)
+        c.bodyFS:SetText(body)
+        c.bodyFS:SetWidth(284)
+        local bodyH = math.max(24, math.ceil((c.bodyFS.GetStringHeight and c.bodyFS:GetStringHeight()) or 36))
+        c:SetHeight(42 + bodyH + 36)
+
+        c:ClearAllPoints()
+        if ownerBtn and ownerBtn.GetCenter then
+            local uiH = (UIParent and UIParent.GetHeight and UIParent:GetHeight()) or 1080
+            local _, oy = ownerBtn:GetCenter()
+            if oy and oy > (uiH * 0.45) then
+                c:SetPoint("TOP", ownerBtn, "BOTTOM", 0, -6)
+            else
+                c:SetPoint("BOTTOM", ownerBtn, "TOP", 0, 6)
+            end
+        else
+            c:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
+        end
+        if tipCatcher then tipCatcher:Show() end
+        c:Show()
+        c:Raise()
+    end
+
+    function UI.RefreshAllHelpBadges()
+        local vis = UI.AreHelpBadgesEnabled()
+        for badge in pairs(registeredHelpBadges) do
+            if badge and badge.SetShown then
+                badge:SetShown(vis)
+            end
+        end
+        if not vis then
+            UI.HideSectionHelpTip()
+        end
+    end
+
+    function UI.CreateSectionHelpBadge(parent, tipKey, titleOpt, bodyOpt)
+        local btn = CreateFrame("Button", nil, parent)
+        btn:SetSize(16, 16)
+        btn.bg = UI.SolidTex(btn, "BACKGROUND", 2, 0.086, 0.110, 0.157, 0.98)
+        btn.bg:SetAllPoints()
+        UI.CreatePixelBorder(btn, 1, 1, 1, 0.24, 3)
+
+        btn.label = btn:CreateFontString(nil, "OVERLAY")
+        btn.label:SetPoint("CENTER", btn, "CENTER", 0, 0)
+        UI.SetFont(btn.label, 9.5, "", 0.80, 0.85, 0.92, 1.0)
+        btn.label:SetText("?")
+
+        btn:SetScript("OnEnter", function(self)
+            local ar, ag, ab = UI.GetActiveAccentColor()
+            self.dsBorder:SetColor(ar, ag, ab, 0.95)
+            self.bg:SetColorTexture(ar, ag, ab, 0.20)
+            self.label:SetTextColor(1, 1, 1, 1)
+        end)
+        btn:SetScript("OnLeave", function(self)
+            self.dsBorder:SetColor(1, 1, 1, 0.24)
+            self.bg:SetColorTexture(0.086, 0.110, 0.157, 0.98)
+            self.label:SetTextColor(0.80, 0.85, 0.92, 1.0)
+        end)
+        btn:SetScript("OnClick", function(self)
+            UI.ShowSectionHelpTip(self, tipKey, titleOpt, bodyOpt)
+        end)
+
+        registeredHelpBadges[btn] = true
+        btn:SetShown(UI.AreHelpBadgesEnabled())
+        return btn
+    end
+
+    local TOUR_STEPS = {
+        {
+            title = "1. Clean Slim Rail & Quick Module Switch",
+            body  = "Modules are grouped into 4 tidy categories on the left. Click the pill switch on any module card to turn it off with zero reload lag, or collapse the rail to icons with <<.",
+        },
+        {
+            title = "2. One Search Bar: This Module or Entire Suite",
+            body  = "Use the top workspace search bar to filter settings inside the active module, or click Entire Suite to jump directly to any feature or slash command across all 13 modules.",
+        },
+        {
+            title = "3. Suite Studio: Contrast, Readability & Alert Toasts",
+            body  = "Open Suite Studio anytime for surface presets (Pitch Black, Pitch OLED, Slate), Comfortable Readability (+1pt), World-Peek, per-module Toast toggles, custom alert sounds, and safe backups.",
+        },
+        {
+            title = "4. + HUD Edit Mode & 1:1 Top Previews",
+            body  = "Click + HUD in the top-right to move and scale every on-screen bar with smart edge snapping, or use Live 1:1 Preview buttons to inspect bars cleanly above the window.",
+        },
+        {
+            title = "5. Inline ? Quick-Tip Badges",
+            body  = "Spot a small ? icon beside a section? Click it anytime for a plain-English explanation. You can turn these badges off anytime inside Suite Studio.",
+        },
+    }
+
+    local function RenderTourStep(idx)
+        if not tourCard then return end
+        local total = #TOUR_STEPS
+        activeTourStep = math.max(1, math.min(total, idx or 1))
+        local step = TOUR_STEPS[activeTourStep]
+        local ar, ag, ab = UI.GetActiveAccentColor()
+        local surf = UI.GetActiveSurfaceColors()
+        tourCard.bg:SetColorTexture(surf.panel.r, surf.panel.g, surf.panel.b, 0.985)
+        tourCard.dsBorder:SetColor(ar, ag, ab, 0.95)
+        tourCard.topAccent:SetColorTexture(ar, ag, ab, 1.0)
+        tourCard.stepFS:SetText(string.format("SUITE TOUR  %d / %d", activeTourStep, total))
+        tourCard.stepFS:SetTextColor(ar, ag, ab, 1.0)
+        tourCard.titleFS:SetText(step.title)
+        tourCard.bodyFS:SetText(step.body)
+        tourCard.backBtn:SetEnabled(activeTourStep > 1)
+        tourCard.backBtn:SetAlpha(activeTourStep > 1 and 1.0 or 0.45)
+        tourCard.nextBtn.label:SetText(activeTourStep == total and "Done" or "Next >")
+    end
+
+    function UI.StartContextualGuideTour(startStep)
+        if not tourCard then
+            local t = CreateFrame("Frame", "DynamicSuiteContextualTourCard", UIParent)
+            t:SetSize(430, 178)
+            t:SetFrameStrata("DIALOG")
+            t:SetFrameLevel(285)
+            t:SetClampedToScreen(true)
+            t:EnableMouse(true)
+            t.bg = UI.SolidTex(t, "BACKGROUND", 0, 0.024, 0.028, 0.039, 0.985)
+            t.bg:SetAllPoints()
+            UI.CreatePixelBorder(t, 0.22, 0.74, 0.97, 0.95, 3)
+
+            t.topAccent = UI.SolidTex(t, "OVERLAY", 4, 0.22, 0.74, 0.97, 1.0)
+            t.topAccent:SetPoint("TOPLEFT", t, "TOPLEFT", 1, -1)
+            t.topAccent:SetPoint("TOPRIGHT", t, "TOPRIGHT", -1, -1)
+            t.topAccent:SetHeight(2)
+
+            t.closeBtn = CreateFlatButton(t, 24, 20, "X", false)
+            t.closeBtn:SetPoint("TOPRIGHT", t, "TOPRIGHT", -10, -10)
+            t.closeBtn:SetScript("OnClick", UI.HideContextualGuideTour)
+
+            t.stepFS = t:CreateFontString(nil, "OVERLAY")
+            t.stepFS:SetPoint("TOPLEFT", t, "TOPLEFT", 14, -12)
+            UI.SetFont(t.stepFS, 9.5, "", 0.22, 0.74, 0.97, 1.0)
+
+            t.titleFS = t:CreateFontString(nil, "OVERLAY")
+            t.titleFS:SetPoint("TOPLEFT", t.stepFS, "BOTTOMLEFT", 0, -4)
+            t.titleFS:SetPoint("RIGHT", t, "RIGHT", -14, 0)
+            t.titleFS:SetJustifyH("LEFT")
+            t.titleFS:SetWordWrap(false)
+            UI.SetFont(t.titleFS, 13, "", 1, 1, 1, 1.0)
+
+            t.bodyFS = t:CreateFontString(nil, "OVERLAY")
+            t.bodyFS:SetPoint("TOPLEFT", t.titleFS, "BOTTOMLEFT", 0, -8)
+            t.bodyFS:SetPoint("RIGHT", t, "RIGHT", -14, 0)
+            t.bodyFS:SetJustifyH("LEFT")
+            t.bodyFS:SetWordWrap(true)
+            UI.SetFont(t.bodyFS, 10.5, "", 0.86, 0.90, 0.95, 0.98)
+
+            t.nextBtn = CreateFlatButton(t, 84, 24, "Next >", true)
+            t.nextBtn:SetPoint("BOTTOMRIGHT", t, "BOTTOMRIGHT", -12, 12)
+            t.nextBtn:SetScript("OnClick", function()
+                if activeTourStep >= #TOUR_STEPS then
+                    UI.HideContextualGuideTour()
+                else
+                    RenderTourStep(activeTourStep + 1)
+                end
+            end)
+
+            t.backBtn = CreateFlatButton(t, 76, 24, "< Back", false)
+            t.backBtn:SetPoint("RIGHT", t.nextBtn, "LEFT", -8, 0)
+            t.backBtn:SetScript("OnClick", function()
+                if activeTourStep > 1 then
+                    RenderTourStep(activeTourStep - 1)
+                end
+            end)
+
+            t.modGuideBtn = CreateFlatButton(t, 128, 24, "Module Tips", false)
+            t.modGuideBtn:SetPoint("BOTTOMLEFT", t, "BOTTOMLEFT", 12, 12)
+            t.modGuideBtn:SetScript("OnClick", function()
+                local mf = mainFrame or _G.DynamicSuiteMainFrame
+                UI.HideContextualGuideTour()
+                if mf and mf.ResolveActiveQuickGuideKey and addonTable.ShowModuleQuickGuide then
+                    local mk = mf.ResolveActiveQuickGuideKey()
+                    if mk then addonTable.ShowModuleQuickGuide(mk) end
+                end
+            end)
+
+            t:Hide()
+            if UISpecialFrames then
+                local found = false
+                for _, n in ipairs(UISpecialFrames) do
+                    if n == "DynamicSuiteContextualTourCard" then found = true; break end
+                end
+                if not found then table.insert(UISpecialFrames, "DynamicSuiteContextualTourCard") end
+            end
+            tourCard = t
+        end
+        tourCard:ClearAllPoints()
+        local mf = mainFrame or _G.DynamicSuiteMainFrame
+        if mf and mf:IsShown() then
+            tourCard:SetPoint("CENTER", mf, "CENTER", 0, 12)
+        else
+            tourCard:SetPoint("CENTER", UIParent, "CENTER", 0, 20)
+        end
+        RenderTourStep(startStep or 1)
+        tourCard:Show()
+        tourCard:Raise()
+    end
+end
 
 --------------------------------------------------------------------------------
 -- Suite Studio Tab 3: Profile Import & Export + Obsidian Reload Modal
@@ -4273,9 +6070,13 @@ function addonTable.CreateMainConfigUI()
     if DynamicLoadDB and DynamicLoadDB.windowHeight and DynamicLoadDB.windowHeight < 520 then DynamicLoadDB.windowHeight = 520 end
     local PANEL_W = math.max(800, math.min(1440, g.windowWidth or (DynamicLoadDB and DynamicLoadDB.windowWidth) or 1040))
     local PANEL_H = math.max(520, math.min(920,  g.windowHeight or (DynamicLoadDB and DynamicLoadDB.windowHeight) or 680))
-    local RAIL_W  = 204
+    local RAIL_W  = 180
     local HDR_H   = 46
-    local DOCK_H  = 38
+    local DOCK_H  = 26
+    local function GetActiveRailWidth()
+        local gCur = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or g
+        return (gCur and gCur.railCollapsed == true) and 48 or RAIL_W
+    end
 
     local f = _G.DynamicSuiteMainFrame or _G.DynamicLoadMainFrame or CreateFrame("Frame", "DynamicSuiteMainFrame", UIParent); _G.DynamicSuiteMainFrame = f; _G.DynamicLoadMainFrame = f; mainFrame = f; addonTable.mainFrame = f
     f:SetSize(PANEL_W, PANEL_H)
@@ -4486,7 +6287,7 @@ function addonTable.CreateMainConfigUI()
 
     local combatBanner = CreateFrame("Frame", nil, f)
     combatBanner:SetHeight(24)
-    combatBanner:SetPoint("TOPLEFT", f, "TOPLEFT", RAIL_W + 1, -HDR_H)
+    combatBanner:SetPoint("TOPLEFT", f, "TOPLEFT", GetActiveRailWidth() + 1, -HDR_H)
     combatBanner:SetPoint("TOPRIGHT", f, "TOPRIGHT", -1, -HDR_H)
     combatBanner:SetFrameLevel(header:GetFrameLevel() + 15)
     combatBanner.bg = UI.SolidTex(combatBanner, "BACKGROUND", 0, 0.16, 0.10, 0.02, 0.96)
@@ -4501,14 +6302,33 @@ function addonTable.CreateMainConfigUI()
     combatBanner.label = combatBanner:CreateFontString(nil, "OVERLAY")
     combatBanner.label:SetPoint("LEFT", combatBanner.dot, "RIGHT", 8, 0)
     UI.SetFont(combatBanner.label, 11, "", 0.99, 0.80, 0.30, 0.98)
-    combatBanner.label:SetText("In Combat \226\128\148 Protected settings locked until combat ends")
+    combatBanner.label:SetText("In Combat - Protected settings locked until combat ends")
     combatBanner:Hide()
     f.combatBanner = combatBanner
 
-    -- Zone 1 (Left): L10-B Two-Tone Colinear Speed-Cut "D" Brand Logo + Title + Clickable [v1.3.0]
+    -- Collapsible Slim Rail Toggle (<< / >>) + D-Monogram + Title
+    local btnCollapseRail = CreateFlatButton(header, 24, 24, (g.railCollapsed == true) and ">>" or "<<", false)
+    btnCollapseRail:SetPoint("LEFT", header, "LEFT", 10, 0)
+    UI.SetFont(btnCollapseRail.label, 9.5, "", 0.80, 0.85, 0.92, 0.96)
+    btnCollapseRail.OnCustomEnter = function(self)
+        local gCur = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or {}
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:SetText((gCur.railCollapsed == true) and "Expand Left Sidebar" or "Collapse Left Sidebar", 1, 1, 1)
+        GameTooltip:AddLine("Switch between full module names and compact icons.", 0.82, 0.86, 0.92, true)
+        GameTooltip:Show()
+    end
+    btnCollapseRail.OnCustomLeave = function() GameTooltip:Hide() end
+    btnCollapseRail:SetScript("OnClick", function()
+        local gCur = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or {}
+        local nextCol = not (gCur.railCollapsed == true)
+        if f.SetRailCollapsed then f.SetRailCollapsed(nextCol) end
+    end)
+    f.btnCollapseRail = btnCollapseRail
+    f.railCollapseBtn = btnCollapseRail
+
     local emblemBg = CreateFrame("Frame", nil, header)
-    emblemBg:SetSize(28, 28)
-    emblemBg:SetPoint("LEFT", header, "LEFT", 14, 0)
+    emblemBg:SetSize(26, 26)
+    emblemBg:SetPoint("LEFT", btnCollapseRail, "RIGHT", 8, 0)
     emblemBg.tex = UI.SolidTex(emblemBg, "BACKGROUND", 1, 0.04, 0.05, 0.07, 0.98)
     emblemBg.tex:SetAllPoints()
     UI.CreatePixelBorder(emblemBg, UI.COLORS.ACCENT.r, UI.COLORS.ACCENT.g, UI.COLORS.ACCENT.b, 0.85, 3)
@@ -4829,6 +6649,7 @@ function addonTable.CreateMainConfigUI()
         return nil
     end
 
+    f.ResolveActiveQuickGuideKey = ResolveActiveQuickGuideKey
     function f.UpdateQuickGuideHeaderButton()
         local qgBtn = hdrQuickGuideBtn or f.hdrQuickGuideBtn
         local cap = statusCapsule or f.statusCapsule
@@ -5334,13 +7155,15 @@ function addonTable.CreateMainConfigUI()
 
     do
 
-    -- Bottom-Left Standardized Reset Dock: [Reset <ActiveModule>] + [Reset DynamicSuite] (Neutral Obsidian Idle State)
-    local resetModBtn = CreateFlatButton(footer, 134, 24, "Reset DynamicLoad", false)
+    -- Bottom-Left Standardized Reset Dock (Relocated to Suite Studio -- helpers exposed on f)
+    local resetModBtn = CreateFlatButton(footer, 134, 20, "Reset DynamicLoad", false)
     resetModBtn:SetPoint("LEFT", footer, "LEFT", 14, 0)
+    resetModBtn:Hide()
     f.resetModBtn = resetModBtn
 
-    local resetSuiteBtn = CreateFlatButton(footer, 132, 24, "Reset DynamicSuite", false)
+    local resetSuiteBtn = CreateFlatButton(footer, 132, 20, "Reset DynamicSuite", false)
     resetSuiteBtn:SetPoint("LEFT", resetModBtn, "RIGHT", 6, 0)
+    resetSuiteBtn:Hide()
     f.resetSuiteBtn = resetSuiteBtn
 
     local resetModConfirm = false
@@ -5607,6 +7430,32 @@ function addonTable.CreateMainConfigUI()
     resetSuiteBtn:SetScript("OnClick", function()
         ShowSuiteResetChoiceModal()
     end)
+    f.ShowSuiteResetChoiceModal = ShowSuiteResetChoiceModal
+    f.GetActiveResetModuleName = GetActiveResetModuleName
+    f.TriggerActiveModuleReset = function()
+        local modTitle = GetActiveResetModuleName()
+        if modTitle == "DynamicLoad" then
+            addonTable.ResetDynamicLoad()
+            if f.scrollChild then RefreshAddonTree(f.scrollChild) end
+        else
+            local regMod = _G.DynamicSuite and _G.DynamicSuite.modules and (_G.DynamicSuite.modules[modTitle] or _G.DynamicSuite.modules[selectedPeerModuleKey])
+            if regMod then
+                local rFn = regMod.ResetModule or regMod.ResetDefaults or regMod.ResetModuleDefaults or regMod.Reset
+                if type(rFn) == "function" then
+                    pcall(rFn, regMod)
+                end
+                if f.peerModuleHostFrame and f.peerModuleHostFrame:IsShown() then
+                    local renderFn = regMod.RenderEmbedded or regMod.Render or regMod.BuildUI or regMod.BuildConfigUI
+                    if type(renderFn) == "function" then
+                        local targetHost = f.peerModuleHostFrame._activeModHost or f.peerModuleHostFrame
+                        pcall(renderFn, regMod.RenderEmbedded and regMod or targetHost, targetHost)
+                    end
+                end
+            end
+        end
+        UpdateResetButtonLabel()
+        UpdateStatusBar()
+    end
 
     -- Bottom-Right Corner Resize Grip (Zero-FPS-Drop Hardware Resize Handle)
     local resizeGrip = CreateFrame("Button", nil, footer)
@@ -5656,8 +7505,8 @@ function addonTable.CreateMainConfigUI()
         if DynamicLoadDB then DynamicLoadDB.windowWidth = w; DynamicLoadDB.windowHeight = h end
     end)
 
-    -- Bottom-Right Controls: [Opacity Slider] + [Scale Slider 100%] + Compact [Reload UI]
-    local reloadUIBtn = CreateFlatButton(footer, 78, 24, "Reload UI", false)
+    -- Bottom-Right Control: Compact [Reload UI] + 14x14 Corner Resize Grip (Opacity/Scale/Resets in Suite Studio)
+    local reloadUIBtn = CreateFlatButton(footer, 78, 20, "Reload UI", false)
     reloadUIBtn:SetPoint("RIGHT", footer, "RIGHT", -32, 0)
     reloadUIBtn.OnCustomEnter = function(self)
         PopulatePendingReloadTooltip(self, "ANCHOR_TOP")
@@ -5684,12 +7533,14 @@ function addonTable.CreateMainConfigUI()
     scaleValText:SetWidth(38)
     scaleValText:SetJustifyH("LEFT")
     UI.SetFont(scaleValText, 10, "", 1, 1, 1, 0.85)
+    scaleValText:Hide()
 
     local scaleHit = CreateFrame("Frame", nil, footer)
     scaleHit:SetSize(SCALE_W + 8, 20)
     scaleHit:SetPoint("RIGHT", scaleValText, "LEFT", -8, 0)
     scaleHit:EnableMouse(true)
     scaleHit:EnableMouseWheel(true)
+    scaleHit:Hide()
 
     local scaleTrack = UI.SolidTex(scaleHit, "ARTWORK", 1, 0.035, 0.039, 0.051, 0.98)
     scaleTrack:SetSize(SCALE_W, 4)
@@ -5724,6 +7575,7 @@ function addonTable.CreateMainConfigUI()
     scaleLbl:SetPoint("RIGHT", scaleHit, "LEFT", -4, 0)
     UI.SetFont(scaleLbl, 10, "", UI.COLORS.TEXT_DIM.r, UI.COLORS.TEXT_DIM.g, UI.COLORS.TEXT_DIM.b, 0.85)
     scaleLbl:SetText("Scale")
+    scaleLbl:Hide()
 
     local pendingScale = savedScale
 
@@ -5810,13 +7662,14 @@ function addonTable.CreateMainConfigUI()
         CommitWindowScale(pendingScale + (delta > 0 and SCALE_STEP or -SCALE_STEP))
     end)
 
-    -- Opacity Slider in Bottom Dock (50% - 100%)
+    -- Opacity Slider in Bottom Dock (hidden in 26px footer -- edited in Suite Studio)
     local OPA_MIN, OPA_MAX, OPA_W = 0.50, 1.00, 64
     local opaHit = CreateFrame("Frame", nil, footer)
     opaHit:SetSize(OPA_W + 8, 20)
     opaHit:SetPoint("RIGHT", scaleLbl, "LEFT", -12, 0)
     opaHit:EnableMouse(true)
     opaHit:EnableMouseWheel(true)
+    opaHit:Hide()
 
     local opaTrack = UI.SolidTex(opaHit, "ARTWORK", 1, 0.035, 0.039, 0.051, 0.98)
     opaTrack:SetSize(OPA_W, 4)
@@ -5851,14 +7704,15 @@ function addonTable.CreateMainConfigUI()
     opaLabel:SetPoint("RIGHT", opaHit, "LEFT", -4, 0)
     UI.SetFont(opaLabel, 10, "", UI.COLORS.TEXT_DIM.r, UI.COLORS.TEXT_DIM.g, UI.COLORS.TEXT_DIM.b, 0.85)
     opaLabel:SetText("Opacity")
+    opaLabel:Hide()
 
-    -- Center Hint Text (Strictly bounded between resetSuiteBtn and opaLabel so it never collides!)
+    -- Left-to-Right Slim Footer Info Strip (Active Module + Slash only)
     local dockHint = footer:CreateFontString(nil, "OVERLAY")
-    dockHint:SetPoint("LEFT", resetSuiteBtn, "RIGHT", 10, 0)
-    dockHint:SetPoint("RIGHT", opaLabel, "LEFT", -10, 0)
+    dockHint:SetPoint("LEFT", footer, "LEFT", 14, 0)
+    dockHint:SetPoint("RIGHT", reloadUIBtn, "LEFT", -12, 0)
     dockHint:SetJustifyH("LEFT")
     dockHint:SetWordWrap(false)
-    UI.SetFont(dockHint, 10, "", 0.431, 0.463, 0.506, 1)
+    UI.SetFont(dockHint, 10, "", 0.52, 0.58, 0.66, 1)
     dockHint._fullText = "Active Module: DynamicLoad   |cFF475569|||r   Slash: /dl"
     dockHint._shortText = "DynamicLoad (/dl)"
     dockHint:SetText(dockHint._fullText)
@@ -5867,13 +7721,10 @@ function addonTable.CreateMainConfigUI()
     local function RefreshFooterResponsiveLayout()
         local fw = (f and f.GetWidth and f:GetWidth()) or 1040
         if f.dockHint then
-            if fw < 860 then
-                f.dockHint:Hide()
-            elseif fw < 940 then
-                f.dockHint:Show()
+            f.dockHint:Show()
+            if fw < 920 then
                 f.dockHint:SetText(f.dockHint._shortText or f.dockHint._fullText or "")
             else
-                f.dockHint:Show()
                 f.dockHint:SetText(f.dockHint._fullText or "")
             end
         end
@@ -5881,7 +7732,7 @@ function addonTable.CreateMainConfigUI()
     f.RefreshFooterResponsiveLayout = RefreshFooterResponsiveLayout
     f.SetDockHintModule = function(fullTxt, shortTxt)
         if not f.dockHint then return end
-        f.dockHint._fullText = fullTxt
+        f.dockHint._fullText = fullTxt or ""
         f.dockHint._shortText = shortTxt or fullTxt
         RefreshFooterResponsiveLayout()
     end
@@ -5951,12 +7802,12 @@ function addonTable.CreateMainConfigUI()
     end
 
     ----------------------------------------------------------------------------
-    -- 3. LEFT SUITE RAIL (204px Wide) - DYNAMIC MODULES + SUITE STUDIO & TOOLS
+    -- 3. LEFT SUITE RAIL (180px Slim Rail / 48px Collapsed)
     ----------------------------------------------------------------------------
     local leftRail = CreateFrame("Frame", nil, f)
     leftRail:SetPoint("TOPLEFT", f, "TOPLEFT", 0, -HDR_H)
     leftRail:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 0, DOCK_H)
-    leftRail:SetWidth(RAIL_W)
+    leftRail:SetWidth(GetActiveRailWidth())
     leftRail:SetFrameLevel((f:GetFrameLevel() or 1) + 5)
     if leftRail.SetClipsChildren then leftRail:SetClipsChildren(false) end
     leftRail:Show()
@@ -5971,39 +7822,23 @@ function addonTable.CreateMainConfigUI()
     leftRail.divider:SetWidth(1)
 
     do
-    local DEFAULT_MODULE_KEYS = { "marker", "group", "prep", "talent", "cursor", "vault", "dialogue", "bags", "mail", "chat", "load", "fps", "zoom" }
+    local DEFAULT_MODULE_KEYS = { "prep", "talent", "marker", "cursor", "group", "chat", "mail", "bags", "vault", "dialogue", "load", "fps", "zoom" }
     UI.DEFAULT_MODULE_KEYS = DEFAULT_MODULE_KEYS
 
     function UI.IsUsingCustomRailOrder()
-        local gTbl = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or {}
-        local saved = gTbl.moduleOrder
-                   or (_G.DynamicSuiteDB and _G.DynamicSuiteDB.global and _G.DynamicSuiteDB.global.moduleOrder)
-                   or (DynamicLoadDB and DynamicLoadDB.moduleOrder)
-        return (type(saved) == "table" and #saved > 0)
+        return false
     end
 
     function UI.GetOrderedModuleList()
-        local gTbl = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or {}
-        local saved = gTbl.moduleOrder
-                   or (_G.DynamicSuiteDB and _G.DynamicSuiteDB.global and _G.DynamicSuiteDB.global.moduleOrder)
-                   or (DynamicLoadDB and DynamicLoadDB.moduleOrder)
         local list = {}
         local seen = {}
 
-        if type(saved) == "table" and #saved > 0 then
-            for _, key in ipairs(saved) do
-                if not seen[key] then
-                    for _, m in ipairs(addonTable.SUITE_MODULE_LIST or {}) do
-                        if m.key == key or m.id == key or m.addonName == key then
-                            local mKey = m.key or m.id
-                            if not seen[mKey] then
-                                seen[key] = true
-                                seen[mKey] = true
-                                if m.addonName then seen[m.addonName] = true end
-                                table.insert(list, mKey)
-                            end
-                            break
-                        end
+        if type(addonTable.SUITE_RAIL_CATEGORIES) == "table" then
+            for _, catDef in ipairs(addonTable.SUITE_RAIL_CATEGORIES) do
+                for _, key in ipairs(catDef.modules or {}) do
+                    if not seen[key] then
+                        seen[key] = true
+                        table.insert(list, key)
                     end
                 end
             end
@@ -6038,81 +7873,13 @@ function addonTable.CreateMainConfigUI()
         return result
     end
 
-    function UI.MoveRailModule(targetKey, delta)
-        if not targetKey then return end
-        local ordered = UI.GetOrderedModuleList()
-        local curIdx = nil
-        for i, m in ipairs(ordered) do
-            if m.key == targetKey or m.id == targetKey or m.addonName == targetKey then
-                curIdx = i
-                break
-            end
-        end
-        if not curIdx then return end
-        local newIdx = curIdx + delta
-        newIdx = math.max(1, math.min(#ordered, newIdx))
-        if newIdx == curIdx then return end
-
-        local item = table.remove(ordered, curIdx)
-        table.insert(ordered, newIdx, item)
-
-        local newKeys = {}
-        for _, m in ipairs(ordered) do
-            table.insert(newKeys, m.key or m.id)
-        end
-
-        local gTbl = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or {}
-        gTbl.moduleOrder = newKeys
-        if DynamicLoadDB then DynamicLoadDB.moduleOrder = newKeys end
-        if _G.DynamicSuiteDB then
-            _G.DynamicSuiteDB.global = _G.DynamicSuiteDB.global or {}
-            _G.DynamicSuiteDB.global.moduleOrder = newKeys
-        end
-
-        if mainFrame and mainFrame.RefreshLeftRailLayout then
-            mainFrame.RefreshLeftRailLayout()
-        end
-    end
-
-    function UI.SwapRailModules(key1, key2)
-        if not key1 or not key2 or key1 == key2 then return end
-        local ordered = UI.GetOrderedModuleList()
-        local idx1, idx2 = nil, nil
-        for i, m in ipairs(ordered) do
-            if m.key == key1 or m.id == key1 or m.addonName == key1 then idx1 = i end
-            if m.key == key2 or m.id == key2 or m.addonName == key2 then idx2 = i end
-        end
-        if idx1 and idx2 then
-            local temp = ordered[idx1]
-            ordered[idx1] = ordered[idx2]
-            ordered[idx2] = temp
-
-            local newKeys = {}
-            for _, m in ipairs(ordered) do
-                table.insert(newKeys, m.key or m.id)
-            end
-            local gTbl = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or {}
-            gTbl.moduleOrder = newKeys
-            if DynamicLoadDB then DynamicLoadDB.moduleOrder = newKeys end
-            if _G.DynamicSuiteDB then
-                _G.DynamicSuiteDB.global = _G.DynamicSuiteDB.global or {}
-                _G.DynamicSuiteDB.global.moduleOrder = newKeys
-            end
-
-            if mainFrame and mainFrame.RefreshLeftRailLayout then
-                mainFrame.RefreshLeftRailLayout()
-            end
-        end
-    end
-
-    local railSwapArmedKey = nil
     local railModuleCardsByKey = {}
 
-    -- Top-of-Rail Global Smart Search Input (184x24px Obsidian Search Bar)
+    -- Legacy top-of-rail wrap hidden (replaced by unified workspace inline filter bar)
     local railSearchWrap = CreateFrame("Frame", nil, leftRail)
-    railSearchWrap:SetSize(RAIL_W - 20, 24)
-    railSearchWrap:SetPoint("TOPLEFT", leftRail, "TOPLEFT", 10, -8)
-    railSearchWrap:Show()
+    railSearchWrap:SetSize(RAIL_W - 20, 1)
+    railSearchWrap:SetPoint("TOPLEFT", leftRail, "TOPLEFT", 10, -2)
+    railSearchWrap:Hide()
     railSearchWrap.bg = UI.SolidTex(railSearchWrap, "BACKGROUND", 2, 0.031, 0.039, 0.055, 0.98)
     railSearchWrap.bg:SetAllPoints()
     UI.CreatePixelBorder(railSearchWrap, 0.165, 0.192, 0.259, 0.95, 3)
@@ -6132,241 +7899,23 @@ function addonTable.CreateMainConfigUI()
     railSearchBox:SetAutoFocus(false)
     UI.SetFont(railSearchBox, 10, "", 1, 1, 1, 0.96)
     railSearchBox:SetText("")
-    f.railSearchBox = railSearchBox
-
-    local railSearchPlaceholder = railSearchWrap:CreateFontString(nil, "OVERLAY")
-    railSearchPlaceholder:SetPoint("LEFT", railSearchIcon, "RIGHT", 5, 0)
-    railSearchPlaceholder:SetPoint("RIGHT", railSearchWrap, "RIGHT", -20, 0)
-    railSearchPlaceholder:SetJustifyH("LEFT")
-    railSearchPlaceholder:SetWordWrap(false)
-    UI.SetFont(railSearchPlaceholder, 10, "", 0.45, 0.50, 0.58, 0.95)
-    railSearchPlaceholder:SetText("Search all features...")
-    f.railSearchPlaceholder = railSearchPlaceholder
-
-    local railSearchClearBtn = CreateFrame("Button", nil, railSearchWrap)
-    railSearchClearBtn:SetSize(16, 16)
-    railSearchClearBtn:SetPoint("RIGHT", railSearchWrap, "RIGHT", -3, 0)
-    local railSearchClearTxt = railSearchClearBtn:CreateFontString(nil, "OVERLAY")
-    railSearchClearTxt:SetPoint("CENTER", 0, 0)
-    UI.SetFont(railSearchClearTxt, 10, "", 0.62, 0.68, 0.78, 0.95)
-    railSearchClearTxt:SetText("X")
-    railSearchClearBtn.txt = railSearchClearTxt
-    railSearchClearBtn:Hide()
-    f.railSearchClearBtn = railSearchClearBtn
-
-    local function UpdateRailSearchBoxVisual()
-        local txt = railSearchBox:GetText() or ""
-        local hasText = (txt ~= "")
-        local isFocused = railSearchBox:HasFocus()
-        local isSearchActive = (activeWorkspaceView == "SEARCH_VIEW")
-        railSearchPlaceholder:SetShown((not hasText) and (not isFocused))
-        railSearchClearBtn:SetShown(hasText or isSearchActive)
-        local ar, ag, ab = UI.GetActiveAccentColor()
-        if isFocused or isSearchActive then
-            railSearchWrap.dsBorder:SetColor(ar, ag, ab, 0.95)
-            railSearchIcon:SetVertexColor(ar, ag, ab, 1.0)
-        else
-            railSearchWrap.dsBorder:SetColor(0.165, 0.192, 0.259, 0.95)
-            railSearchIcon:SetVertexColor(0.62, 0.68, 0.78, 0.92)
-        end
-    end
-    f.UpdateRailSearchBoxVisual = UpdateRailSearchBoxVisual
-
-    local function ExitSearchViewToPrevious()
-        railSearchBox:SetText("")
-        railSearchBox:ClearFocus()
-        if activeWorkspaceView == "SEARCH_VIEW" then
-            local prevView = f.preSearchWorkspaceView or "DYNAMICLOAD"
-            local prevPeer = f.preSearchPeerModuleKey
-            if (prevView == "PEER_HOST" or prevView == "PEER_MODULE") and prevPeer then
-                addonTable.OpenPeerModule(prevPeer)
-            else
-                addonTable.OpenWorkspaceView(prevView)
-            end
-        end
-        UpdateRailSearchBoxVisual()
-        if f.RefreshLeftRailLayout then
-            f.RefreshLeftRailLayout()
-        end
-    end
-    f.ExitSearchViewToPrevious = ExitSearchViewToPrevious
-
-    railSearchClearBtn:SetScript("OnEnter", function(selfBtn)
-        selfBtn.txt:SetTextColor(1, 0.42, 0.42, 1)
-        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
-        GameTooltip:SetText("Clear Search & Return", 1, 1, 1)
-        GameTooltip:AddLine("Clears your search filter and returns to the previous module workspace.", 0.82, 0.86, 0.92, true)
-        GameTooltip:Show()
-    end)
-    railSearchClearBtn:SetScript("OnLeave", function(selfBtn)
-        selfBtn.txt:SetTextColor(0.62, 0.68, 0.78, 0.95)
-        GameTooltip:Hide()
-    end)
-    railSearchClearBtn:SetScript("OnClick", function()
-        ExitSearchViewToPrevious()
-    end)
-
-    railSearchBox:SetScript("OnEditFocusGained", function()
-        if activeWorkspaceView ~= "SEARCH_VIEW" then
-            f.preSearchWorkspaceView = activeWorkspaceView
-            f.preSearchPeerModuleKey = selectedPeerModuleKey
-            addonTable.OpenWorkspaceView("SEARCH_VIEW")
-        elseif f.searchView and f.searchView.Refresh then
-            f.searchView.Refresh()
-        end
-        UpdateRailSearchBoxVisual()
-    end)
-    railSearchBox:SetScript("OnEditFocusLost", function()
-        UpdateRailSearchBoxVisual()
-    end)
-    railSearchBox:SetScript("OnTextChanged", function(_, userInput)
-        UpdateRailSearchBoxVisual()
-        if f.RefreshLeftRailLayout then
-            f.RefreshLeftRailLayout()
-        end
-        if not userInput then return end
-        if activeWorkspaceView ~= "SEARCH_VIEW" then
-            f.preSearchWorkspaceView = activeWorkspaceView
-            f.preSearchPeerModuleKey = selectedPeerModuleKey
-            addonTable.OpenWorkspaceView("SEARCH_VIEW")
-        elseif f.searchView and f.searchView.Refresh then
-            f.searchView.Refresh()
-        end
-    end)
-    railSearchBox:SetScript("OnEnterPressed", function(selfBox)
-        selfBox:ClearFocus()
-        if f.searchView and f.searchView.TriggerTopResult then
-            f.searchView.TriggerTopResult()
-        end
-    end)
-    railSearchBox:SetScript("OnEscapePressed", function(selfBox)
-        local curTxt = selfBox:GetText() or ""
-        if curTxt ~= "" then
-            selfBox:SetText("")
-            UpdateRailSearchBoxVisual()
-            if f.RefreshLeftRailLayout then
-                f.RefreshLeftRailLayout()
-            end
-            if f.searchView and f.searchView.Refresh then
-                f.searchView.Refresh()
-            end
-        else
-            ExitSearchViewToPrevious()
-        end
-    end)
 
     local modSectionHdr = leftRail:CreateFontString(nil, "OVERLAY")
-    modSectionHdr:SetPoint("TOPLEFT", leftRail, "TOPLEFT", 14, -38)
-    UI.SetFont(modSectionHdr, 10, "", UI.COLORS.TEXT_DIM.r, UI.COLORS.TEXT_DIM.g, UI.COLORS.TEXT_DIM.b, 0.90)
-    modSectionHdr:SetText("DYNAMIC MODULES")
+    modSectionHdr:SetPoint("TOPLEFT", leftRail, "TOPLEFT", 10, -9)
+    modSectionHdr:SetPoint("RIGHT", leftRail, "RIGHT", -10, 0)
+    modSectionHdr:SetJustifyH("LEFT")
+    modSectionHdr:SetWordWrap(false)
+    UI.SetFont(modSectionHdr, 9.5, "", UI.COLORS.TEXT_DIM.r, UI.COLORS.TEXT_DIM.g, UI.COLORS.TEXT_DIM.b, 0.90)
+    modSectionHdr:SetText("MODULES")
     modSectionHdr:Show()
     f.modSectionHdr = modSectionHdr
 
-    local resetSortBtn = CreateFrame("Button", nil, leftRail)
-    resetSortBtn:SetSize(68, 18)
-    resetSortBtn:SetPoint("TOPRIGHT", leftRail, "TOPRIGHT", -10, -35)
-    f.resetSortBtn = resetSortBtn
-    resetSortBtn.bg = UI.SolidTex(resetSortBtn, "BACKGROUND", 1, 0.08, 0.09, 0.12, 0.70)
-    resetSortBtn.bg:SetAllPoints()
-    UI.CreatePixelBorder(resetSortBtn, 1, 1, 1, 0.14, 2)
-    local resetSortTxt = resetSortBtn:CreateFontString(nil, "OVERLAY")
-    UI.SetFont(resetSortTxt, 9, "", 0.65, 0.70, 0.78, 0.90)
-    resetSortTxt:SetPoint("CENTER", 0, 0)
-    resetSortTxt:SetText("Reset Sort")
-    local function RefreshResetSortVisual()
-        local isCustom = UI.IsUsingCustomRailOrder and UI.IsUsingCustomRailOrder()
-        resetSortBtn._isCustomSort = (isCustom == true)
-        if isCustom then
-            local ar, ag, ab = UI.GetActiveAccentColor()
-            resetSortBtn.bg:SetColorTexture(ar, ag, ab, 0.16)
-            resetSortBtn.dsBorder:SetColor(ar, ag, ab, 0.72)
-            resetSortTxt:SetTextColor(1, 1, 1, 0.96)
-        else
-            resetSortBtn.bg:SetColorTexture(0.08, 0.09, 0.12, 0.70)
-            resetSortBtn.dsBorder:SetColor(1, 1, 1, 0.14)
-            resetSortTxt:SetTextColor(0.65, 0.70, 0.78, 0.90)
-        end
-    end
-    resetSortBtn.RefreshVisual = RefreshResetSortVisual
-    resetSortBtn:SetScript("OnEnter", function(selfBtn)
-        local ar, ag, ab = UI.GetActiveAccentColor()
-        local isCustom = UI.IsUsingCustomRailOrder and UI.IsUsingCustomRailOrder()
-        selfBtn.bg:SetColorTexture(ar, ag, ab, isCustom and 0.28 or 0.20)
-        selfBtn.dsBorder:SetColor(ar, ag, ab, isCustom and 0.98 or 0.85)
-        resetSortTxt:SetTextColor(1, 1, 1, 1)
-        GameTooltip:SetOwner(selfBtn, "ANCHOR_TOP")
-        GameTooltip:SetText("Reset Module Sort", 1, 1, 1)
-        if isCustom then
-            GameTooltip:AddLine("Custom flat-sort order is currently active.", ar, ag, ab, true)
-            GameTooltip:AddLine("Click to switch your custom-ordered rail back to the 4/3/3/3 collapsible categories (Combat & Raid, Social & Group, Character & Loot, System & View).", 0.82, 0.86, 0.92, true)
-        else
-            GameTooltip:AddLine("Click to switch a custom-ordered rail back to the 4/3/3/3 collapsible categories (Combat & Raid, Social & Group, Character & Loot, System & View).", 0.82, 0.86, 0.92, true)
-            GameTooltip:AddLine("Currently using the default 4/3/3/3 collapsible categories.", 0.58, 0.64, 0.72, true)
-        end
-        GameTooltip:Show()
-    end)
-    resetSortBtn:SetScript("OnLeave", function()
-        RefreshResetSortVisual()
-        GameTooltip:Hide()
-    end)
-    resetSortBtn:SetScript("OnClick", function()
-        local gTbl = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or {}
-        gTbl.moduleOrder = nil
-        if DynamicLoadDB then DynamicLoadDB.moduleOrder = nil end
-        if _G.DynamicSuiteDB and _G.DynamicSuiteDB.global then _G.DynamicSuiteDB.global.moduleOrder = nil end
-        railSwapArmedKey = nil
-        if f.RefreshLeftRailLayout then
-            f.RefreshLeftRailLayout()
-        end
-    end)
-
     local railStudioBtns = {}
-    local railDragGhost = nil
-
-    local function EnsureRailDragGhost()
-        if railDragGhost then return railDragGhost end
-        local g = CreateFrame("Frame", nil, f)
-        g:SetSize(RAIL_W - 20, 35)
-        g:SetFrameStrata("TOOLTIP")
-        g:SetFrameLevel(200)
-        g:SetAlpha(0.88)
-        g.bg = UI.SolidTex(g, "BACKGROUND", 2, 0.06, 0.07, 0.10, 0.96)
-        g.bg:SetAllPoints()
-        local ar, ag, ab = UI.GetActiveAccentColor()
-        UI.CreatePixelBorder(g, ar, ag, ab, 1.0, 3)
-
-        g.leftBar = UI.SolidTex(g, "OVERLAY", 4, ar, ag, ab, 1)
-        g.leftBar:SetPoint("TOPLEFT", g, "TOPLEFT", 0, 0)
-        g.leftBar:SetPoint("BOTTOMLEFT", g, "BOTTOMLEFT", 0, 0)
-        g.leftBar:SetWidth(3)
-
-        local ic = g:CreateTexture(nil, "ARTWORK", nil, 3)
-        ic:SetSize(16, 16)
-        ic:SetPoint("LEFT", g, "LEFT", 8, 0)
-        g.icon = ic
-
-        local t = g:CreateFontString(nil, "OVERLAY")
-        t:SetPoint("TOPLEFT", g, "TOPLEFT", 28, -5)
-        UI.SetFont(t, 11, "", 1, 1, 1, 0.98)
-        g.title = t
-
-        local s = g:CreateFontString(nil, "OVERLAY")
-        s:SetPoint("BOTTOMLEFT", g, "BOTTOMLEFT", 28, 4)
-        s:SetPoint("RIGHT", g, "RIGHT", -8, 0)
-        s:SetJustifyH("LEFT")
-        s:SetWordWrap(false)
-        UI.SetFont(s, 9, "", UI.COLORS.TEXT_DIM.r, UI.COLORS.TEXT_DIM.g, UI.COLORS.TEXT_DIM.b, 0.90)
-        g.sub = s
-
-        g:Hide()
-        railDragGhost = g
-        return g
-    end
 
     local railModuleScroll = CreateFrame("Frame", nil, leftRail)
-    railModuleScroll:SetPoint("TOPLEFT", leftRail, "TOPLEFT", 0, -54)
-    railModuleScroll:SetPoint("BOTTOMRIGHT", leftRail, "BOTTOMRIGHT", 0, 152)
-    railModuleScroll:SetWidth(RAIL_W)
+    railModuleScroll:SetPoint("TOPLEFT", leftRail, "TOPLEFT", 0, -26)
+    railModuleScroll:SetPoint("BOTTOMRIGHT", leftRail, "BOTTOMRIGHT", 0, 130)
+    railModuleScroll:SetWidth(GetActiveRailWidth())
     railModuleScroll:SetFrameLevel((leftRail:GetFrameLevel() or 6) + 2)
     if railModuleScroll.SetClipsChildren then railModuleScroll:SetClipsChildren(true) end
     railModuleScroll:Show()
@@ -6375,7 +7924,7 @@ function addonTable.CreateMainConfigUI()
 
     local railModuleChild = CreateFrame("Frame", nil, railModuleScroll)
     railModuleChild:SetPoint("TOPLEFT", railModuleScroll, "TOPLEFT", 0, 0)
-    railModuleChild:SetSize(RAIL_W, 498)
+    railModuleChild:SetSize(RAIL_W, 420)
     railModuleChild:SetFrameLevel((railModuleScroll:GetFrameLevel() or 8) + 1)
     if railModuleChild.SetClipsChildren then railModuleChild:SetClipsChildren(false) end
     railModuleChild:Show()
@@ -6409,7 +7958,7 @@ function addonTable.CreateMainConfigUI()
         local visH = railModuleScroll:GetHeight() or 0
         if visH <= 10 then
             local fh = (f:GetHeight() or PANEL_H)
-            visH = math.max(120, fh - HDR_H - DOCK_H - 54 - 152)
+            visH = math.max(120, fh - HDR_H - DOCK_H - 26 - 130)
         end
         local totalH = railModuleChild:GetHeight() or 0
         local maxRange = math.max(0, totalH - visH)
@@ -6451,7 +8000,7 @@ function addonTable.CreateMainConfigUI()
     railModuleScroll.SetVerticalScroll = function(_, val)
         local visH = railModuleScroll:GetHeight() or 0
         if visH <= 10 then
-            visH = math.max(120, (f:GetHeight() or PANEL_H) - HDR_H - DOCK_H - 54 - 152)
+            visH = math.max(120, (f:GetHeight() or PANEL_H) - HDR_H - DOCK_H - 26 - 130)
         end
         local maxRange = math.max(0, (railModuleChild:GetHeight() or 0) - visH)
         curRailScroll = math.max(0, math.min(maxRange, tonumber(val) or 0))
@@ -6462,7 +8011,7 @@ function addonTable.CreateMainConfigUI()
     local function StepRailMouseWheel(_, delta)
         local visH = railModuleScroll:GetHeight() or 0
         if visH <= 10 then
-            visH = math.max(120, (f:GetHeight() or PANEL_H) - HDR_H - DOCK_H - 54 - 152)
+            visH = math.max(120, (f:GetHeight() or PANEL_H) - HDR_H - DOCK_H - 26 - 130)
         end
         local maxRange = math.max(0, (railModuleChild:GetHeight() or 0) - visH)
         if maxRange <= 0.5 then
@@ -6596,7 +8145,7 @@ function addonTable.CreateMainConfigUI()
         end
         hdr = CreateFrame("Button", nil, railModuleChild)
         hdr:RegisterForClicks("LeftButtonUp")
-        hdr:SetSize(RAIL_W - 20, 18)
+        hdr:SetSize(RAIL_W - 16, 16)
         hdr._catKey = catKey
         hdr._catLabel = catLabel or ""
         local ar, ag, ab = UI.GetActiveAccentColor()
@@ -6649,11 +8198,18 @@ function addonTable.CreateMainConfigUI()
     end
     f.railCategoryHeaders = railCategoryHeaders
 
+    local function GetRailShortTitle(modInfo, fallbackKey)
+        local raw = (modInfo and (modInfo.shortTitle or modInfo.title or modInfo.name or modInfo.addonName)) or fallbackKey or ""
+        local cleaned = tostring(raw):gsub("^Dynamic", "")
+        if cleaned == "" then cleaned = tostring(raw) end
+        return cleaned
+    end
+
     local function CreateRailModuleCard(idx, modInfo)
         local card = CreateFrame("Button", nil, railModuleChild)
-        card:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-        card:SetSize(RAIL_W - 20, 35)
-        card:SetPoint("TOPLEFT", railModuleChild, "TOPLEFT", 10, -((idx - 1) * 38))
+        card:RegisterForClicks("LeftButtonUp")
+        card:SetSize(RAIL_W - 16, 24)
+        card:SetPoint("TOPLEFT", railModuleChild, "TOPLEFT", 8, -((idx - 1) * 26))
         card.modInfo = modInfo
         card.railIndex = idx
 
@@ -6675,24 +8231,24 @@ function addonTable.CreateMainConfigUI()
         if modInfo.key then railModuleCardsByKey[modInfo.key] = card end
 
         local modIcon = card:CreateTexture(nil, "ARTWORK", nil, 3)
-        modIcon:SetSize(16, 16)
-        modIcon:SetPoint("LEFT", card, "LEFT", 8, 0)
+        modIcon:SetSize(14, 14)
+        modIcon:SetPoint("LEFT", card, "LEFT", 7, 0)
         modIcon:SetTexture(UI.GetModuleIconPath(addonKey, modInfo.icon))
         modIcon:SetVertexColor(0.72, 0.76, 0.84, 0.95)
         card.modIcon = modIcon
 
         local mTitle = card:CreateFontString(nil, "OVERLAY")
-        mTitle:SetPoint("TOPLEFT", card, "TOPLEFT", 28, -5)
+        mTitle:SetPoint("LEFT", card, "LEFT", 25, 0)
         mTitle:SetJustifyH("LEFT")
         mTitle:SetWordWrap(false)
-        UI.SetFont(mTitle, 11, "", 1, 1, 1, 0.96)
-        mTitle:SetText(UI.FormatTwoToneBrand(modInfo.title))
+        UI.SetFont(mTitle, 10.5, "", 1, 1, 1, 0.96)
+        mTitle:SetText(GetRailShortTitle(modInfo, addonKey))
         card.mTitle = mTitle
 
-        -- Prototype Pill Toggle Switch (26x14px track + 10x10px white thumb) on top-right of module card
+        -- Slim Pill Toggle Switch (24x12px track + 8x8px white thumb) vertically centred on right
         local pillSwitch = CreateFrame("Button", nil, card)
-        pillSwitch:SetSize(26, 14)
-        pillSwitch:SetPoint("TOPRIGHT", card, "TOPRIGHT", -8, -4)
+        pillSwitch:SetSize(24, 12)
+        pillSwitch:SetPoint("RIGHT", card, "RIGHT", -6, 0)
         pillSwitch.bg = UI.SolidTex(pillSwitch, "BACKGROUND", 3, 0.078, 0.090, 0.118, 1.0)
         pillSwitch.bg:SetAllPoints()
         UI.CreatePixelBorder(pillSwitch, 1, 1, 1, 0.16, 4)
@@ -6759,97 +8315,19 @@ function addonTable.CreateMainConfigUI()
         mTitle:SetPoint("RIGHT", pillSwitch, "LEFT", -6, 0)
 
         local pillThumb = UI.SolidTex(pillSwitch, "OVERLAY", 5, 1, 1, 1, 0.96)
-        pillThumb:SetSize(10, 10)
+        pillThumb:SetSize(8, 8)
         pillThumb:SetPoint("RIGHT", pillSwitch, "RIGHT", -2, 0)
         card.pillSwitch = pillSwitch
         card.pillThumb = pillThumb
 
         do
-            card:RegisterForDrag("LeftButton")
-
-            local downBtn = CreateFrame("Button", nil, card)
-            downBtn:SetSize(13, 14)
-            downBtn:SetPoint("RIGHT", pillSwitch, "LEFT", -4, 0)
-            downBtn.bg = UI.SolidTex(downBtn, "BACKGROUND", 2, 0.08, 0.09, 0.12, 0.85)
-            downBtn.bg:SetAllPoints()
-            UI.CreatePixelBorder(downBtn, 1, 1, 1, 0.18, 2)
-            local downIcon = downBtn:CreateTexture(nil, "OVERLAY")
-            downIcon:SetSize(8, 8)
-            downIcon:SetPoint("CENTER", 0, 0)
-            downIcon:SetTexture("Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_chevron_down.tga")
-            downIcon:SetVertexColor(0.72, 0.76, 0.84, 0.90)
-            UI.DisablePixelSnap(downIcon)
-            downBtn.icon = downIcon
-            local downTxt = downBtn:CreateFontString(nil, "OVERLAY")
-            UI.SetFont(downTxt, 8, "", 0.72, 0.76, 0.84, 0.90)
-            downTxt:SetPoint("CENTER", 0, 0)
-            downTxt:SetText("v")
-            downTxt:Hide()
-            downBtn.txt = downTxt
-            downBtn:Hide()
-
-            local upBtn = CreateFrame("Button", nil, card)
-            upBtn:SetSize(13, 14)
-            upBtn:SetPoint("RIGHT", downBtn, "LEFT", -2, 0)
-            upBtn.bg = UI.SolidTex(upBtn, "BACKGROUND", 2, 0.08, 0.09, 0.12, 0.85)
-            upBtn.bg:SetAllPoints()
-            UI.CreatePixelBorder(upBtn, 1, 1, 1, 0.18, 2)
-            local upIcon = upBtn:CreateTexture(nil, "OVERLAY")
-            upIcon:SetSize(8, 8)
-            upIcon:SetPoint("CENTER", 0, 0)
-            upIcon:SetTexture("Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_chevron_up.tga")
-            upIcon:SetVertexColor(0.72, 0.76, 0.84, 0.90)
-            UI.DisablePixelSnap(upIcon)
-            upBtn.icon = upIcon
-            local upTxt = upBtn:CreateFontString(nil, "OVERLAY")
-            UI.SetFont(upTxt, 8, "", 0.72, 0.76, 0.84, 0.90)
-            upTxt:SetPoint("CENTER", 0, 0)
-            upTxt:SetText("^")
-            upTxt:Hide()
-            upBtn.txt = upTxt
-            upBtn:Hide()
-
-            local function HookNudgeBtn(btn, delta, label)
-                btn:SetScript("OnEnter", function(b)
-                    local r, g, bl = UI.GetActiveAccentColor()
-                    b.bg:SetColorTexture(r, g, bl, 0.25)
-                    b.dsBorder:SetColor(r, g, bl, 0.90)
-                    if b.icon then b.icon:SetVertexColor(1, 1, 1, 1) end
-                    if b.txt then b.txt:SetTextColor(1, 1, 1, 1) end
-                    GameTooltip:SetOwner(b, "ANCHOR_TOP")
-                    GameTooltip:SetText(label, 1, 1, 1)
-                    GameTooltip:Show()
-                end)
-                btn:SetScript("OnLeave", function(b)
-                    b.bg:SetColorTexture(0.08, 0.09, 0.12, 0.85)
-                    b.dsBorder:SetColor(1, 1, 1, 0.18)
-                    if b.icon then b.icon:SetVertexColor(0.72, 0.76, 0.84, 0.90) end
-                    if b.txt then b.txt:SetTextColor(0.72, 0.76, 0.84, 0.90) end
-                    GameTooltip:Hide()
-                end)
-                btn:SetScript("OnClick", function()
-                    UI.MoveRailModule(shortKey, delta)
-                end)
-            end
-            HookNudgeBtn(upBtn, -1, "Move Up")
-            HookNudgeBtn(downBtn, 1, "Move Down")
-            card.upBtn = upBtn
-            card.downBtn = downBtn
-
-            local function UpdateTopLineRightAnchor(leftControl, gapX)
+            local function UpdateTopLineRightAnchor()
                 mTitle:ClearAllPoints()
-                mTitle:SetPoint("TOPLEFT", card, "TOPLEFT", 28, -5)
-                if leftControl then
-                    if card.yieldBadge then card.yieldBadge:Hide() end
-                    if card.searchMatchBadge then card.searchMatchBadge:Hide() end
-                    if card.newPill then card.newPill:Hide() end
-                    mTitle:SetPoint("RIGHT", leftControl, "LEFT", gapX or -4, 0)
-                    return
-                end
+                mTitle:SetPoint("LEFT", card, "LEFT", 25, 0)
                 local anchorRight = pillSwitch
                 local rightGap = -6
 
-                if card.yieldBadge and card._isYielding and not card._isArmedSwap then
+                if card.yieldBadge and card._isYielding then
                     card.yieldBadge:ClearAllPoints()
                     card.yieldBadge:SetPoint("RIGHT", anchorRight, "LEFT", -4, 0)
                     card.yieldBadge:Show()
@@ -6860,7 +8338,7 @@ function addonTable.CreateMainConfigUI()
                 end
 
                 local matchCount = tonumber(card._searchMatchCount) or 0
-                if card.searchMatchBadge and matchCount > 0 and not card._isArmedSwap then
+                if card.searchMatchBadge and matchCount > 0 then
                     local txt = (matchCount > 9) and "9+" or tostring(matchCount)
                     card.searchMatchBadge.label:SetText(txt)
                     card.searchMatchBadge:SetWidth((#txt >= 2) and 22 or 16)
@@ -6873,7 +8351,7 @@ function addonTable.CreateMainConfigUI()
                     card.searchMatchBadge:Hide()
                 end
 
-                if card.newPill and card._hasUnseenNewBadge and not card._isArmedSwap and matchCount == 0 and not card._isYielding then
+                if card.newPill and card._hasUnseenNewBadge and matchCount == 0 and not card._isYielding then
                     card.newPill:ClearAllPoints()
                     card.newPill:SetPoint("RIGHT", anchorRight, "LEFT", -4, 0)
                     card.newPill:Show()
@@ -6887,172 +8365,26 @@ function addonTable.CreateMainConfigUI()
             end
             card.UpdateTopLineRightAnchor = UpdateTopLineRightAnchor
 
-            local function UpdateNudgeVisibility()
-                if card._isDragging or (not card:IsMouseOver() and not (card.upBtn and card.upBtn:IsMouseOver()) and not (card.downBtn and card.downBtn:IsMouseOver())) then
-                    if card.upBtn then card.upBtn:Hide() end
-                    if card.downBtn then card.downBtn:Hide() end
-                    UpdateTopLineRightAnchor(nil)
-                else
-                    if card.newPill then card.newPill:Hide() end
-                    local totalCount = #railModuleCards > 0 and #railModuleCards or 12
-                    local rIdx = card.railIndex or 1
-                    local showUp = (rIdx > 1)
-                    local showDown = (rIdx < totalCount)
-
-                    if showUp and showDown then
-                        downBtn:ClearAllPoints()
-                        downBtn:SetPoint("RIGHT", pillSwitch, "LEFT", -4, 0)
-                        downBtn:Show()
-                        upBtn:ClearAllPoints()
-                        upBtn:SetPoint("RIGHT", downBtn, "LEFT", -2, 0)
-                        upBtn:Show()
-                        UpdateTopLineRightAnchor(upBtn, -4)
-                    elseif showDown then
-                        upBtn:Hide()
-                        downBtn:ClearAllPoints()
-                        downBtn:SetPoint("RIGHT", pillSwitch, "LEFT", -4, 0)
-                        downBtn:Show()
-                        UpdateTopLineRightAnchor(downBtn, -4)
-                    elseif showUp then
-                        downBtn:Hide()
-                        upBtn:ClearAllPoints()
-                        upBtn:SetPoint("RIGHT", pillSwitch, "LEFT", -4, 0)
-                        upBtn:Show()
-                        UpdateTopLineRightAnchor(upBtn, -4)
-                    else
-                        upBtn:Hide()
-                        downBtn:Hide()
-                        UpdateTopLineRightAnchor(nil)
+            card:HookScript("OnEnter", function(selfCard)
+                if GameTooltip then
+                    local mi = selfCard.modInfo or modInfo
+                    local ar, ag, ab = UI.GetActiveAccentColor()
+                    GameTooltip:SetOwner(selfCard, "ANCHOR_RIGHT")
+                    GameTooltip:ClearLines()
+                    GameTooltip:SetText(UI.FormatTwoToneBrand((mi and mi.title) or addonKey), 1, 1, 1)
+                    local descLine = (mi and (mi.subtitle or mi.desc)) or ""
+                    if descLine ~= "" then
+                        GameTooltip:AddLine(descLine, 0.84, 0.88, 0.94, true)
                     end
+                    local slashCmd = (mi and mi.slash) or ""
+                    if slashCmd ~= "" then
+                        GameTooltip:AddLine("Slash: " .. slashCmd, ar, ag, ab)
+                    end
+                    GameTooltip:Show()
                 end
-            end
-            card.UpdateNudgeVisibility = UpdateNudgeVisibility
-            card:HookScript("OnEnter", UpdateNudgeVisibility)
+            end)
             card:HookScript("OnLeave", function()
-                C_Timer.After(0.05, UpdateNudgeVisibility)
-            end)
-            upBtn:HookScript("OnLeave", function()
-                C_Timer.After(0.05, UpdateNudgeVisibility)
-            end)
-            downBtn:HookScript("OnLeave", function()
-                C_Timer.After(0.05, UpdateNudgeVisibility)
-            end)
-
-            card:SetScript("OnDragStart", function(self)
-                railSwapArmedKey = nil
-                self._isDragging = true
-                if self.upBtn then self.upBtn:Hide() end
-                if self.downBtn then self.downBtn:Hide() end
-                mTitle:ClearAllPoints()
-                mTitle:SetPoint("TOPLEFT", card, "TOPLEFT", 28, -5)
-                mTitle:SetPoint("RIGHT", pillSwitch, "LEFT", -6, 0)
-                self:SetAlpha(0.30)
-
-                local ghost = EnsureRailDragGhost()
-                local ar, ag, ab = UI.GetActiveAccentColor()
-                if ghost.dsBorder then ghost.dsBorder:SetColor(ar, ag, ab, 1.0) end
-                if ghost.leftBar then ghost.leftBar:SetColorTexture(ar, ag, ab, 1.0) end
-                if ghost.icon then
-                    ghost.icon:SetTexture(UI.GetModuleIconPath(addonKey, modInfo.icon))
-                    ghost.icon:SetVertexColor(ar, ag, ab, 1.0)
-                end
-                if ghost.title then ghost.title:SetText(UI.FormatTwoToneBrand(modInfo.title or addonKey)) end
-                if ghost.sub then ghost.sub:SetText(modInfo.subtitle or modInfo.desc or "") end
-                ghost:Show()
-
-                leftRail:SetScript("OnUpdate", function()
-                    if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
-                        if self:GetScript("OnDragStop") then
-                            self:GetScript("OnDragStop")(self)
-                        end
-                        return
-                    end
-                    local scale = f:GetEffectiveScale() or 1
-                    if scale <= 0 then scale = 1 end
-                    local curX, curY = GetCursorPosition()
-                    local lx = (curX or 0) / scale
-                    local ly = (curY or 0) / scale
-
-                    ghost:ClearAllPoints()
-                    ghost:SetPoint("CENTER", UIParent, "BOTTOMLEFT", lx, ly)
-
-                    local railTop = leftRail:GetTop()
-                    if railTop then
-                        local ordered = UI.GetOrderedModuleList()
-                        local scrollTop = (railModuleScroll and railModuleScroll:GetTop()) or (railTop - 54)
-                        local scrollOff = (railModuleScroll and railModuleScroll:GetVerticalScroll()) or 0
-                        local cursorRelY = scrollTop - ly + scrollOff
-                        local targetSlot = nil
-                        for i, rc in ipairs(railModuleCards) do
-                            local cTop = rc._railY or ((i - 1) * 38)
-                            if cursorRelY < (cTop + 19) then
-                                targetSlot = i
-                                break
-                            end
-                        end
-                        if not targetSlot then
-                            targetSlot = #ordered
-                        end
-                        targetSlot = math.max(1, math.min(#ordered, targetSlot))
-                        if targetSlot ~= self.railIndex then
-                            local curIdx = nil
-                            for i, m in ipairs(ordered) do
-                                if m.key == shortKey or m.id == shortKey or m.addonName == addonKey then
-                                    curIdx = i
-                                    break
-                                end
-                            end
-                            if curIdx and curIdx ~= targetSlot then
-                                local item = table.remove(ordered, curIdx)
-                                table.insert(ordered, targetSlot, item)
-                                local newKeys = {}
-                                for _, m in ipairs(ordered) do
-                                    table.insert(newKeys, m.key or m.id)
-                                end
-                                local gTbl = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or {}
-                                gTbl.moduleOrder = newKeys
-                                if DynamicLoadDB then DynamicLoadDB.moduleOrder = newKeys end
-                                if _G.DynamicSuiteDB then
-                                    _G.DynamicSuiteDB.global = _G.DynamicSuiteDB.global or {}
-                                    _G.DynamicSuiteDB.global.moduleOrder = newKeys
-                                end
-                                self.railIndex = targetSlot
-                                if f.RefreshLeftRailLayout then
-                                    f.RefreshLeftRailLayout()
-                                end
-                            end
-                        end
-                    end
-                end)
-            end)
-
-            card:SetScript("OnDragStop", function(self)
-                leftRail:SetScript("OnUpdate", nil)
-                if railDragGhost then railDragGhost:Hide() end
-                if self._isDragging then
-                    self._isDragging = false
-                    if PlaySound and SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPTION then
-                        pcall(PlaySound, SOUNDKIT.IG_MAINMENU_OPTION)
-                    end
-                end
-                if f.RefreshLeftRailLayout then
-                    f.RefreshLeftRailLayout()
-                end
-                if self.UpdateNudgeVisibility then
-                    self.UpdateNudgeVisibility()
-                end
-            end)
-            card:SetScript("OnHide", function(self)
-                if self._isDragging then
-                    self._isDragging = false
-                    leftRail:SetScript("OnUpdate", nil)
-                    if railDragGhost then railDragGhost:Hide() end
-                    self:SetAlpha(1.0)
-                end
-            end)
-            leftRail:SetScript("OnHide", function(self)
-                self:SetScript("OnUpdate", nil)
-                if railDragGhost then railDragGhost:Hide() end
+                if GameTooltip then GameTooltip:Hide() end
             end)
         end
 
@@ -7141,49 +8473,20 @@ function addonTable.CreateMainConfigUI()
             end
         end)
 
-        -- Bottom line: Left-aligned subtitle + Right-aligned slash command (without parentheses)
-        local mSlash = card:CreateFontString(nil, "OVERLAY")
-        mSlash:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -8, 4)
-        UI.SetFont(mSlash, 9, "", 0.48, 0.53, 0.60, 0.90)
-        mSlash:SetText(modInfo.slash)
+        -- Hidden on single-line slim rail cards (shown in hover tooltip instead)
+        local mSlash = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        UI.SetFont(mSlash, 9, "", 0.52, 0.58, 0.66, 0.90)
+        mSlash:SetText(modInfo.slash or "")
+        mSlash:Hide()
         card.mSlash = mSlash
 
-        local mSub = card:CreateFontString(nil, "OVERLAY")
-        mSub:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 28, 4)
-        mSub:SetPoint("RIGHT", mSlash, "LEFT", -6, 0)
-        mSub:SetJustifyH("LEFT")
-        mSub:SetWordWrap(false)
-        UI.SetFont(mSub, 9, "", UI.COLORS.TEXT_DIM.r, UI.COLORS.TEXT_DIM.g, UI.COLORS.TEXT_DIM.b, 0.85)
-        mSub:SetText(modInfo.subtitle or modInfo.desc)
+        local mSub = card:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        UI.SetFont(mSub, 9, "", 0.58, 0.64, 0.74, 0.90)
+        mSub:SetText(modInfo.subtitle or modInfo.desc or "")
+        mSub:Hide()
         card.mSub = mSub
 
-        card:SetScript("OnClick", function(self, button)
-            if button == "RightButton" then
-                if not railSwapArmedKey then
-                    railSwapArmedKey = shortKey
-                elseif railSwapArmedKey == shortKey or railSwapArmedKey == addonKey then
-                    railSwapArmedKey = nil
-                else
-                    UI.SwapRailModules(railSwapArmedKey, shortKey)
-                    railSwapArmedKey = nil
-                end
-                if RefreshLeftRailVisuals then RefreshLeftRailVisuals() end
-                return
-            end
-
-            if railSwapArmedKey then
-                if railSwapArmedKey ~= shortKey and railSwapArmedKey ~= addonKey then
-                    UI.SwapRailModules(railSwapArmedKey, shortKey)
-                    railSwapArmedKey = nil
-                    if RefreshLeftRailVisuals then RefreshLeftRailVisuals() end
-                    return
-                else
-                    railSwapArmedKey = nil
-                    if RefreshLeftRailVisuals then RefreshLeftRailVisuals() end
-                    return
-                end
-            end
-
+        card:SetScript("OnClick", function()
             if UI.CloseAllPopups then UI.CloseAllPopups() end
             if addonTable.MarkModuleNewBadgeSeen then
                 addonTable.MarkModuleNewBadgeSeen(shortKey)
@@ -7343,21 +8646,54 @@ function addonTable.CreateMainConfigUI()
     end
 
     local function RefreshLeftRailLayout()
-        if leftRail then leftRail:Show() end
-        if railModuleScroll then railModuleScroll:Show() end
-        if railModuleChild then railModuleChild:Show() end
-        if f.railSearchWrap then f.railSearchWrap:Show() end
-        if f.modSectionHdr then f.modSectionHdr:Show() end
-        if f.resetSortBtn then f.resetSortBtn:Show() end
-        if f.studioSectionHdr then f.studioSectionHdr:Show() end
+        local gCur = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or {}
+        local isRailCol = (gCur.railCollapsed == true)
+        local activeRW = isRailCol and 48 or RAIL_W
+        if leftRail then
+            leftRail:SetWidth(activeRW)
+            leftRail:Show()
+        end
+        if railModuleScroll then
+            railModuleScroll:SetWidth(activeRW)
+            railModuleScroll:ClearAllPoints()
+            railModuleScroll:SetPoint("TOPLEFT", leftRail, "TOPLEFT", 0, isRailCol and -8 or -26)
+            railModuleScroll:SetPoint("BOTTOMRIGHT", leftRail, "BOTTOMRIGHT", 0, isRailCol and 112 or 130)
+            railModuleScroll:Show()
+        end
+        if railModuleChild then
+            railModuleChild:SetWidth(activeRW)
+            railModuleChild:Show()
+        end
+        if f.railSearchWrap then f.railSearchWrap:Hide() end
+        if f.modSectionHdr then f.modSectionHdr:SetShown(not isRailCol) end
+        if f.studioSectionHdr then f.studioSectionHdr:SetShown(not isRailCol) end
         if f.railStudioBtns then
             for _, sBtn in ipairs(f.railStudioBtns) do
-                if sBtn and sBtn.Show then sBtn:Show() end
+                if sBtn and sBtn.SetShown then
+                    local isPairBtn = (sBtn == f.railChangelogBtn or sBtn.viewKey == "SUPPORT_VIEW")
+                    sBtn:SetShown((not isRailCol) or (not isPairBtn))
+                    if sBtn:IsShown() then
+                        sBtn:SetWidth(isRailCol and 32 or (isPairBtn and ((sBtn == f.railChangelogBtn) and 84 or 80) or (RAIL_W - 16)))
+                        if sBtn.label then sBtn.label:SetShown(not isRailCol) end
+                        if sBtn.subLabel then sBtn.subLabel:Hide() end
+                        if sBtn.iconTex then
+                            sBtn.iconTex:ClearAllPoints()
+                            if isRailCol then
+                                sBtn.iconTex:SetPoint("CENTER", sBtn, "CENTER", 0, 0)
+                            elseif sBtn == f.railChangelogBtn then
+                                sBtn.iconTex:SetPoint("LEFT", sBtn, "LEFT", 5, 0)
+                            elseif sBtn.viewKey == "SUPPORT_VIEW" then
+                                sBtn.iconTex:SetPoint("LEFT", sBtn, "LEFT", 6, 0)
+                            else
+                                sBtn.iconTex:SetPoint("LEFT", sBtn, "LEFT", 7, 0)
+                            end
+                        end
+                    end
+                end
             end
         end
 
         local ordered = UI.GetOrderedModuleList()
-        local isCustom = UI.IsUsingCustomRailOrder and UI.IsUsingCustomRailOrder()
         wipe(railModuleCards)
 
         for _, hdr in pairs(railCategoryHeaders) do
@@ -7370,9 +8706,10 @@ function addonTable.CreateMainConfigUI()
             end
         end
 
-        local rawSearch = (railSearchBox and railSearchBox.GetText and railSearchBox:GetText()) or ""
+        local activeSearchWidget = f.railSearchBox or railSearchBox
+        local rawSearch = (activeSearchWidget and activeSearchWidget.GetText and activeSearchWidget:GetText()) or ""
         local searchQuery = tostring(rawSearch):lower():gsub("^%s+", ""):gsub("%s+$", "")
-        local isSearching = (searchQuery ~= "")
+        local isSearching = (searchQuery ~= "") and (f.workspaceSearchScope ~= "MODULE" or activeWorkspaceView == "SEARCH_VIEW")
         local searchCounts = {}
         if isSearching and addonTable.QuerySearchMatches then
             local _, counts = addonTable.QuerySearchMatches(searchQuery)
@@ -7399,7 +8736,7 @@ function addonTable.CreateMainConfigUI()
         end
 
         local curY = 0
-        if not isCustom and type(addonTable.SUITE_RAIL_CATEGORIES) == "table" and #addonTable.SUITE_RAIL_CATEGORIES > 0 then
+        if type(addonTable.SUITE_RAIL_CATEGORIES) == "table" and #addonTable.SUITE_RAIL_CATEGORIES > 0 then
             local modByKey = {}
             for _, modInfo in ipairs(ordered) do
                 local aKey = modInfo.addonName or modInfo.name or modInfo.key
@@ -7429,17 +8766,17 @@ function addonTable.CreateMainConfigUI()
                 if #catMods > 0 then
                     visibleCatCount = visibleCatCount + 1
                     if visibleCatCount > 1 then
-                        curY = curY + 4
+                        curY = curY + 3
                     end
                     local isCollapsed = (not isSearching) and IsRailCategoryCollapsed(catDef.key)
                     local hdr = GetOrCreateRailCategoryHeader(catDef.key, catDef.label)
                     hdr:ClearAllPoints()
-                    hdr:SetPoint("TOPLEFT", railModuleChild, "TOPLEFT", 10, -curY)
+                    hdr:SetPoint("TOPLEFT", railModuleChild, "TOPLEFT", 8, -curY)
                     if hdr.chevron then
                         hdr.chevron:SetTexture("Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\" .. (isCollapsed and "icon_chevron_up.tga" or "icon_chevron_down.tga"))
                     end
                     hdr:Show()
-                    curY = curY + 19
+                    curY = curY + 17
 
                     if not isCollapsed then
                         for _, modInfo in ipairs(catMods) do
@@ -7457,15 +8794,15 @@ function addonTable.CreateMainConfigUI()
                                     card.modIcon:SetTexture(UI.GetModuleIconPath(aKey, modInfo.icon))
                                 end
                                 card:ClearAllPoints()
-                                card:SetPoint("TOPLEFT", railModuleChild, "TOPLEFT", 10, -curY)
+                                card:SetPoint("TOPLEFT", railModuleChild, "TOPLEFT", 8, -curY)
                                 card.railIndex = cardIdx
                                 card._railY = curY
                                 card:Show()
-                                if card.UpdateNudgeVisibility then
-                                    card.UpdateNudgeVisibility()
+                                if card.UpdateTopLineRightAnchor then
+                                    card.UpdateTopLineRightAnchor()
                                 end
                                 table.insert(railModuleCards, card)
-                                curY = curY + 38
+                                curY = curY + 26
                             end
                         end
                     end
@@ -7491,47 +8828,16 @@ function addonTable.CreateMainConfigUI()
                                 card.modIcon:SetTexture(UI.GetModuleIconPath(aKey, modInfo.icon))
                             end
                             card:ClearAllPoints()
-                            card:SetPoint("TOPLEFT", railModuleChild, "TOPLEFT", 10, -curY)
+                            card:SetPoint("TOPLEFT", railModuleChild, "TOPLEFT", 8, -curY)
                             card.railIndex = cardIdx
                             card._railY = curY
                             card:Show()
-                            if card.UpdateNudgeVisibility then
-                                card.UpdateNudgeVisibility()
+                            if card.UpdateTopLineRightAnchor then
+                                card.UpdateTopLineRightAnchor()
                             end
                             table.insert(railModuleCards, card)
-                            curY = curY + 38
+                            curY = curY + 26
                         end
-                    end
-                end
-            end
-        else
-            local cardIdx = 0
-            for _, modInfo in ipairs(ordered) do
-                local aKey = modInfo.addonName or modInfo.name or modInfo.key
-                local sKey = modInfo.id or modInfo.key or tostring(aKey):lower():gsub("^dynamic", "")
-                local okMatch, mCnt = DoesModuleMatchSearch(modInfo, sKey)
-                if okMatch then
-                    cardIdx = cardIdx + 1
-                    local card = railModuleCardsByKey[sKey] or railModuleCardsByKey[aKey] or (modInfo.key and railModuleCardsByKey[modInfo.key])
-                    if not card then
-                        card = CreateRailModuleCard(cardIdx, modInfo)
-                    end
-                    if card then
-                        card.modInfo = modInfo
-                        card._searchMatchCount = mCnt or 0
-                        if card.modIcon then
-                            card.modIcon:SetTexture(UI.GetModuleIconPath(aKey, modInfo.icon))
-                        end
-                        card:ClearAllPoints()
-                        card:SetPoint("TOPLEFT", railModuleChild, "TOPLEFT", 10, -curY)
-                        card.railIndex = cardIdx
-                        card._railY = curY
-                        card:Show()
-                        if card.UpdateNudgeVisibility then
-                            card.UpdateNudgeVisibility()
-                        end
-                        table.insert(railModuleCards, card)
-                        curY = curY + 38
                     end
                 end
             end
@@ -7547,10 +8853,13 @@ function addonTable.CreateMainConfigUI()
     mainFrame.RefreshLeftRailLayout = RefreshLeftRailLayout
     RefreshLeftRailLayout()
 
-    -- Bottom Section of Left Suite Rail: SUITE STUDIO & TOOLS (Compact 31px Neutral Obsidian Cards)
+    -- Bottom Section of Left Suite Rail: SUITE STUDIO & TOOLS (Single-Line 24px Neutral Obsidian Rows)
     local studioSectionHdr = leftRail:CreateFontString(nil, "OVERLAY")
-    studioSectionHdr:SetPoint("BOTTOMLEFT", leftRail, "BOTTOMLEFT", 14, 138)
-    UI.SetFont(studioSectionHdr, 10, "", UI.COLORS.TEXT_DIM.r, UI.COLORS.TEXT_DIM.g, UI.COLORS.TEXT_DIM.b, 0.90)
+    studioSectionHdr:SetPoint("BOTTOMLEFT", leftRail, "BOTTOMLEFT", 10, 114)
+    studioSectionHdr:SetPoint("RIGHT", leftRail, "RIGHT", -10, 0)
+    studioSectionHdr:SetJustifyH("LEFT")
+    studioSectionHdr:SetWordWrap(false)
+    UI.SetFont(studioSectionHdr, 9, "", UI.COLORS.TEXT_DIM.r, UI.COLORS.TEXT_DIM.g, UI.COLORS.TEXT_DIM.b, 0.90)
     studioSectionHdr:SetText("SUITE STUDIO & TOOLS")
     studioSectionHdr:Show()
     f.studioSectionHdr = studioSectionHdr
@@ -7558,34 +8867,34 @@ function addonTable.CreateMainConfigUI()
     local studioItems = {
         {
             key = "EDIT_MODE",
-            label = "Edit Mode (HUDs)",
-            sub = "Move & Scale Suite Bars",
+            label = "HUD Edit",
+            sub = "Move and scale all suite HUD bars on screen.",
             slash = "/ds hud",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_grid.tga",
-            yBottom = 102,
+            yBottom = 86,
         },
         {
             key = "THEME_STUDIO",
             label = "Suite Studio",
-            sub = "Theme, Windows & Profiles",
+            sub = "Themes, readability, alert toasts, windows, and profiles.",
             slash = "/ds studio",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_palette.tga",
-            yBottom = 68,
+            yBottom = 59,
         },
         {
             key = "GUIDED_SETUP",
             label = "Guided Setup",
-            sub = "3-Step Quick Start & Conflicts",
+            sub = "3-step quick start and third-party addon conflict scanner.",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_spark.tga",
-            yBottom = 34,
+            yBottom = 32,
             hasConflictBadge = true,
         },
     }
 
     for _, sItem in ipairs(studioItems) do
         local sBtn = CreateFrame("Button", nil, leftRail)
-        sBtn:SetSize(RAIL_W - 20, 31)
-        sBtn:SetPoint("BOTTOMLEFT", leftRail, "BOTTOMLEFT", 10, sItem.yBottom)
+        sBtn:SetSize(RAIL_W - 16, 24)
+        sBtn:SetPoint("BOTTOMLEFT", leftRail, "BOTTOMLEFT", 8, sItem.yBottom)
         sBtn.viewKey = sItem.key
 
         sBtn.bg = UI.SolidTex(sBtn, "BACKGROUND", 2, 0.078, 0.090, 0.122, 0.94)
@@ -7593,52 +8902,31 @@ function addonTable.CreateMainConfigUI()
         UI.CreatePixelBorder(sBtn, 0.141, 0.161, 0.212, 0.95, 3)
 
         local iconTex = sBtn:CreateTexture(nil, "ARTWORK", nil, 3)
-        iconTex:SetSize(14, 14)
-        iconTex:SetPoint("LEFT", sBtn, "LEFT", 8, 0)
+        iconTex:SetSize(13, 13)
+        iconTex:SetPoint("LEFT", sBtn, "LEFT", 7, 0)
         iconTex:SetTexture(sItem.icon)
         iconTex:SetVertexColor(0.72, 0.76, 0.84, 0.95)
         sBtn.iconTex = iconTex
 
-        local sSlash = nil
-        if sItem.slash then
-            sSlash = sBtn:CreateFontString(nil, "OVERLAY")
-            sSlash:SetPoint("TOPRIGHT", sBtn, "TOPRIGHT", -6, -5)
-            UI.SetFont(sSlash, 9, "", 0.48, 0.53, 0.60, 0.90)
-            sSlash:SetText(sItem.slash)
-        end
-
         local sTitle = sBtn:CreateFontString(nil, "OVERLAY")
-        sTitle:SetPoint("TOPLEFT", sBtn, "TOPLEFT", 26, -4)
-        if sSlash then
-            sTitle:SetPoint("RIGHT", sSlash, "LEFT", -4, 0)
-        else
-            sTitle:SetPoint("RIGHT", sBtn, "RIGHT", sItem.hasConflictBadge and -48 or -8, 0)
-        end
+        sTitle:SetPoint("LEFT", iconTex, "RIGHT", 6, 0)
+        sTitle:SetPoint("RIGHT", sBtn, "RIGHT", sItem.hasConflictBadge and -42 or -6, 0)
         sTitle:SetJustifyH("LEFT")
         sTitle:SetWordWrap(false)
-        UI.SetFont(sTitle, 11, "", 0.95, 0.97, 1.0, 1)
+        UI.SetFont(sTitle, 10.5, "", 0.95, 0.97, 1.0, 1)
         sTitle:SetText(sItem.label)
         sBtn.label = sTitle
-
-        local sSub = sBtn:CreateFontString(nil, "OVERLAY")
-        sSub:SetPoint("BOTTOMLEFT", sBtn, "BOTTOMLEFT", 26, 3)
-        sSub:SetPoint("RIGHT", sBtn, "RIGHT", -6, 0)
-        sSub:SetJustifyH("LEFT")
-        sSub:SetWordWrap(false)
-        UI.SetFont(sSub, 9, "", UI.COLORS.TEXT_DIM.r, UI.COLORS.TEXT_DIM.g, UI.COLORS.TEXT_DIM.b, 0.88)
-        sSub:SetText(sItem.sub)
-        sBtn.subLabel = sSub
 
         if sItem.hasConflictBadge then
             -- Subtle 6x6 emerald status pip (#22C55E) when 0 conflicts exist
             local okPip = UI.SolidTex(sBtn, "OVERLAY", 5, 0.133, 0.773, 0.369, 1.0)
             okPip:SetSize(6, 6)
-            okPip:SetPoint("TOPRIGHT", sBtn, "TOPRIGHT", -10, -7)
+            okPip:SetPoint("RIGHT", sBtn, "RIGHT", -8, 0)
             sBtn.okPip = okPip
 
             local badgePill = CreateFrame("Frame", nil, sBtn)
             badgePill:SetSize(34, 14)
-            badgePill:SetPoint("TOPRIGHT", sBtn, "TOPRIGHT", -8, -4)
+            badgePill:SetPoint("RIGHT", sBtn, "RIGHT", -6, 0)
             badgePill.bg = UI.SolidTex(badgePill, "BACKGROUND", 3, UI.COLORS.GOLD.r, UI.COLORS.GOLD.g, UI.COLORS.GOLD.b, 0.20)
             badgePill.bg:SetAllPoints()
             UI.CreatePixelBorder(badgePill, UI.COLORS.GOLD.r, UI.COLORS.GOLD.g, UI.COLORS.GOLD.b, 0.75, 4)
@@ -7653,6 +8941,27 @@ function addonTable.CreateMainConfigUI()
             f.guidedSetupRailBtn = sBtn
         end
 
+        sBtn:SetScript("OnEnter", function(selfBtn)
+            local ar, ag, ab = UI.GetActiveAccentColor()
+            selfBtn.dsBorder:SetColor(ar, ag, ab, 0.92)
+            if selfBtn.iconTex then selfBtn.iconTex:SetVertexColor(ar, ag, ab, 1.0) end
+            if GameTooltip then
+                GameTooltip:SetOwner(selfBtn, "ANCHOR_RIGHT")
+                GameTooltip:ClearLines()
+                GameTooltip:SetText(sItem.label, 1, 1, 1)
+                if sItem.sub and sItem.sub ~= "" then
+                    GameTooltip:AddLine(sItem.sub, 0.84, 0.88, 0.94, true)
+                end
+                if sItem.slash and sItem.slash ~= "" then
+                    GameTooltip:AddLine("Slash: " .. sItem.slash, ar, ag, ab)
+                end
+                GameTooltip:Show()
+            end
+        end)
+        sBtn:SetScript("OnLeave", function()
+            if GameTooltip then GameTooltip:Hide() end
+            if f.RefreshLeftRailVisuals then f.RefreshLeftRailVisuals() end
+        end)
         sBtn:SetScript("OnClick", function()
             if UI.CloseAllPopups then UI.CloseAllPopups() end
             if sItem.key == "EDIT_MODE" and addonTable.EnterHudEditMode then
@@ -7690,12 +8999,12 @@ function addonTable.CreateMainConfigUI()
     end
     f.GetSuiteChangelogSignature = GetSuiteChangelogSignature
 
-    local railChangelogBtn = CreateFlatButton(leftRail, 90, 22, "Changelog", false)
-    railChangelogBtn:SetPoint("BOTTOMLEFT", leftRail, "BOTTOMLEFT", 10, 7)
+    local railChangelogBtn = CreateFlatButton(leftRail, 84, 22, "Changelog", false)
+    railChangelogBtn:SetPoint("BOTTOMLEFT", leftRail, "BOTTOMLEFT", 6, 6)
     railChangelogBtn.viewKey = "CHANGELOG_VIEW"
     local clIcon = railChangelogBtn:CreateTexture(nil, "OVERLAY", nil, 3)
-    clIcon:SetSize(12, 12)
-    clIcon:SetPoint("LEFT", railChangelogBtn, "LEFT", 6, 0)
+    clIcon:SetSize(11, 11)
+    clIcon:SetPoint("LEFT", railChangelogBtn, "LEFT", 5, 0)
     clIcon:SetTexture("Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_changelog.tga")
     clIcon:SetVertexColor(0.72, 0.76, 0.84, 0.95)
     railChangelogBtn.iconTex = clIcon
@@ -7718,8 +9027,9 @@ function addonTable.CreateMainConfigUI()
         GameTooltip:Hide()
     end
 
+    UI.SetFont(railChangelogBtn.label, 9.5, "", 0.88, 0.91, 0.96, 1)
     railChangelogBtn.label:ClearAllPoints()
-    railChangelogBtn.label:SetPoint("LEFT", clIcon, "RIGHT", 4, 0)
+    railChangelogBtn.label:SetPoint("LEFT", clIcon, "RIGHT", 3, 0)
     railChangelogBtn.label:SetPoint("RIGHT", railChangelogBtn, "RIGHT", -3, 0)
     railChangelogBtn.label:SetJustifyH("CENTER")
     railChangelogBtn:SetScript("OnClick", function()
@@ -7739,18 +9049,19 @@ function addonTable.CreateMainConfigUI()
     end)
     table.insert(railStudioBtns, railChangelogBtn)
 
-    local railSupportBtn = CreateFlatButton(leftRail, 88, 22, "Support", false)
-    railSupportBtn:SetPoint("BOTTOMRIGHT", leftRail, "BOTTOMRIGHT", -10, 7)
+    local railSupportBtn = CreateFlatButton(leftRail, 80, 22, "Support", false)
+    railSupportBtn:SetPoint("BOTTOMRIGHT", leftRail, "BOTTOMRIGHT", -6, 6)
     railSupportBtn.viewKey = "SUPPORT_VIEW"
     local supIcon = railSupportBtn:CreateTexture(nil, "OVERLAY", nil, 3)
-    supIcon:SetSize(12, 12)
-    supIcon:SetPoint("LEFT", railSupportBtn, "LEFT", 10, 0)
+    supIcon:SetSize(11, 11)
+    supIcon:SetPoint("LEFT", railSupportBtn, "LEFT", 6, 0)
     supIcon:SetTexture("Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_support.tga")
     supIcon:SetVertexColor(0.72, 0.76, 0.84, 0.95)
     railSupportBtn.iconTex = supIcon
+    UI.SetFont(railSupportBtn.label, 9.5, "", 0.88, 0.91, 0.96, 1)
     railSupportBtn.label:ClearAllPoints()
-    railSupportBtn.label:SetPoint("LEFT", supIcon, "RIGHT", 4, 0)
-    railSupportBtn.label:SetPoint("RIGHT", railSupportBtn, "RIGHT", -4, 0)
+    railSupportBtn.label:SetPoint("LEFT", supIcon, "RIGHT", 3, 0)
+    railSupportBtn.label:SetPoint("RIGHT", railSupportBtn, "RIGHT", -3, 0)
     railSupportBtn.label:SetJustifyH("CENTER")
     railSupportBtn:SetScript("OnClick", function()
         if UI.CloseAllPopups then UI.CloseAllPopups() end
@@ -7806,29 +9117,20 @@ function addonTable.CreateMainConfigUI()
                 enableState = 1
             end
             local isSwitchOn = (not isDisabledBySuite) and (isLoaded or enableState > 0)
-            local isArmed = (railSwapArmedKey ~= nil and (railSwapArmedKey == shortKey or railSwapArmedKey == mKey or railSwapArmedKey == card.modInfo.key or railSwapArmedKey == card.modInfo.id))
 
-            if isArmed then
-                card.mTitle:SetText(string.format("|cFFFBBF24>> Swap: %s <<|r", card.modInfo.title or mKey))
-                card.bg:SetColorTexture(0.98, 0.75, 0.14, 0.18)
-                card.dsBorder:SetColor(0.98, 0.75, 0.14, 1.0)
+            local shortRailName = GetRailShortTitle(card.modInfo, mKey)
+            card.mTitle:SetText(isSwitchOn and shortRailName or (shortRailName .. "  |cFF64748B[Off]|r"))
+            if isSel then
+                card.bg:SetColorTexture(ar, ag, ab, 0.16)
+                card.dsBorder:SetColor(ar, ag, ab, 0.88)
             else
-                local baseTitle = UI.FormatTwoToneBrand(card.modInfo.title or mKey)
-                card.mTitle:SetText(isSwitchOn and baseTitle or (baseTitle .. "  |cFF64748B[Off]|r"))
-                if isSel then
-                    card.bg:SetColorTexture(ar, ag, ab, 0.16)
-                    card.dsBorder:SetColor(ar, ag, ab, 0.88)
-                else
-                    card.bg:SetColorTexture(0.078, 0.090, 0.122, 0.85)
-                    card.dsBorder:SetColor(0.141, 0.161, 0.212, 0.85)
-                end
+                card.bg:SetColorTexture(0.078, 0.090, 0.122, 0.85)
+                card.dsBorder:SetColor(0.141, 0.161, 0.212, 0.85)
             end
-            card:SetAlpha(card._isDragging and 0.30 or ((isSwitchOn or isSel or isArmed) and 1.0 or 0.45))
+            card:SetAlpha((isSwitchOn or isSel) and 1.0 or 0.45)
             if card.modIcon then
                 card.modIcon:SetTexture(UI.GetModuleIconPath(mKey, card.modInfo and card.modInfo.icon))
-                if isArmed then
-                    card.modIcon:SetVertexColor(0.98, 0.75, 0.14, 1.0)
-                elseif isSel then
+                if isSel then
                     card.modIcon:SetVertexColor(ar, ag, ab, 1.0)
                 else
                     card.modIcon:SetVertexColor(0.72, 0.76, 0.84, 0.95)
@@ -7872,18 +9174,15 @@ function addonTable.CreateMainConfigUI()
                 card.searchMatchBadge.dsBorder:SetColor(ar, ag, ab, 0.85)
             end
 
-            card._isArmedSwap = isArmed
-            local hasUnseenNew = (not isArmed) and addonTable.HasUnseenModuleNewBadge and addonTable.HasUnseenModuleNewBadge(shortKey)
+            local hasUnseenNew = addonTable.HasUnseenModuleNewBadge and addonTable.HasUnseenModuleNewBadge(shortKey)
             card._hasUnseenNewBadge = (hasUnseenNew == true)
             if card.newPill then
                 card.newPill.bg:SetColorTexture(ar, ag, ab, 0.22)
                 card.newPill.dsBorder:SetColor(ar, ag, ab, 0.85)
                 UI.SetFont(card.newPill.label, 8, "", 1, 1, 1, 0.98)
             end
-            if card.UpdateNudgeVisibility then
-                card.UpdateNudgeVisibility()
-            elseif card.UpdateTopLineRightAnchor then
-                card.UpdateTopLineRightAnchor(nil)
+            if card.UpdateTopLineRightAnchor then
+                card.UpdateTopLineRightAnchor()
             end
         end
 
@@ -7904,7 +9203,7 @@ function addonTable.CreateMainConfigUI()
                     badge:SetText(string.format("! %d", totalUnresolved))
                     local bw = badge:GetStringWidth() or 22
                     pill:ClearAllPoints()
-                    pill:SetPoint("TOPRIGHT", f.guidedSetupRailBtn, "TOPRIGHT", -6, -4)
+                    pill:SetPoint("RIGHT", f.guidedSetupRailBtn, "RIGHT", -6, 0)
                     pill:SetSize(math.max(28, math.ceil(bw + 10)), 13)
                     pill:Show()
                 end
@@ -7920,9 +9219,6 @@ function addonTable.CreateMainConfigUI()
         local seenSig = gTbl.lastSeenChangelogSig or (DynamicLoadDB and DynamicLoadDB.lastSeenChangelogSig)
         local hasUnreadChangelog = ((seenVer ~= curVer) or (seenSig ~= curSig)) and (activeWorkspaceView ~= "CHANGELOG_VIEW")
         if f.hdrHudBtn then f.hdrHudBtn:SetSelected(true, { r = ar, g = ag, b = ab }) end
-        if f.resetSortBtn and f.resetSortBtn.RefreshVisual then
-            f.resetSortBtn.RefreshVisual()
-        end
 
         if f.verPill then
             if hasUnreadChangelog then
@@ -7972,6 +9268,72 @@ function addonTable.CreateMainConfigUI()
         end
     end
     f.RefreshLeftRailVisuals = RefreshLeftRailVisuals
+    -- Apply Slim Rail visual state (expanded 180px vs collapsed 48px icons-only)
+    function f.SetRailCollapsed(collapsed)
+        local gTbl = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal()
+        if gTbl then gTbl.railCollapsed = (collapsed == true) end
+        if _G.DynamicSuiteDB and type(_G.DynamicSuiteDB.global) == "table" then
+            _G.DynamicSuiteDB.global.railCollapsed = (collapsed == true)
+        end
+        if f.btnCollapseRail and f.btnCollapseRail.label then
+            f.btnCollapseRail.label:SetText((collapsed == true) and ">>" or "<<")
+        end
+        if f.SyncWorkspaceGeometry then f.SyncWorkspaceGeometry() end
+        if f.RefreshLeftRailLayout then f.RefreshLeftRailLayout() end
+    end
+
+    -- Wrap RefreshLeftRailLayout so collapsed state also neatly switches cards to compact 32px icon buttons
+    do
+        local origLayout = RefreshLeftRailLayout
+        RefreshLeftRailLayout = function()
+            origLayout()
+            local gCur = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or {}
+            local isCol = (gCur.railCollapsed == true)
+            if isCol then
+                for _, hdr in pairs(railCategoryHeaders) do
+                    if hdr and hdr.Hide then hdr:Hide() end
+                end
+                local yPos = 4
+                for _, card in ipairs(railModuleCards) do
+                    if card and card:IsShown() then
+                        card:SetSize(32, 30)
+                        card:ClearAllPoints()
+                        card:SetPoint("TOPLEFT", railModuleChild, "TOPLEFT", 8, -yPos)
+                        if card.mTitle then card.mTitle:Hide() end
+                        if card.mSub then card.mSub:Hide() end
+                        if card.mSlash then card.mSlash:Hide() end
+                        if card.pillSwitch then card.pillSwitch:Hide() end
+                        if card.yieldBadge then card.yieldBadge:Hide() end
+                        if card.newPill then card.newPill:Hide() end
+                        if card.searchMatchBadge then card.searchMatchBadge:Hide() end
+                        if card.modIcon then
+                            card.modIcon:ClearAllPoints()
+                            card.modIcon:SetPoint("CENTER", card, "CENTER", 0, 0)
+                        end
+                        yPos = yPos + 34
+                    end
+                end
+                railModuleChild:SetHeight(math.max(1, yPos + 4))
+                UpdateRailScrollBar()
+            else
+                for _, card in ipairs(railModuleCards) do
+                    if card then
+                        card:SetSize(RAIL_W - 16, 24)
+                        if card.mTitle then card.mTitle:Show() end
+                        if card.mSub then card.mSub:Hide() end
+                        if card.mSlash then card.mSlash:Hide() end
+                        if card.pillSwitch then card.pillSwitch:Show() end
+                        if card.modIcon then
+                            card.modIcon:ClearAllPoints()
+                            card.modIcon:SetPoint("LEFT", card, "LEFT", 7, 0)
+                        end
+                    end
+                end
+            end
+        end
+        f.RefreshLeftRailLayout = RefreshLeftRailLayout
+        mainFrame.RefreshLeftRailLayout = RefreshLeftRailLayout
+    end
     RefreshLeftRailLayout()
     end
 
@@ -7979,33 +9341,383 @@ function addonTable.CreateMainConfigUI()
     -- 4. MAIN RIGHT-HAND WORKSPACE CONTAINER (Two-Point C++ Anchored)
     ----------------------------------------------------------------------------
     local workspace = CreateFrame("Frame", nil, f)
-    workspace:SetPoint("TOPLEFT", f, "TOPLEFT", RAIL_W + 1, -HDR_H)
+    workspace:SetPoint("TOPLEFT", f, "TOPLEFT", GetActiveRailWidth() + 1, -HDR_H)
     workspace:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, DOCK_H)
     workspace:SetFrameLevel((f:GetFrameLevel() or 1) + 5)
     if workspace.SetClipsChildren then workspace:SetClipsChildren(false) end
     if (workspace:GetWidth() or 0) <= 0 or (workspace:GetHeight() or 0) <= 0 then
-        workspace:SetSize(math.max(500, (f:GetWidth() or PANEL_W) - RAIL_W - 2), math.max(300, (f:GetHeight() or PANEL_H) - HDR_H - DOCK_H))
+        workspace:SetSize(math.max(500, (f:GetWidth() or PANEL_W) - GetActiveRailWidth() - 2), math.max(300, (f:GetHeight() or PANEL_H) - HDR_H - DOCK_H))
     end
     workspace:Show()
     f.workspace = workspace
 
     local function SyncWorkspaceGeometry()
         if not workspace then return end
+        local rw = GetActiveRailWidth()
         local fw = (f:GetWidth() or 0)
         local fh = (f:GetHeight() or 0)
         if fw < 800 then fw = PANEL_W end
         if fh < 520 then fh = PANEL_H end
+        if combatBanner then
+            combatBanner:ClearAllPoints()
+            combatBanner:SetPoint("TOPLEFT", f, "TOPLEFT", rw + 1, -HDR_H)
+            combatBanner:SetPoint("TOPRIGHT", f, "TOPRIGHT", -1, -HDR_H)
+        end
         workspace:ClearAllPoints()
-        workspace:SetPoint("TOPLEFT", f, "TOPLEFT", RAIL_W + 1, -HDR_H)
+        workspace:SetPoint("TOPLEFT", f, "TOPLEFT", rw + 1, -HDR_H)
         workspace:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, DOCK_H)
         workspace:SetFrameLevel((f:GetFrameLevel() or 1) + 5)
         if workspace.SetClipsChildren then workspace:SetClipsChildren(false) end
         if (workspace:GetWidth() or 0) <= 0 or (workspace:GetHeight() or 0) <= 0 then
-            workspace:SetSize(math.max(500, fw - RAIL_W - 2), math.max(300, fh - HDR_H - DOCK_H))
+            workspace:SetSize(math.max(500, fw - rw - 2), math.max(300, fh - HDR_H - DOCK_H))
         end
         workspace:Show()
     end
     f.SyncWorkspaceGeometry = SyncWorkspaceGeometry
+
+    ----------------------------------------------------------------------------
+    -- 4-TOP. UNIFIED INLINE WORKSPACE SEARCH (<Module> Only | Entire Suite)
+    ----------------------------------------------------------------------------
+    do
+        f.workspaceSearchScope = "ALL" -- "MODULE" | "ALL"
+        f.workspaceModuleFilter = ""
+
+        local filterBar = CreateFrame("Frame", "DynamicSuiteWorkspaceFilterBar", workspace)
+        filterBar:SetPoint("TOPLEFT", workspace, "TOPLEFT", 14, -8)
+        filterBar:SetPoint("TOPRIGHT", workspace, "TOPRIGHT", -16, -8)
+        filterBar:SetHeight(28)
+        filterBar:SetFrameLevel((workspace:GetFrameLevel() or 6) + 20)
+        filterBar.bg = UI.SolidTex(filterBar, "BACKGROUND", 2, 0.039, 0.051, 0.075, 0.98)
+        filterBar.bg:SetAllPoints()
+        UI.CreatePixelBorder(filterBar, 1, 1, 1, 0.12, 3)
+        f.workspaceFilterBar = filterBar
+
+        local fIcon = filterBar:CreateTexture(nil, "OVERLAY", nil, 3)
+        fIcon:SetSize(12, 12)
+        fIcon:SetPoint("LEFT", filterBar, "LEFT", 9, 0)
+        fIcon:SetTexture("Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_spark.tga")
+        fIcon:SetVertexColor(0.62, 0.68, 0.78, 0.92)
+        filterBar.iconTex = fIcon
+
+        local scopeAllBtn = CreateFlatButton(filterBar, 88, 20, "Entire Suite", true)
+        scopeAllBtn:SetPoint("RIGHT", filterBar, "RIGHT", -4, 0)
+        local scopeModBtn = CreateFlatButton(filterBar, 96, 20, "This Module", false)
+        scopeModBtn:SetPoint("RIGHT", scopeAllBtn, "LEFT", -4, 0)
+        f.workspaceScopeBtn = scopeModBtn
+        f.workspaceScopeAllBtn = scopeAllBtn
+
+        local wsClearBtn = CreateFrame("Button", nil, filterBar)
+        wsClearBtn:SetSize(18, 18)
+        wsClearBtn:SetPoint("RIGHT", scopeModBtn, "LEFT", -6, 0)
+        local wsClearTxt = wsClearBtn:CreateFontString(nil, "OVERLAY")
+        wsClearTxt:SetPoint("CENTER", 0, 0)
+        UI.SetFont(wsClearTxt, 10, "", 0.62, 0.68, 0.78, 0.95)
+        wsClearTxt:SetText("X")
+        wsClearBtn.txt = wsClearTxt
+        wsClearBtn:Hide()
+        f.railSearchClearBtn = wsClearBtn
+
+        local wsSearchBox = CreateFrame("EditBox", "DynamicSuiteWorkspaceSearchBox", filterBar)
+        wsSearchBox:SetPoint("LEFT", fIcon, "RIGHT", 7, 0)
+        wsSearchBox:SetPoint("RIGHT", wsClearBtn, "LEFT", -4, 0)
+        wsSearchBox:SetHeight(20)
+        wsSearchBox:SetAutoFocus(false)
+        UI.SetFont(wsSearchBox, 10.5, "", 1, 1, 1, 0.98)
+        wsSearchBox:SetText("")
+        f.railSearchBox = wsSearchBox
+        f.workspaceSearchBox = wsSearchBox
+
+        local wsPlaceholder = filterBar:CreateFontString(nil, "OVERLAY")
+        wsPlaceholder:SetPoint("LEFT", fIcon, "RIGHT", 7, 0)
+        wsPlaceholder:SetPoint("RIGHT", wsClearBtn, "LEFT", -4, 0)
+        wsPlaceholder:SetJustifyH("LEFT")
+        wsPlaceholder:SetWordWrap(false)
+        UI.SetFont(wsPlaceholder, 10.5, "", 0.45, 0.50, 0.58, 0.95)
+        wsPlaceholder:SetText("Search all 13 modules, features & /commands...")
+        f.railSearchPlaceholder = wsPlaceholder
+
+        -- Compact status strip below filter bar when filtering inside a single module
+        local modStatusStrip = CreateFrame("Frame", nil, workspace)
+        modStatusStrip:SetPoint("TOPLEFT", filterBar, "BOTTOMLEFT", 0, -4)
+        modStatusStrip:SetPoint("TOPRIGHT", filterBar, "BOTTOMRIGHT", 0, -4)
+        modStatusStrip:SetHeight(22)
+        modStatusStrip:SetFrameLevel((workspace:GetFrameLevel() or 6) + 19)
+        modStatusStrip.bg = UI.SolidTex(modStatusStrip, "BACKGROUND", 1, 0.043, 0.059, 0.090, 0.95)
+        modStatusStrip.bg:SetAllPoints()
+        UI.CreatePixelBorder(modStatusStrip, 1, 1, 1, 0.08, 2)
+        modStatusStrip.text = modStatusStrip:CreateFontString(nil, "OVERLAY")
+        modStatusStrip.text:SetPoint("LEFT", modStatusStrip, "LEFT", 10, 0)
+        UI.SetFont(modStatusStrip.text, 10, "", 0.68, 0.74, 0.82, 0.96)
+        local promoBtn = CreateFlatButton(modStatusStrip, 156, 18, "Search Entire Suite", true)
+        promoBtn:SetPoint("RIGHT", modStatusStrip, "RIGHT", -6, 0)
+        modStatusStrip.promoBtn = promoBtn
+        local clearModFilterBtn = CreateFlatButton(modStatusStrip, 72, 18, "Clear", false)
+        clearModFilterBtn:SetPoint("RIGHT", promoBtn, "LEFT", -6, 0)
+        modStatusStrip:Hide()
+        f.modFilterStatusStrip = modStatusStrip
+
+        local function GetActiveModuleDisplayShort()
+            if activeWorkspaceView == "DYNAMICLOAD" then return "Load" end
+            if (activeWorkspaceView == "PEER_HOST" or activeWorkspaceView == "PEER_MODULE") and selectedPeerModuleKey then
+                for _, m in ipairs(addonTable.SUITE_MODULE_LIST or {}) do
+                    if m.addonName == selectedPeerModuleKey or m.key == selectedPeerModuleKey or m.id == selectedPeerModuleKey then
+                        return m.shortTitle or tostring(m.title or selectedPeerModuleKey):gsub("^Dynamic", "")
+                    end
+                end
+                return tostring(selectedPeerModuleKey):gsub("^Dynamic", "")
+            end
+            return nil
+        end
+
+        local function ApplyInModuleCardFilter(rawQ)
+            local modRoot = nil
+            if activeWorkspaceView == "PEER_HOST" and f.peerModuleHostFrame and f.peerModuleHostFrame._activeModHost then
+                modRoot = f.peerModuleHostFrame._activeModHost
+            elseif activeWorkspaceView == "DYNAMICLOAD" and f.scrollChild then
+                modRoot = f.scrollChild
+            end
+            if not modRoot then
+                modStatusStrip:Hide()
+                return
+            end
+            local q = tostring(rawQ or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+            local matched = 0
+            local function ScanText(fr)
+                local parts = {}
+                if fr.GetRegions then
+                    for i = 1, select("#", fr:GetRegions()) do
+                        local r = select(i, fr:GetRegions())
+                        if r and r.GetObjectType and r:GetObjectType() == "FontString" and r.GetText then
+                            local okT, txt = pcall(r.GetText, r)
+                            if okT and type(txt) == "string" and IsSafeValue(txt) and txt ~= "" then
+                                parts[#parts + 1] = txt:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):lower()
+                            end
+                        end
+                    end
+                end
+                if fr.GetChildren then
+                    for i = 1, select("#", fr:GetChildren()) do
+                        local ch = select(i, fr:GetChildren())
+                        if ch then parts[#parts + 1] = ScanText(ch) end
+                    end
+                end
+                return table.concat(parts, " ")
+            end
+            local function WalkRows(container)
+                if not container or not container.GetChildren then return end
+                for i = 1, select("#", container:GetChildren()) do
+                    local ch = select(i, container:GetChildren())
+                    if ch then
+                        local objT = ch.GetObjectType and ch:GetObjectType() or ""
+                        if objT == "ScrollFrame" then
+                            local sc = ch.GetScrollChild and ch:GetScrollChild()
+                            if sc then WalkRows(sc) end
+                        elseif (ch.GetHeight and (ch:GetHeight() or 0) >= 34 and (ch:GetHeight() or 0) <= 240) and (ch.bg or ch.dsBorder or (ch.GetBackdrop and ch:GetBackdrop())) then
+                            if q == "" then
+                                if ch._dsFilterHidden and ch.Show then
+                                    ch._dsFilterHidden = nil
+                                    ch:Show()
+                                end
+                            else
+                                local hay = ScanText(ch)
+                                if hay:find(q, 1, true) then
+                                    matched = matched + 1
+                                    ch._dsFilterHidden = nil
+                                    if ch.Show then ch:Show() end
+                                else
+                                    ch._dsFilterHidden = true
+                                    if ch.Hide then ch:Hide() end
+                                end
+                            end
+                        else
+                            WalkRows(ch)
+                        end
+                    end
+                end
+            end
+            WalkRows(modRoot)
+            if q == "" or f.workspaceSearchScope ~= "MODULE" then
+                modStatusStrip:Hide()
+            else
+                local modLbl = GetActiveModuleDisplayShort() or "Module"
+                if matched == 0 then
+                    modStatusStrip.text:SetText(string.format("No settings matched |cFFFFFFFF\"%s\"|r in %s.", rawQ, modLbl))
+                    promoBtn:Show()
+                else
+                    modStatusStrip.text:SetText(string.format("Showing |cFFFFFFFF%d|r matching setting%s in |cFFFFFFFF%s|r", matched, matched == 1 and "" or "s", modLbl))
+                    promoBtn:Hide()
+                end
+                modStatusStrip:Show()
+            end
+            if f.ApplyWorkspaceHostTopOffset then
+                f.ApplyWorkspaceHostTopOffset(f._lastConflictBannerOffset or 0)
+            end
+        end
+        f.ApplyInModuleCardFilter = ApplyInModuleCardFilter
+
+        local function UpdateRailSearchBoxVisual()
+            local txt = wsSearchBox:GetText() or ""
+            local hasText = (txt ~= "")
+            local isFocused = wsSearchBox:HasFocus()
+            local isSearchActive = (activeWorkspaceView == "SEARCH_VIEW")
+            local modShort = GetActiveModuleDisplayShort()
+            local canModuleScope = (modShort ~= nil) and (activeWorkspaceView ~= "DYNAMICLOAD")
+            if not canModuleScope then
+                f.workspaceSearchScope = "ALL"
+            end
+            scopeModBtn:SetShown(canModuleScope)
+            if modShort then
+                scopeModBtn.label:SetText(modShort .. " Only")
+            end
+            local sw = math.max(82, math.ceil(((scopeModBtn.label.GetStringWidth and scopeModBtn.label:GetStringWidth()) or 64) + 16))
+            scopeModBtn:SetWidth(sw)
+
+            local ar, ag, ab = UI.GetActiveAccentColor()
+            scopeModBtn:SetSelected(f.workspaceSearchScope == "MODULE", { r = ar, g = ag, b = ab })
+            scopeAllBtn:SetSelected(f.workspaceSearchScope ~= "MODULE", { r = ar, g = ag, b = ab })
+
+            wsPlaceholder:SetText(
+                (f.workspaceSearchScope == "MODULE" and modShort)
+                and ("Filter inside " .. modShort .. "...")
+                or "Search all 13 modules, features & /commands..."
+            )
+            wsPlaceholder:SetShown((not hasText) and (not isFocused))
+            wsClearBtn:SetShown(hasText or isSearchActive)
+            if isFocused or isSearchActive or (hasText and f.workspaceSearchScope == "MODULE") then
+                filterBar.dsBorder:SetColor(ar, ag, ab, 0.95)
+                fIcon:SetVertexColor(ar, ag, ab, 1.0)
+            else
+                filterBar.dsBorder:SetColor(1, 1, 1, 0.12)
+                fIcon:SetVertexColor(0.62, 0.68, 0.78, 0.92)
+            end
+        end
+        f.UpdateRailSearchBoxVisual = UpdateRailSearchBoxVisual
+
+        local function ExitSearchViewToPrevious()
+            wsSearchBox:SetText("")
+            wsSearchBox:ClearFocus()
+            ApplyInModuleCardFilter("")
+            if activeWorkspaceView == "SEARCH_VIEW" then
+                local prevView = f.preSearchWorkspaceView or "DYNAMICLOAD"
+                local prevPeer = f.preSearchPeerModuleKey
+                if (prevView == "PEER_HOST" or prevView == "PEER_MODULE") and prevPeer then
+                    addonTable.OpenPeerModule(prevPeer)
+                else
+                    addonTable.OpenWorkspaceView(prevView)
+                end
+            end
+            UpdateRailSearchBoxVisual()
+            if f.RefreshLeftRailLayout then f.RefreshLeftRailLayout() end
+        end
+        f.ExitSearchViewToPrevious = ExitSearchViewToPrevious
+
+        scopeModBtn:SetScript("OnClick", function()
+            f.workspaceSearchScope = "MODULE"
+            local q = wsSearchBox:GetText() or ""
+            if activeWorkspaceView == "SEARCH_VIEW" then
+                local prevView = f.preSearchWorkspaceView or "DYNAMICLOAD"
+                local prevPeer = f.preSearchPeerModuleKey
+                if (prevView == "PEER_HOST" or prevView == "PEER_MODULE") and prevPeer then
+                    addonTable.OpenPeerModule(prevPeer)
+                else
+                    addonTable.OpenWorkspaceView(prevView)
+                end
+                wsSearchBox:SetText(q)
+            end
+            ApplyInModuleCardFilter(q)
+            UpdateRailSearchBoxVisual()
+            if f.RefreshLeftRailLayout then f.RefreshLeftRailLayout() end
+        end)
+
+        scopeAllBtn:SetScript("OnClick", function()
+            f.workspaceSearchScope = "ALL"
+            local q = wsSearchBox:GetText() or ""
+            ApplyInModuleCardFilter("")
+            if q ~= "" then
+                if activeWorkspaceView ~= "SEARCH_VIEW" then
+                    f.preSearchWorkspaceView = activeWorkspaceView
+                    f.preSearchPeerModuleKey = selectedPeerModuleKey
+                    addonTable.OpenWorkspaceView("SEARCH_VIEW")
+                elseif f.searchView and f.searchView.Refresh then
+                    f.searchView.Refresh()
+                end
+            end
+            UpdateRailSearchBoxVisual()
+            if f.RefreshLeftRailLayout then f.RefreshLeftRailLayout() end
+        end)
+
+        promoBtn:SetScript("OnClick", function()
+            scopeAllBtn:GetScript("OnClick")(scopeAllBtn)
+        end)
+        clearModFilterBtn:SetScript("OnClick", function()
+            wsSearchBox:SetText("")
+            ApplyInModuleCardFilter("")
+            UpdateRailSearchBoxVisual()
+        end)
+
+        wsClearBtn:SetScript("OnEnter", function(selfBtn)
+            selfBtn.txt:SetTextColor(1, 0.42, 0.42, 1)
+            GameTooltip:SetOwner(selfBtn, "ANCHOR_BOTTOM")
+            GameTooltip:SetText("Clear Search & Return", 1, 1, 1)
+            GameTooltip:AddLine("Clears your search filter and restores the current module.", 0.82, 0.86, 0.92, true)
+            GameTooltip:Show()
+        end)
+        wsClearBtn:SetScript("OnLeave", function(selfBtn)
+            selfBtn.txt:SetTextColor(0.62, 0.68, 0.78, 0.95)
+            GameTooltip:Hide()
+        end)
+        wsClearBtn:SetScript("OnClick", ExitSearchViewToPrevious)
+
+        wsSearchBox:SetScript("OnEditFocusGained", function()
+            if f.workspaceSearchScope ~= "MODULE" and activeWorkspaceView ~= "SEARCH_VIEW" then
+                f.preSearchWorkspaceView = activeWorkspaceView
+                f.preSearchPeerModuleKey = selectedPeerModuleKey
+                addonTable.OpenWorkspaceView("SEARCH_VIEW")
+            elseif activeWorkspaceView == "SEARCH_VIEW" and f.searchView and f.searchView.Refresh then
+                f.searchView.Refresh()
+            end
+            UpdateRailSearchBoxVisual()
+        end)
+        wsSearchBox:SetScript("OnEditFocusLost", function()
+            UpdateRailSearchBoxVisual()
+        end)
+        wsSearchBox:SetScript("OnTextChanged", function(_, userInput)
+            UpdateRailSearchBoxVisual()
+            if f.RefreshLeftRailLayout then f.RefreshLeftRailLayout() end
+            if f.workspaceSearchScope == "MODULE" and userInput then
+                ApplyInModuleCardFilter(wsSearchBox:GetText() or "")
+                return
+            end
+            if not userInput then return end
+            if activeWorkspaceView ~= "SEARCH_VIEW" then
+                f.preSearchWorkspaceView = activeWorkspaceView
+                f.preSearchPeerModuleKey = selectedPeerModuleKey
+                addonTable.OpenWorkspaceView("SEARCH_VIEW")
+            elseif f.searchView and f.searchView.Refresh then
+                f.searchView.Refresh()
+            end
+        end)
+        wsSearchBox:SetScript("OnEnterPressed", function(selfBox)
+            selfBox:ClearFocus()
+            if f.workspaceSearchScope ~= "MODULE" and f.searchView and f.searchView.TriggerTopResult then
+                f.searchView.TriggerTopResult()
+            end
+        end)
+        wsSearchBox:SetScript("OnEscapePressed", function(selfBox)
+            local curTxt = selfBox:GetText() or ""
+            if curTxt ~= "" then
+                selfBox:SetText("")
+                ApplyInModuleCardFilter("")
+                UpdateRailSearchBoxVisual()
+                if f.RefreshLeftRailLayout then f.RefreshLeftRailLayout() end
+                if activeWorkspaceView == "SEARCH_VIEW" and f.searchView and f.searchView.Refresh then
+                    f.searchView.Refresh()
+                end
+            else
+                ExitSearchViewToPrevious()
+            end
+        end)
+    end
 
     ----------------------------------------------------------------------------
     -- 4A. UNIFIED TOP-OF-MODULE CONFLICT & AUTO-YIELD BANNER (HARD / SOFT TIERS)
@@ -8057,31 +9769,48 @@ function addonTable.CreateMainConfigUI()
         f.moduleConflictBanner = mcBanner
 
         local function ApplyWorkspaceHostTopOffset(topOffsetPx)
-            local yOff = -(tonumber(topOffsetPx) or 0)
+            local conflictPx = tonumber(topOffsetPx) or 0
+            f._lastConflictBannerOffset = conflictPx
+            local filterH = 0
+            if activeWorkspaceView ~= "EDIT_MODE" and f.workspaceFilterBar and f.workspaceFilterBar:IsShown() then
+                filterH = (f.modFilterStatusStrip and f.modFilterStatusStrip:IsShown()) and 66 or 40
+            end
+            if mcBanner then
+                mcBanner:ClearAllPoints()
+                local bannerY = -(filterH > 0 and (filterH + 2) or 8)
+                mcBanner:SetPoint("TOPLEFT", workspace, "TOPLEFT", 14, bannerY)
+                mcBanner:SetPoint("TOPRIGHT", workspace, "TOPRIGHT", -16, bannerY)
+            end
+            local yOff = -(filterH + conflictPx)
             local wsLevel = (workspace:GetFrameLevel() or 6)
-            if f.dlView then
-                f.dlView:ClearAllPoints()
-                f.dlView:SetPoint("TOPLEFT", workspace, "TOPLEFT", 0, yOff)
-                f.dlView:SetPoint("BOTTOMRIGHT", workspace, "BOTTOMRIGHT", 0, 0)
-                f.dlView:SetFrameLevel(wsLevel + 2)
-                if f.dlView.SetClipsChildren then f.dlView:SetClipsChildren(false) end
-                if (f.dlView:GetWidth() or 0) <= 0 or (f.dlView:GetHeight() or 0) <= 0 then
-                    local ww = (workspace:GetWidth() or 0) > 0 and workspace:GetWidth() or ((f:GetWidth() or PANEL_W) - RAIL_W - 2)
-                    local wh = (workspace:GetHeight() or 0) > 0 and workspace:GetHeight() or ((f:GetHeight() or PANEL_H) - HDR_H - DOCK_H)
-                    f.dlView:SetSize(math.max(500, ww), math.max(300, wh + yOff))
+            local hostViews = {
+                f.dlView,
+                f.peerModuleHostFrame,
+                f.peerView,
+                f.themeView,
+                f.setupView,
+                f.changelogView,
+                f.supportView,
+                f.searchView,
+            }
+            for _, vFrame in ipairs(hostViews) do
+                if vFrame then
+                    vFrame:ClearAllPoints()
+                    vFrame:SetPoint("TOPLEFT", workspace, "TOPLEFT", 0, yOff)
+                    vFrame:SetPoint("BOTTOMRIGHT", workspace, "BOTTOMRIGHT", 0, 0)
+                    vFrame:SetFrameLevel(wsLevel + 2)
+                    if vFrame.SetClipsChildren then vFrame:SetClipsChildren(false) end
+                    if (vFrame:GetWidth() or 0) <= 0 or (vFrame:GetHeight() or 0) <= 0 then
+                        local ww = (workspace:GetWidth() or 0) > 0 and workspace:GetWidth() or ((f:GetWidth() or PANEL_W) - RAIL_W - 2)
+                        local wh = (workspace:GetHeight() or 0) > 0 and workspace:GetHeight() or ((f:GetHeight() or PANEL_H) - HDR_H - DOCK_H)
+                        vFrame:SetSize(math.max(500, ww), math.max(300, wh + yOff))
+                    end
                 end
             end
-            if f.peerModuleHostFrame then
-                f.peerModuleHostFrame:ClearAllPoints()
-                f.peerModuleHostFrame:SetPoint("TOPLEFT", workspace, "TOPLEFT", 0, yOff)
-                f.peerModuleHostFrame:SetPoint("BOTTOMRIGHT", workspace, "BOTTOMRIGHT", 0, 0)
-                f.peerModuleHostFrame:SetFrameLevel(wsLevel + 2)
-                if f.peerModuleHostFrame.SetClipsChildren then f.peerModuleHostFrame:SetClipsChildren(false) end
-                if (f.peerModuleHostFrame:GetWidth() or 0) <= 0 or (f.peerModuleHostFrame:GetHeight() or 0) <= 0 then
-                    local ww = (workspace:GetWidth() or 0) > 0 and workspace:GetWidth() or ((f:GetWidth() or PANEL_W) - RAIL_W - 2)
-                    local wh = (workspace:GetHeight() or 0) > 0 and workspace:GetHeight() or ((f:GetHeight() or PANEL_H) - HDR_H - DOCK_H)
-                    f.peerModuleHostFrame:SetSize(math.max(500, ww), math.max(300, wh + yOff))
-                end
+            if f.editView then
+                f.editView:ClearAllPoints()
+                f.editView:SetPoint("TOPLEFT", workspace, "TOPLEFT", 0, 0)
+                f.editView:SetPoint("BOTTOMRIGHT", workspace, "BOTTOMRIGHT", 0, 0)
             end
         end
         f.ApplyWorkspaceHostTopOffset = ApplyWorkspaceHostTopOffset
@@ -9775,11 +11504,11 @@ function addonTable.CreateMainConfigUI()
         if f.themeView and f.themeView.Refresh then f.themeView.Refresh() end
     end
 
-    -- Card 2: Bordered Section Container for Surface, Typography & Visual Sync (6 Compact 48px Rows)
+    -- Card 2: Bordered Section Container for Surface, Typography & Visual Sync (6 Spacious 52px Rows)
     local surfaceSectionCard = CreateFrame("Frame", nil, tvChild)
     surfaceSectionCard:SetPoint("TOPLEFT", swatchCard, "BOTTOMLEFT", 0, -10)
     surfaceSectionCard:SetPoint("TOPRIGHT", swatchCard, "BOTTOMRIGHT", 0, -10)
-    surfaceSectionCard:SetHeight(379)
+    surfaceSectionCard:SetHeight(407)
     surfaceSectionCard.bg = UI.SolidTex(surfaceSectionCard, "BACKGROUND", 0, 0.031, 0.039, 0.055, 0.72)
     surfaceSectionCard.bg:SetAllPoints()
     UI.CreatePixelBorder(surfaceSectionCard, 1, 1, 1, 0.08, 2)
@@ -9791,6 +11520,32 @@ function addonTable.CreateMainConfigUI()
         "Select your backdrop surface, suite font family, and cross-character sync rules.",
         14
     )
+    surfSecHdr:SetHeight(40)
+    if surfSecHdr.leftBar then surfSecHdr.leftBar:SetSize(3, 38) end
+    local surfHelpBadge = nil
+    if UI.CreateSectionHelpBadge then
+        surfHelpBadge = UI.CreateSectionHelpBadge(surfSecHdr, "studio_theme")
+        surfHelpBadge:SetPoint("RIGHT", surfSecHdr, "RIGHT", 0, 2)
+    end
+    if surfSecHdr.title and surfHelpBadge then
+        surfSecHdr.title:ClearAllPoints()
+        surfSecHdr.title:SetPoint("TOPLEFT", surfSecHdr.leftBar, "TOPRIGHT", 8, 0)
+        surfSecHdr.title:SetPoint("RIGHT", surfHelpBadge, "LEFT", -8, 0)
+        surfSecHdr.title:SetJustifyH("LEFT")
+        surfSecHdr.title:SetWordWrap(false)
+    end
+    if surfSecHdr.subtitle then
+        surfSecHdr.subtitle:ClearAllPoints()
+        surfSecHdr.subtitle:SetPoint("TOPLEFT", surfSecHdr.title, "BOTTOMLEFT", 0, -2)
+        if surfHelpBadge then
+            surfSecHdr.subtitle:SetPoint("RIGHT", surfHelpBadge, "LEFT", -8, 0)
+        else
+            surfSecHdr.subtitle:SetPoint("RIGHT", surfSecHdr, "RIGHT", -12, 0)
+        end
+        surfSecHdr.subtitle:SetJustifyH("LEFT")
+        surfSecHdr.subtitle:SetWordWrap(true)
+        if surfSecHdr.subtitle.SetMaxLines then surfSecHdr.subtitle:SetMaxLines(2) end
+    end
 
     local function CreateThemeStudioRow(parentCard, rowTitle, rowDesc, anchorAbove, gapY)
         local row = CreateSpaciousOptionRow(parentCard, 1, rowTitle, rowDesc)
@@ -9799,19 +11554,22 @@ function addonTable.CreateMainConfigUI()
         row:ClearAllPoints()
         row:SetPoint("TOPLEFT", anchorAbove, "BOTTOMLEFT", 0, gapY or -6)
         row:SetPoint("TOPRIGHT", anchorAbove, "BOTTOMRIGHT", 0, gapY or -6)
-        row:SetHeight(48)
+        row:SetHeight(52)
         row.titleText:ClearAllPoints()
         row.titleText:SetPoint("TOPLEFT", row, "TOPLEFT", 16, -8)
         row.titleText:SetPoint("RIGHT", row, "RIGHT", -270, 0)
         row.descText:ClearAllPoints()
         row.descText:SetPoint("TOPLEFT", row.titleText, "BOTTOMLEFT", 0, -2)
         row.descText:SetPoint("RIGHT", row, "RIGHT", -270, 0)
+        row.descText:SetWordWrap(true)
+        if row.descText.SetMaxLines then row.descText:SetMaxLines(2) end
         return row
     end
 
     -- Row 1: Window Surface Theme Dropdown (4 Surface Palettes per DESIGN_SYSTEM.md Section 1.1)
     local surfRow = CreateThemeStudioRow(surfaceSectionCard, "Window Surface Theme", "Select the Obsidian backdrop palette across all DynamicSuite windows.", surfSecHdr, -8)
     local surfDropdownOpts = {
+        { value = "PITCH_OLED",     label = "Pitch OLED (Ultra Contrast)" },
         { value = "MIDNIGHT_BLACK", label = "Midnight Pitch Black (Default)" },
         { value = "OBSIDIAN_DARK",  label = "Obsidian Dark" },
         { value = "SLATE_STEEL",    label = "Slate Steel" },
@@ -9987,11 +11745,11 @@ function addonTable.CreateMainConfigUI()
     fillPills:SetPoint("RIGHT", fillRow, "RIGHT", -14, 0)
     fillRow:BindRightControl(fillPills)
 
-    -- Card 3: Bordered Section Container for Game Menu, Options Shortcuts & Feature Spotlights (4 Compact 48px Rows)
+    -- Card 3: Bordered Section Container for Game Menu, Options Shortcuts & Feature Spotlights (4 Spacious 52px Rows)
     local shortcutSectionCard = CreateFrame("Frame", nil, tvChild)
     shortcutSectionCard:SetPoint("TOPLEFT", surfaceSectionCard, "BOTTOMLEFT", 0, -10)
     shortcutSectionCard:SetPoint("TOPRIGHT", surfaceSectionCard, "BOTTOMRIGHT", 0, -10)
-    shortcutSectionCard:SetHeight(273)
+    shortcutSectionCard:SetHeight(293)
     shortcutSectionCard.bg = UI.SolidTex(shortcutSectionCard, "BACKGROUND", 0, 0.031, 0.039, 0.055, 0.72)
     shortcutSectionCard.bg:SetAllPoints()
     UI.CreatePixelBorder(shortcutSectionCard, 1, 1, 1, 0.08, 2)
@@ -10003,6 +11761,12 @@ function addonTable.CreateMainConfigUI()
         "Choose which DynamicSuite shortcuts appear in the Esc Game Menu and whether major new feature spotlights appear after login.",
         14
     )
+    shortSecHdr:SetHeight(40)
+    if shortSecHdr.leftBar then shortSecHdr.leftBar:SetSize(3, 38) end
+    if shortSecHdr.subtitle then
+        shortSecHdr.subtitle:SetWordWrap(true)
+        if shortSecHdr.subtitle.SetMaxLines then shortSecHdr.subtitle:SetMaxLines(2) end
+    end
 
     -- Shortcut Row 1: Game Menu: DynamicSuite Button ([ Hidden | Shown ])
     local gmSuiteRow = CreateThemeStudioRow(
@@ -10109,11 +11873,199 @@ function addonTable.CreateMainConfigUI()
     spotlightPills:SetPoint("RIGHT", spotlightRow, "RIGHT", -14, 0)
     spotlightRow:BindRightControl(spotlightPills)
 
-    -- Tab 1 Card 3: Shared Alert Toast HUD Configuration Card (Visibility, Border Style, Scale, Opacity, Action & Info Durations, Sound, Test Toast, Edit HUD)
+    -- Tab 1 Card 2B: Readability, World-Peek, Guides, Hub Opacity/Scale & Safe Resets
+    local winAppearSectionCard = CreateFrame("Frame", nil, tvChild)
+    winAppearSectionCard:SetPoint("TOPLEFT", surfaceSectionCard, "BOTTOMLEFT", 0, -10)
+    winAppearSectionCard:SetPoint("TOPRIGHT", surfaceSectionCard, "BOTTOMRIGHT", 0, -10)
+    winAppearSectionCard:SetHeight(413)
+    winAppearSectionCard.bg = UI.SolidTex(winAppearSectionCard, "BACKGROUND", 0, 0.031, 0.039, 0.055, 0.72)
+    winAppearSectionCard.bg:SetAllPoints()
+    UI.CreatePixelBorder(winAppearSectionCard, 1, 1, 1, 0.08, 2)
+    winAppearSectionCard.cardsToTheme = {}
+    winAppearSectionCard.valueControls = {}
+    do
+        local winAppearHdr = UI.CreateSectionHeader(
+            winAppearSectionCard,
+            -10,
+            "READABILITY, WINDOW & SAFE RESETS",
+            "Tune text size, slider peek, quick tips, window scale or opacity, and safe backups.",
+            14
+        )
+        winAppearHdr:SetHeight(40)
+        if winAppearHdr.leftBar then winAppearHdr.leftBar:SetSize(3, 38) end
+        winAppearSectionCard.hdr = winAppearHdr
+        local waBadge = nil
+        if UI.CreateSectionHelpBadge then
+            waBadge = UI.CreateSectionHelpBadge(winAppearHdr, "studio_resets")
+            waBadge:SetPoint("RIGHT", winAppearHdr, "RIGHT", 0, 2)
+        end
+        if winAppearHdr.title and waBadge then
+            winAppearHdr.title:ClearAllPoints()
+            winAppearHdr.title:SetPoint("TOPLEFT", winAppearHdr.leftBar, "TOPRIGHT", 8, 0)
+            winAppearHdr.title:SetPoint("RIGHT", waBadge, "LEFT", -8, 0)
+            winAppearHdr.title:SetJustifyH("LEFT")
+            winAppearHdr.title:SetWordWrap(false)
+        end
+        if winAppearHdr.subtitle then
+            winAppearHdr.subtitle:ClearAllPoints()
+            winAppearHdr.subtitle:SetPoint("TOPLEFT", winAppearHdr.title, "BOTTOMLEFT", 0, -2)
+            if waBadge then
+                winAppearHdr.subtitle:SetPoint("RIGHT", waBadge, "LEFT", -8, 0)
+            else
+                winAppearHdr.subtitle:SetPoint("RIGHT", winAppearHdr, "RIGHT", -12, 0)
+            end
+            winAppearHdr.subtitle:SetJustifyH("LEFT")
+            winAppearHdr.subtitle:SetWordWrap(true)
+            if winAppearHdr.subtitle.SetMaxLines then winAppearHdr.subtitle:SetMaxLines(2) end
+        end
+
+        local r1 = CreateThemeStudioRow(
+            winAppearSectionCard,
+            "Comfortable Readability (+1pt)",
+            "Slightly enlarge option labels and descriptions across all panels for effortless scanning.",
+            winAppearHdr, -8
+        )
+        local r1Sw = UI.CreateBinarySwitch(r1, function()
+            local g = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or {}
+            return g.textComfort == true
+        end, function(v)
+            local g = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal()
+            if g then g.textComfort = (v == true) end
+            if _G.DynamicSuiteDB and type(_G.DynamicSuiteDB.global) == "table" then
+                _G.DynamicSuiteDB.global.textComfort = (v == true)
+            end
+            if UI.RefreshAllFonts then UI.RefreshAllFonts(true) end
+            if addonTable.ApplySuiteThemeAndGeometry then addonTable.ApplySuiteThemeAndGeometry() end
+            if themeView.Refresh then themeView.Refresh() end
+        end)
+        r1Sw:SetPoint("RIGHT", r1, "RIGHT", -14, 0)
+        r1:BindRightControl(r1Sw)
+        table.insert(winAppearSectionCard.valueControls, r1Sw)
+
+        local r2 = CreateThemeStudioRow(
+            winAppearSectionCard,
+            "Slider World-Peek",
+            "Gently fade this window while dragging visual HUD or cursor sliders so you can watch live changes.",
+            r1, -5
+        )
+        local r2Sw = UI.CreateBinarySwitch(r2, function()
+            return UI.IsWorldPeekEnabled and UI.IsWorldPeekEnabled() or false
+        end, function(v)
+            local en = (v == true)
+            local g = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal()
+            if g then g.worldPeekEnabled = en end
+            if _G.DynamicSuiteDB and type(_G.DynamicSuiteDB.global) == "table" then
+                _G.DynamicSuiteDB.global.worldPeekEnabled = en
+            end
+            if themeView.Refresh then themeView.Refresh() end
+        end)
+        r2Sw:SetPoint("RIGHT", r2, "RIGHT", -14, 0)
+        r2:BindRightControl(r2Sw)
+        table.insert(winAppearSectionCard.valueControls, r2Sw)
+
+        local r3 = CreateThemeStudioRow(
+            winAppearSectionCard,
+            "Section ? Quick-Tip Badges",
+            "Show subtle question-mark buttons beside panel headers for plain-language explanations.",
+            r2, -5
+        )
+        local r3Sw = UI.CreateBinarySwitch(r3, function()
+            return UI.AreHelpBadgesEnabled and UI.AreHelpBadgesEnabled() or false
+        end, function(v)
+            local en = (v == true)
+            local g = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal()
+            if g then g.showHelpBadges = en end
+            if _G.DynamicSuiteDB and type(_G.DynamicSuiteDB.global) == "table" then
+                _G.DynamicSuiteDB.global.showHelpBadges = en
+            end
+            if UI.RefreshAllHelpBadges then UI.RefreshAllHelpBadges() end
+            if themeView.Refresh then themeView.Refresh() end
+        end)
+        r3Sw:SetPoint("RIGHT", r3, "RIGHT", -14, 0)
+        r3:BindRightControl(r3Sw)
+        table.insert(winAppearSectionCard.valueControls, r3Sw)
+
+        local r4 = CreateThemeStudioRow(
+            winAppearSectionCard,
+            "Hub Window Opacity",
+            "Adjust how solid or translucent the main DynamicSuite window background appears (50% to 100%).",
+            r3, -5
+        )
+        local r4Sl = CreateDSOptionSlider(
+            r4, 256, 0.50, 1.00, 0.05,
+            function(v) return string.format("%d%%", math.floor((v or 0.98) * 100 + 0.5)) end,
+            function()
+                local g = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or {}
+                return g.windowAlpha or 0.98
+            end,
+            function(v)
+                if f.ApplyWindowOpacity then f.ApplyWindowOpacity(v) end
+            end
+        )
+        r4Sl:SetPoint("RIGHT", r4, "RIGHT", -14, 0)
+        r4:BindRightControl(r4Sl)
+        table.insert(winAppearSectionCard.valueControls, r4Sl)
+
+        local r5 = CreateThemeStudioRow(
+            winAppearSectionCard,
+            "Hub Window Scale",
+            "Adjust the overall size of the DynamicSuite configuration window (80% to 120%).",
+            r4, -5
+        )
+        local r5Sl = CreateDSOptionSlider(
+            r5, 256, 0.80, 1.20, 0.05,
+            function(v) return string.format("%d%%", math.floor((v or 1.0) * 100 + 0.5)) end,
+            function()
+                local g = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or {}
+                return g.windowScale or 1.0
+            end,
+            function(v)
+                if f.CommitWindowScale then f.CommitWindowScale(v) end
+            end
+        )
+        r5Sl:SetPoint("RIGHT", r5, "RIGHT", -14, 0)
+        r5:BindRightControl(r5Sl)
+        table.insert(winAppearSectionCard.valueControls, r5Sl)
+
+        local r6 = CreateThemeStudioRow(
+            winAppearSectionCard,
+            "Reset Defaults (Saves Backup First)",
+            "Restore factory settings for your current module or the entire suite after saving a backup.",
+            r5, -5
+        )
+        r6:SetHeight(58)
+        local r6SuiteBtn = CreateFlatButton(r6, 134, 24, "Reset DynamicSuite", false)
+        r6SuiteBtn:SetPoint("RIGHT", r6, "RIGHT", -14, 0)
+        r6SuiteBtn:SetScript("OnClick", function()
+            if f.ShowSuiteResetChoiceModal then f.ShowSuiteResetChoiceModal() end
+        end)
+        local r6ModBtn = CreateFlatButton(r6, 118, 24, "Reset Module", false)
+        r6ModBtn:SetPoint("RIGHT", r6SuiteBtn, "LEFT", -6, 0)
+        r6ModBtn:SetScript("OnClick", function()
+            if f.TriggerActiveModuleReset then f.TriggerActiveModuleReset() end
+        end)
+        r6.RefreshValue = function()
+            local mName = (f.GetActiveResetModuleName and f.GetActiveResetModuleName()) or "Load"
+            local shortN = tostring(mName):gsub("^Dynamic", "")
+            r6ModBtn.label:SetText("Reset " .. shortN)
+            local textW = (r6ModBtn.label.GetStringWidth and r6ModBtn.label:GetStringWidth()) or 86
+            r6ModBtn:SetWidth(math.max(108, math.ceil(textW + 20)))
+        end
+        r6:BindRightControl(r6ModBtn)
+        f._studioResetRow = r6
+        f._studioResetModBtn = r6ModBtn
+        table.insert(winAppearSectionCard.valueControls, r6)
+
+        for _, cardObj in ipairs({ winAppearSectionCard, r1, r2, r3, r4, r5, r6 }) do
+            table.insert(winAppearSectionCard.cardsToTheme, cardObj)
+        end
+    end
+
+    -- Tab 1 Card 3: Shared Alert Toast HUD Configuration Card (Visibility, Border Style, Scale, Opacity, Action & Info Durations, Sound, Per-Module Toggles, Test Toast, Edit HUD)
     local toastSectionCard = CreateFrame("Frame", nil, tvChild)
-    toastSectionCard:SetPoint("TOPLEFT", surfaceSectionCard, "BOTTOMLEFT", 0, -10)
-    toastSectionCard:SetPoint("TOPRIGHT", surfaceSectionCard, "BOTTOMRIGHT", 0, -10)
-    toastSectionCard:SetHeight(442)
+    toastSectionCard:SetPoint("TOPLEFT", winAppearSectionCard, "BOTTOMLEFT", 0, -10)
+    toastSectionCard:SetPoint("TOPRIGHT", winAppearSectionCard, "BOTTOMRIGHT", 0, -10)
+    toastSectionCard:SetHeight(618)
     toastSectionCard.bg = UI.SolidTex(toastSectionCard, "BACKGROUND", 0, 0.031, 0.039, 0.055, 0.72)
     toastSectionCard.bg:SetAllPoints()
     UI.CreatePixelBorder(toastSectionCard, 1, 1, 1, 0.08, 2)
@@ -10122,9 +12074,11 @@ function addonTable.CreateMainConfigUI()
         toastSectionCard,
         -10,
         "SHARED ALERT TOAST HUD",
-        "Customise visibility, border style, scale, opacity, auto-fade duration, and sound for all suite toasts.",
+        "Customise visibility, border style, scale, opacity, fade timing, alert chimes, and per-module toggles.",
         14
     )
+    toastSecHdr:SetHeight(48)
+    if toastSecHdr.leftBar then toastSecHdr.leftBar:SetSize(3, 46) end
     local toastEditHudBtn = UI.CreateEditHudButton(toastSecHdr, "TOAST")
     toastEditHudBtn:SetPoint("RIGHT", toastSecHdr, "RIGHT", 0, 2)
 
@@ -10137,16 +12091,28 @@ function addonTable.CreateMainConfigUI()
             pcall(_G.DynamicGroup.ShowTeleportToast, _G.DynamicGroup, "Preview Destination", "Preview Party Lead", true)
         end
     end)
+    local toastHelpAnchor = toastTestBtn
+    if UI.CreateSectionHelpBadge then
+        local tBadge = UI.CreateSectionHelpBadge(toastSecHdr, "studio_toast")
+        tBadge:SetPoint("RIGHT", toastTestBtn, "LEFT", -6, 0)
+        toastHelpAnchor = tBadge
+    end
     if toastSecHdr.title then
         toastSecHdr.title:ClearAllPoints()
         toastSecHdr.title:SetPoint("TOPLEFT", toastSecHdr.leftBar, "TOPRIGHT", 8, 0)
-        toastSecHdr.title:SetPoint("RIGHT", toastTestBtn, "LEFT", -10, 0)
+        toastSecHdr.title:SetPoint("RIGHT", toastHelpAnchor, "LEFT", -8, 0)
+        toastSecHdr.title:SetJustifyH("LEFT")
+        toastSecHdr.title:SetWordWrap(false)
     end
     if toastSecHdr.subtitle then
         toastSecHdr.subtitle:ClearAllPoints()
         toastSecHdr.subtitle:SetPoint("TOPLEFT", toastSecHdr.title, "BOTTOMLEFT", 0, -2)
-        toastSecHdr.subtitle:SetPoint("RIGHT", toastTestBtn, "LEFT", -10, 0)
+        toastSecHdr.subtitle:SetPoint("RIGHT", toastHelpAnchor, "LEFT", -8, 0)
+        toastSecHdr.subtitle:SetJustifyH("LEFT")
+        toastSecHdr.subtitle:SetWordWrap(true)
+        if toastSecHdr.subtitle.SetMaxLines then toastSecHdr.subtitle:SetMaxLines(2) end
     end
+    f._studioToastSecHdr = toastSecHdr
 
     local function SyncSharedToastHudVisuals()
         if addonTable.ApplyToastVisuals then pcall(addonTable.ApplyToastVisuals) end
@@ -10220,6 +12186,9 @@ function addonTable.CreateMainConfigUI()
         if _G.DynamicLoadToastFrame and not isShown and not _G.DynamicLoadToastFrame.isEditingMode and not InCombatLockdown() then
             _G.DynamicLoadToastFrame:Hide()
         end
+        if not isShown and _G.DynamicSuite and _G.DynamicSuite.HideAllSharedToasts then
+            pcall(_G.DynamicSuite.HideAllSharedToasts)
+        end
         SyncSharedToastHudVisuals()
     end)
     toastVisPills:SetPoint("RIGHT", toastVisRow, "RIGHT", -14, 0)
@@ -10290,6 +12259,7 @@ function addonTable.CreateMainConfigUI()
             end
         end
     )
+    toastScaleSlider.worldPeekLabel = "Toast Size"
     toastScaleSlider:SetPoint("RIGHT", toastScaleRow, "RIGHT", -14, 0)
     toastScaleRow:BindRightControl(toastScaleSlider)
 
@@ -10338,6 +12308,7 @@ function addonTable.CreateMainConfigUI()
             end
         end
     )
+    toastOpacitySlider.worldPeekLabel = "Toast Opacity"
     toastOpacitySlider:SetPoint("RIGHT", toastOpacityRow, "RIGHT", -14, 0)
     toastOpacityRow:BindRightControl(toastOpacitySlider)
 
@@ -10426,7 +12397,7 @@ function addonTable.CreateMainConfigUI()
     local toastSoundRow = CreateThemeStudioRow(
         toastSectionCard,
         "Toast Alert Sound",
-        "Play a crisp Battle.net notification chime when a shared suite alert toast appears.",
+        "Play a subtle chime sound whenever a shared suite alert banner appears on screen.",
         toastInfoDurRow, -5
     )
     local toastSoundPills = UI.CreateSegmentedPills(toastSoundRow, {
@@ -10443,10 +12414,123 @@ function addonTable.CreateMainConfigUI()
             _G.DynamicSuiteDB.global.toastSoundEnabled = enabled
         end
         if DynamicLoadDB then DynamicLoadDB.toastSoundEnabled = enabled end
+        if f._studioToastChimePicker and f._studioToastChimePicker.RefreshValue then
+            f._studioToastChimePicker:RefreshValue()
+        end
         SyncSharedToastHudVisuals()
     end)
     toastSoundPills:SetPoint("RIGHT", toastSoundRow, "RIGHT", -14, 0)
     toastSoundRow:BindRightControl(toastSoundPills)
+
+    local toastChimeRow = CreateThemeStudioRow(
+        toastSectionCard,
+        "Toast Alert Chime",
+        "Choose a custom bundled or SharedMedia alert sound for toast banners and click Play to preview it.",
+        toastSoundRow, -5
+    )
+    local toastModToggleRow = CreateThemeStudioRow(
+        toastSectionCard,
+        "Per-Module Alert Toggles",
+        "Turn off alert toasts for specific modules without muting the rest of DynamicSuite.",
+        toastChimeRow, -5
+    )
+    do
+        local chimePicker = UI.CreateSoundPicker(toastChimeRow, {
+            width       = 200,
+            playWidth   = 56,
+            includeNone = false,
+            title       = "Toast Alert Chime",
+            soundChannel = "Master",
+            fallbackKey = "BLIZZ_BNET_TOAST",
+            getValue    = function()
+                local gTbl = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or {}
+                return gTbl.toastSoundKey or (DynamicLoadDB and DynamicLoadDB.toastSoundKey) or "BLIZZ_BNET_TOAST"
+            end,
+            setValue    = function(val)
+                local gTbl = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal()
+                if gTbl then gTbl.toastSoundKey = val end
+                if _G.DynamicSuiteDB and type(_G.DynamicSuiteDB.global) == "table" then
+                    _G.DynamicSuiteDB.global.toastSoundKey = val
+                end
+                if DynamicLoadDB then DynamicLoadDB.toastSoundKey = val end
+                SyncSharedToastHudVisuals()
+            end,
+            isMasterEnabled = function()
+                local gTbl = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or {}
+                return gTbl.toastSoundEnabled == true or (DynamicLoadDB and DynamicLoadDB.toastSoundEnabled == true) or false
+            end,
+        })
+        toastChimeRow:SetHeight(54)
+        chimePicker:SetPoint("RIGHT", toastChimeRow, "RIGHT", -14, 0)
+        toastChimeRow:BindRightControl(chimePicker)
+        f._studioToastChimeRow = toastChimeRow
+        f._studioToastChimeDropdown = chimePicker.dropdownBtn
+        f._studioToastChimePicker = chimePicker
+        toastSectionCard.extraValueControls = toastSectionCard.extraValueControls or {}
+        table.insert(toastSectionCard.extraValueControls, chimePicker)
+
+        toastModToggleRow:SetHeight(80)
+        toastModToggleRow.titleText:ClearAllPoints()
+        toastModToggleRow.titleText:SetPoint("TOPLEFT", toastModToggleRow, "TOPLEFT", 16, -8)
+        toastModToggleRow.titleText:SetPoint("RIGHT", toastModToggleRow, "RIGHT", -16, 0)
+        toastModToggleRow.descText:ClearAllPoints()
+        toastModToggleRow.descText:SetPoint("TOPLEFT", toastModToggleRow.titleText, "BOTTOMLEFT", 0, -2)
+        toastModToggleRow.descText:SetPoint("RIGHT", toastModToggleRow, "RIGHT", -16, 0)
+        toastModToggleRow.descText:SetWordWrap(true)
+        if toastModToggleRow.descText.SetMaxLines then toastModToggleRow.descText:SetMaxLines(2) end
+
+        local modToggleDefs = {
+            { key = "DynamicLoad",   label = "Load" },
+            { key = "DynamicTalent", label = "Talent" },
+            { key = "DynamicPrep",   label = "Prep" },
+            { key = "DynamicGroup",  label = "Group" },
+            { key = "DynamicChat",   label = "Chat" },
+        }
+        local modToggleBtns = {}
+        local anchorLeft = nil
+        for i, mDef in ipairs(modToggleDefs) do
+            local tBtn = CreateFlatButton(toastModToggleRow, 64, 24, mDef.label, true)
+            if i == 1 then
+                tBtn:SetPoint("BOTTOMLEFT", toastModToggleRow, "BOTTOMLEFT", 16, 10)
+            else
+                tBtn:SetPoint("LEFT", anchorLeft, "RIGHT", 6, 0)
+            end
+            anchorLeft = tBtn
+            tBtn.modKey = mDef.key
+            tBtn:SetScript("OnClick", function()
+                local gTbl = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal()
+                if gTbl then
+                    gTbl.toastModuleEnabled = type(gTbl.toastModuleEnabled) == "table" and gTbl.toastModuleEnabled or {}
+                    local cur = (gTbl.toastModuleEnabled[mDef.key] ~= false)
+                    gTbl.toastModuleEnabled[mDef.key] = (not cur)
+                    if _G.DynamicSuiteDB and type(_G.DynamicSuiteDB.global) == "table" then
+                        _G.DynamicSuiteDB.global.toastModuleEnabled = _G.DynamicSuiteDB.global.toastModuleEnabled or {}
+                        _G.DynamicSuiteDB.global.toastModuleEnabled[mDef.key] = (not cur)
+                    end
+                    if mDef.key == "DynamicGroup" and _G.DynamicGroup and _G.DynamicGroup.UpdateTeleportToast then
+                        pcall(_G.DynamicGroup.UpdateTeleportToast, _G.DynamicGroup)
+                    elseif mDef.key == "DynamicChat" and _G.DynamicChat and _G.DynamicChat.ApplyMentionToastVisuals then
+                        pcall(_G.DynamicChat.ApplyMentionToastVisuals, _G.DynamicChat)
+                    end
+                end
+                if toastModToggleRow.RefreshValue then toastModToggleRow.RefreshValue() end
+            end)
+            modToggleBtns[i] = tBtn
+        end
+        toastModToggleRow.RefreshValue = function()
+            local ar, ag, ab = UI.GetActiveAccentColor()
+            local gTbl = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or {}
+            local map = (type(gTbl.toastModuleEnabled) == "table") and gTbl.toastModuleEnabled or {}
+            for _, tBtn in ipairs(modToggleBtns) do
+                local on = (map[tBtn.modKey] ~= false)
+                tBtn:SetSelected(on, { r = ar, g = ag, b = ab })
+            end
+        end
+        f._studioToastModToggleRow = toastModToggleRow
+        f._studioToastModToggleBtns = modToggleBtns
+        toastSectionCard.extraValueControls = toastSectionCard.extraValueControls or {}
+        table.insert(toastSectionCard.extraValueControls, toastModToggleRow)
+    end
 
     ----------------------------------------------------------------------------
     -- TAB 2: DESKTOP WINDOWS & MENUS (Blizzard Desktop Window Manager + Game Menu & Options Shortcuts)
@@ -10571,11 +12655,11 @@ function addonTable.CreateMainConfigUI()
         yieldStatusBanner.sub = yieldSub
         yieldStatusBanner:Hide()
 
-        -- Section 1: BLIZZARD DESKTOP WINDOW MANAGER (5 Rows with 2-Line Tall 36px L-Bracket Header)
+        -- Section 1: BLIZZARD DESKTOP WINDOW MANAGER (5 Spacious 64px Rows with 2-Line Tall 40px L-Bracket Header)
         desktopWinSectionCard = CreateFrame("Frame", nil, tvChild)
         desktopWinSectionCard:SetPoint("TOPLEFT", tvChild, "TOPLEFT", 0, 0)
         desktopWinSectionCard:SetPoint("TOPRIGHT", tvChild, "TOPRIGHT", 0, 0)
-        desktopWinSectionCard:SetHeight(366)
+        desktopWinSectionCard:SetHeight(414)
         desktopWinSectionCard.bg = UI.SolidTex(desktopWinSectionCard, "BACKGROUND", 0, 0.031, 0.039, 0.055, 0.72)
         desktopWinSectionCard.bg:SetAllPoints()
         UI.CreatePixelBorder(desktopWinSectionCard, 1, 1, 1, 0.08, 2)
@@ -10587,10 +12671,16 @@ function addonTable.CreateMainConfigUI()
             "Open Blizzard panels side-by-side (including windowed Quest Log), drag from any empty space, click to raise, and Ctrl+Scroll to scale.",
             14
         )
+        winSecHdr:SetHeight(40)
+        if winSecHdr.leftBar then winSecHdr.leftBar:SetSize(3, 38) end
+        if winSecHdr.subtitle then
+            winSecHdr.subtitle:SetWordWrap(true)
+            if winSecHdr.subtitle.SetMaxLines then winSecHdr.subtitle:SetMaxLines(2) end
+        end
 
         local function CreateDesktopWinRow(rowTitle, rowDesc, anchorAbove, gapY)
             local row = CreateThemeStudioRow(desktopWinSectionCard, rowTitle, rowDesc, anchorAbove, gapY)
-            row:SetHeight(56)
+            row:SetHeight(64)
             row.titleText:ClearAllPoints()
             row.titleText:SetPoint("TOPLEFT", row, "TOPLEFT", 16, -7)
             row.titleText:SetPoint("RIGHT", row, "RIGHT", -190, 0)
@@ -10598,6 +12688,7 @@ function addonTable.CreateMainConfigUI()
             row.descText:SetPoint("TOPLEFT", row.titleText, "BOTTOMLEFT", 0, -2)
             row.descText:SetPoint("RIGHT", row, "RIGHT", -190, 0)
             row.descText:SetWordWrap(true)
+            if row.descText.SetMaxLines then row.descText:SetMaxLines(3) end
             return row
         end
 
@@ -10967,6 +13058,9 @@ function addonTable.CreateMainConfigUI()
     end)
 
     local studioSectionHeaders = { scHdr, surfSecHdr, winSecHdr, shortSecHdr, toastSecHdr }
+    if winAppearSectionCard and winAppearSectionCard.hdr then
+        table.insert(studioSectionHeaders, winAppearSectionCard.hdr)
+    end
     local studioVisualBtns = { toastEditHudBtn, toastTestBtn, winResetAllBtn }
     local studioValueControls = {
         surfDropdown, extSyncPills, syncPills, altSyncPills, fillPills,
@@ -10974,6 +13068,16 @@ function addonTable.CreateMainConfigUI()
         gmSuitePills, gmHudPills, replaceAddonListPills, spotlightPills,
         toastVisPills, toastBorderPills, toastScaleSlider, toastOpacitySlider, toastActionDurPills, toastInfoDurPills, toastSoundPills,
     }
+    if winAppearSectionCard and winAppearSectionCard.valueControls then
+        for _, ctrl in ipairs(winAppearSectionCard.valueControls) do
+            table.insert(studioValueControls, ctrl)
+        end
+    end
+    if toastSectionCard and toastSectionCard.extraValueControls then
+        for _, ctrl in ipairs(toastSectionCard.extraValueControls) do
+            table.insert(studioValueControls, ctrl)
+        end
+    end
 
     themeView.Refresh = function()
         local gTbl = addonTable.GetSuiteGlobal and addonTable.GetSuiteGlobal() or {}
@@ -11017,6 +13121,7 @@ function addonTable.CreateMainConfigUI()
         local isTab3 = (activeStudioTab == 3)
         swatchCard:SetShown(isTab1)
         surfaceSectionCard:SetShown(isTab1)
+        if winAppearSectionCard then winAppearSectionCard:SetShown(isTab1) end
         toastSectionCard:SetShown(isTab1)
 
         desktopWinSectionCard:SetShown(isTab2)
@@ -11041,17 +13146,17 @@ function addonTable.CreateMainConfigUI()
                 desktopWinSectionCard:ClearAllPoints()
                 desktopWinSectionCard:SetPoint("TOPLEFT", yieldStatusBanner, "BOTTOMLEFT", 0, -10)
                 desktopWinSectionCard:SetPoint("TOPRIGHT", yieldStatusBanner, "BOTTOMRIGHT", 0, -10)
-                tvChild:SetHeight(54 + 10 + 366 + 10 + 273 + 12)
+                tvChild:SetHeight(54 + 10 + 414 + 10 + 293 + 16)
             else
                 yieldStatusBanner:Hide()
                 desktopWinSectionCard:ClearAllPoints()
                 desktopWinSectionCard:SetPoint("TOPLEFT", tvChild, "TOPLEFT", 0, 0)
                 desktopWinSectionCard:SetPoint("TOPRIGHT", tvChild, "TOPRIGHT", 0, 0)
-                tvChild:SetHeight(366 + 10 + 273 + 12)
+                tvChild:SetHeight(414 + 10 + 293 + 16)
             end
         else
             yieldStatusBanner:Hide()
-            tvChild:SetHeight(162 + 10 + 379 + 10 + 442 + 12)
+            tvChild:SetHeight(162 + 10 + 407 + 10 + 413 + 10 + 618 + 16)
         end
 
         for _, hdr in ipairs(studioSectionHeaders) do
@@ -11113,8 +13218,13 @@ function addonTable.CreateMainConfigUI()
     themeView:SetScript("OnShow", function()
         if themeView.Refresh then themeView.Refresh() end
     end)
-    for _, tc in ipairs({ swatchCard, surfRow, fontRow, extSyncRow, syncRow, altSyncRow, fillRow, desktopWinSectionCard, winSideBySideRow, winDragRow, winScaleRow, winResetRow, shortcutSectionCard, gmSuiteRow, gmHudRow, replaceAddonListRow, spotlightRow, toastSectionCard, toastVisRow, toastBorderRow, toastScaleRow, toastOpacityRow, toastActionDurRow, toastInfoDurRow, toastSoundRow }) do
+    for _, tc in ipairs({ swatchCard, surfRow, fontRow, extSyncRow, syncRow, altSyncRow, fillRow, desktopWinSectionCard, winSideBySideRow, winDragRow, winScaleRow, winResetRow, shortcutSectionCard, gmSuiteRow, gmHudRow, replaceAddonListRow, spotlightRow, toastSectionCard, toastVisRow, toastBorderRow, toastScaleRow, toastOpacityRow, toastActionDurRow, toastInfoDurRow, toastSoundRow, toastChimeRow, toastModToggleRow }) do
         table.insert(f.themeCards, tc)
+    end
+    if winAppearSectionCard and winAppearSectionCard.cardsToTheme then
+        for _, tc in ipairs(winAppearSectionCard.cardsToTheme) do
+            table.insert(f.themeCards, tc)
+        end
     end
     end
 
@@ -12461,6 +14571,7 @@ function addonTable.CreateMainConfigUI()
         surfRowBox:SetHeight(56)
 
         local surfDefs = {
+            { key = "PITCH_OLED",     label = "Pitch OLED",     desc = "True OLED #000000",   col = { 0.000, 0.000, 0.000 } },
             { key = "MIDNIGHT_BLACK", label = "Midnight Pitch", desc = "Pitch Black #040506", col = { 0.016, 0.020, 0.024 } },
             { key = "OBSIDIAN_DARK",  label = "Obsidian Dark",  desc = "Deep Obsidian",       col = { 0.031, 0.039, 0.051 } },
             { key = "SLATE_STEEL",    label = "Slate Steel",    desc = "Cool Slate",          col = { 0.055, 0.068, 0.090 } },
@@ -12647,16 +14758,17 @@ function addonTable.CreateMainConfigUI()
 
         local function LayoutStepStyleRow(w)
             local useW = (w and w > 120) and w or (qsStyleChild:GetWidth() or 720)
-            local gap = 8
-            local cw = math.max(96, math.floor((useW - (gap * 3)) / 4))
-            for i = 1, 4 do
+            local nCards = math.max(1, #surfBtns)
+            local gap = 6
+            local cw = math.max(82, math.floor((useW - (gap * (nCards - 1))) / nCards))
+            for i = 1, nCards do
                 local sb = surfBtns[i]
                 sb:ClearAllPoints()
                 if i == 1 then
                     sb:SetPoint("TOPLEFT", surfRowBox, "TOPLEFT", 0, 0)
                     sb:SetWidth(cw)
-                elseif i == 4 then
-                    sb:SetPoint("LEFT", surfBtns[3], "RIGHT", gap, 0)
+                elseif i == nCards then
+                    sb:SetPoint("LEFT", surfBtns[i - 1], "RIGHT", gap, 0)
                     sb:SetPoint("TOPRIGHT", surfRowBox, "TOPRIGHT", 0, 0)
                 else
                     sb:SetPoint("LEFT", surfBtns[i - 1], "RIGHT", gap, 0)
@@ -15485,6 +17597,9 @@ function addonTable.CreateMainConfigUI()
                 end
                 if _G.DynamicLoadToastFrame and not InCombatLockdown() then
                     if isShown then _G.DynamicLoadToastFrame:Show() else _G.DynamicLoadToastFrame:Hide() end
+                end
+                if not isShown and _G.DynamicSuite and _G.DynamicSuite.HideAllSharedToasts then
+                    pcall(_G.DynamicSuite.HideAllSharedToasts)
                 end
                 if f.themeView and f.themeView.Refresh and f.themeView:IsShown() then
                     f.themeView.Refresh()
@@ -19022,6 +21137,8 @@ function addonTable.CreateMainConfigUI()
             addonTable.CreateMainConfigUI()
         end
         UI.CloseAllPopups()
+        if UI.DetachTopLivePreview then UI.DetachTopLivePreview() end
+        if UI.HideSectionHelpTip then UI.HideSectionHelpTip() end
         local requestedStudioTab = nil
         local requestedGuidedStep = nil
         local optNum = tonumber(optionalTabIndex)
@@ -19141,6 +21258,11 @@ function addonTable.CreateMainConfigUI()
 
         if f.SyncWorkspaceGeometry then f.SyncWorkspaceGeometry() end
         if f.workspace then f.workspace:Show() end
+        if f.workspaceFilterBar then f.workspaceFilterBar:SetShown(activeWorkspaceView ~= "EDIT_MODE") end
+        if f.ApplyInModuleCardFilter and activeWorkspaceView ~= "SEARCH_VIEW" then
+            f.ApplyInModuleCardFilter("")
+        end
+        if f.UpdateRailSearchBoxVisual then f.UpdateRailSearchBoxVisual() end
         if f.EnsureDynamicLoadWorkspaceMounted then f.EnsureDynamicLoadWorkspaceMounted() end
         if activeWorkspaceView == "DYNAMICLOAD" and not f.dlView then
             selectedPeerModuleKey = "DynamicLoad"
@@ -19395,6 +21517,7 @@ function addonTable.CreateMainConfigUI()
 
         if f.SyncWorkspaceGeometry then f.SyncWorkspaceGeometry() end
         if f.workspace then f.workspace:Show() end
+        if f.UpdateRailSearchBoxVisual then f.UpdateRailSearchBoxVisual() end
         if f.EnsureDynamicLoadWorkspaceMounted then f.EnsureDynamicLoadWorkspaceMounted() end
         if activeWorkspaceView == "DYNAMICLOAD" and not f.dlView then
             selectedPeerModuleKey = "DynamicLoad"
@@ -19530,9 +21653,10 @@ function addonTable.CreateMainConfigUI()
         if f.leftRail then f.leftRail:Show() end
         if f.railModuleScroll then f.railModuleScroll:Show() end
         if f.railModuleChild then f.railModuleChild:Show() end
-        if f.railSearchWrap then f.railSearchWrap:Show() end
+        if f.railSearchWrap then f.railSearchWrap:Hide() end
+        if f.workspaceFilterBar then f.workspaceFilterBar:SetShown(activeWorkspaceView ~= "EDIT_MODE") end
+        if f.ApplyWorkspaceHostTopOffset then f.ApplyWorkspaceHostTopOffset(f._lastConflictBannerOffset or 0) end
         if f.modSectionHdr then f.modSectionHdr:Show() end
-        if f.resetSortBtn then f.resetSortBtn:Show() end
         if f.studioSectionHdr then f.studioSectionHdr:Show() end
         if f.railStudioBtns then
             for _, sBtn in ipairs(f.railStudioBtns) do
@@ -19541,6 +21665,7 @@ function addonTable.CreateMainConfigUI()
         end
         if f.SyncWorkspaceGeometry then f.SyncWorkspaceGeometry() end
         if f.workspace then f.workspace:Show() end
+        if f.UpdateRailSearchBoxVisual then f.UpdateRailSearchBoxVisual() end
         addonTable.ApplySuiteThemeAndGeometry()
         if f.RefreshLeftRailLayout then f.RefreshLeftRailLayout() end
         if f.ReflowDlTopTrack then f.ReflowDlTopTrack() end
@@ -19570,9 +21695,10 @@ function addonTable.CreateMainConfigUI()
                 if self.leftRail then self.leftRail:Show() end
                 if self.railModuleScroll then self.railModuleScroll:Show() end
                 if self.railModuleChild then self.railModuleChild:Show() end
-                if self.railSearchWrap then self.railSearchWrap:Show() end
+                if self.railSearchWrap then self.railSearchWrap:Hide() end
+                if self.workspaceFilterBar then self.workspaceFilterBar:SetShown(activeWorkspaceView ~= "EDIT_MODE") end
+                if self.ApplyWorkspaceHostTopOffset then self.ApplyWorkspaceHostTopOffset(self._lastConflictBannerOffset or 0) end
                 if self.modSectionHdr then self.modSectionHdr:Show() end
-                if self.resetSortBtn then self.resetSortBtn:Show() end
                 if self.studioSectionHdr then self.studioSectionHdr:Show() end
                 if self.railStudioBtns then
                     for _, sBtn in ipairs(self.railStudioBtns) do
@@ -19614,6 +21740,8 @@ function addonTable.CreateMainConfigUI()
             self.railSearchBox:ClearFocus()
         end
         UI.CloseAllPopups()
+        if UI.EndWorldPeek then UI.EndWorldPeek() end
+        if UI.DetachTopLivePreview then UI.DetachTopLivePreview() end
         if not self._minimizedForHudDrag then
             if floatingEditPill then
                 floatingEditPill:Hide()
@@ -19734,6 +21862,8 @@ function addonTable.OnSuiteEnterCombat()
         addonTable._suppressCombatManualClose = true
         mainFrame:Hide()
         UI.CloseAllPopups()
+        if UI.EndWorldPeek then UI.EndWorldPeek() end
+        if UI.DetachTopLivePreview then UI.DetachTopLivePreview() end
         addonTable._suppressCombatManualClose = false
         local pill = addonTable.EnsureCombatRestorePill()
         if pill then pill:Show() end
@@ -20148,6 +22278,17 @@ do
     _G.DynamicSuite.UI.CreateSectionHeader = UI.CreateSectionHeader
     _G.DynamicSuite.UI.CreateDropdown = UI.CreateDropdown
     _G.DynamicSuite.UI.CreateSegmentedPills = UI.CreateSegmentedPills
+    _G.DynamicSuite.UI.CreateBinarySwitch = UI.CreateBinarySwitch
+    _G.DynamicSuite.UI.CreateObsidianScrollArea = UI.CreateObsidianScrollArea
+    _G.DynamicSuite.UI.CreateSectionHelpBadge = UI.CreateSectionHelpBadge
+    _G.DynamicSuite.UI.RefreshAllHelpBadges = UI.RefreshAllHelpBadges
+    _G.DynamicSuite.UI.StartContextualGuideTour = UI.StartContextualGuideTour
+    _G.DynamicSuite.UI.BeginWorldPeek = UI.BeginWorldPeek
+    _G.DynamicSuite.UI.UpdateWorldPeek = UI.UpdateWorldPeek
+    _G.DynamicSuite.UI.EndWorldPeek = UI.EndWorldPeek
+    _G.DynamicSuite.UI.AttachTopLivePreview = UI.AttachTopLivePreview
+    _G.DynamicSuite.UI.DetachTopLivePreview = UI.DetachTopLivePreview
+    _G.DynamicSuite.UI.IsTopLivePreviewActive = UI.IsTopLivePreviewActive
     _G.DynamicSuite.UI.CreateInlineSubDrawer = UI.CreateInlineSubDrawer
     _G.DynamicSuite.UI.CreateSubDrawerButton = UI.CreateSubDrawerButton
     _G.DynamicSuite.UI.CreateSubDrawerTuneButton = UI.CreateSubDrawerButton

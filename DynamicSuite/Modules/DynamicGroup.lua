@@ -315,8 +315,8 @@ local DEFAULTS = {
 
     -- UI State
     activeSubTab = 1,
-    whisperDrawerExpanded = true,
-    noteDrawerExpanded = true,
+    whisperDrawerExpanded = false,
+    noteDrawerExpanded = false,
 }
 
 local REGION_ORDER = { "OCE", "USW", "USC", "USE", "LATAM", "BR" }
@@ -477,8 +477,22 @@ local function GetFontPath()
     return "Fonts\\FRIZQT__.TTF"
 end
 
+local function GetSuiteSurface()
+    if _G.DynamicSuite and _G.DynamicSuite.UI and type(_G.DynamicSuite.UI.GetActiveSurfaceColors) == "function" then
+        local okS, sf = pcall(_G.DynamicSuite.UI.GetActiveSurfaceColors)
+        if okS and type(sf) == "table" then
+            return sf
+        end
+    end
+    return nil
+end
+
 local function SetSafeFont(fs, size, flags)
     if not fs or not fs.SetFont then return end
+    if _G.DynamicSuite and _G.DynamicSuite.UI and type(_G.DynamicSuite.UI.SetFont) == "function" then
+        pcall(_G.DynamicSuite.UI.SetFont, fs, size or 12, flags or "")
+        return
+    end
     local ok = fs:SetFont(GetFontPath(), size or 12, flags or "")
     if not ok then
         fs:SetFont("Fonts\\FRIZQT__.TTF", size or 12, flags or "")
@@ -2822,12 +2836,12 @@ local function PerformLFGSignUp(entry, isDoubleClick, explicitResultID)
     end
 
     local db = EnsureDB()
-    local wantAutoSubmit = (db.oneClickSignUp == true) and (not IsPlayerInCombat()) and (not IsAnySignUpModifierDown())
+    local wantQuickSnap = (db.oneClickSignUp == true) and (not IsPlayerInCombat()) and (not IsAnySignUpModifierDown())
 
-    -- Prefer Blizzard's own SignUpButton:Click() when Blizzard already selected liveResultID;
+    -- Prefer Blizzard's own SearchPanel SignUpButton when Blizzard already selected liveResultID;
     -- fall back cleanly to LFGListApplicationDialog_Show and a non-mutating SearchPanel proxy
     -- for LFGListSearchPanel_SignUp without ever writing to sp.selectedResult.
-    isPerformingAutoSignUp = wantAutoSubmit
+    isPerformingAutoSignUp = wantQuickSnap
     local function TryClickSearchPanelSignUpBtn()
         if not sp.SignUpButton or type(sp.SignUpButton.Click) ~= "function" then return end
         local spCanClick = true
@@ -2851,30 +2865,21 @@ local function PerformLFGSignUp(entry, isDoubleClick, explicitResultID)
         local signUpTarget = spAlreadySelected and sp or setmetatable({ selectedResult = liveResultID }, { __index = sp })
         pcall(_G.LFGListSearchPanel_SignUp, signUpTarget)
     end
-    if not IsDialogShownNow() then
+    if spAlreadySelected and not IsDialogShownNow() then
         TryClickSearchPanelSignUpBtn()
     end
     isPerformingAutoSignUp = false
 
     dialog = GetDialog()
-    -- True 1-Click Sign-Up: synchronously submit inside the user's hardware LeftButton click stack
-    if wantAutoSubmit and dialog and not IsPlayerInCombat() and not IsAnySignUpModifierDown() and IsDialogShownNow() then
+    -- Zero-Taint Quick Sign-Up (Retail 12.1.5 / 12.1.7): never invoke dialog.SignUpButton:Click()
+    -- programmatically (C_LFGList.ApplyToGroup blocks addon-initiated submit clicks). Instead,
+    -- pre-fill role/note safely and snap Blizzard's Sign Up button right under the user's cursor
+    -- so the player's own untainted hardware click submits cleanly.
+    if wantQuickSnap and dialog and not IsPlayerInCombat() and not IsAnySignUpModifierDown() and IsDialogShownNow() then
         if OnLFGListApplicationDialogUpdateRoles then
             OnLFGListApplicationDialogUpdateRoles(dialog)
         end
-        local signUpBtn = dialog.SignUpButton
-        if signUpBtn and type(signUpBtn.Click) == "function" then
-            local canClick = true
-            if type(signUpBtn.IsEnabled) == "function" then
-                local okEn, isEn = pcall(signUpBtn.IsEnabled, signUpBtn)
-                canClick = (okEn and not IsSecretValue(isEn) and isEn == true)
-            end
-            if canClick then
-                pcall(signUpBtn.Click, signUpBtn)
-            end
-        end
-        -- Only fall back to snapping the Sign Up button under the cursor if the dialog remained open
-        if IsDialogShownNow() and SnapDialogSignUpUnderCursor then
+        if SnapDialogSignUpUnderCursor then
             SnapDialogSignUpUnderCursor(dialog)
             C_Timer.After(0, function()
                 local curDlg = GetDialog()
@@ -2883,7 +2888,7 @@ local function PerformLFGSignUp(entry, isDoubleClick, explicitResultID)
                 end
             end)
         end
-    elseif not wantAutoSubmit and dialog and _dgDialogState[dialog] and not IsPlayerInCombat() then
+    elseif not wantQuickSnap and dialog and _dgDialogState[dialog] and not IsPlayerInCombat() then
         -- Guarantee standard centred position even when opening via fallback paths or when already shown
         pcall(dialog.ClearAllPoints, dialog)
         pcall(dialog.SetPoint, dialog, "CENTER", UIParent, "CENTER", 0, 100)
@@ -3973,9 +3978,9 @@ local function ShowObsidianDropdown(anchorBtn, options, currentValue, onSelect, 
             row.bg:SetColorTexture(1, 1, 1, 0)
 
             row.check = row:CreateTexture(nil, "ARTWORK")
-            row.check:SetSize(12, 12)
-            row.check:SetPoint("LEFT", row, "LEFT", 10, 0)
-            row.check:SetTexture(ICON_CHECK)
+            row.check:SetSize(6, 6)
+            row.check:SetPoint("LEFT", row, "LEFT", 12, 0)
+            row.check:SetColorTexture(1, 1, 1, 1)
             DisableTexPixelSnap(row.check)
 
             row.text = row:CreateFontString(nil, "OVERLAY")
@@ -4136,9 +4141,9 @@ local function ShowRegionPopover(anchorBtn)
             row.bg:SetColorTexture(1, 1, 1, 0)
 
             row.check = row:CreateTexture(nil, "ARTWORK")
-            row.check:SetSize(11, 11)
-            row.check:SetPoint("LEFT", row, "LEFT", 8, 0)
-            row.check:SetTexture(ICON_CHECK)
+            row.check:SetSize(6, 6)
+            row.check:SetPoint("LEFT", row, "LEFT", 10, 0)
+            row.check:SetColorTexture(1, 1, 1, 1)
             DisableTexPixelSnap(row.check)
 
             row.dot = row:CreateTexture(nil, "ARTWORK")
@@ -4148,7 +4153,7 @@ local function ShowRegionPopover(anchorBtn)
             DisableTexPixelSnap(row.dot)
 
             row.badgeText = row:CreateFontString(nil, "OVERLAY")
-            SetSafeFont(row.badgeText, 10, "OUTLINE")
+            SetSafeFont(row.badgeText, 10, "")
             row.badgeText:SetPoint("LEFT", row, "LEFT", 26, 0)
             row.badgeText:SetWidth(48)
             row.badgeText:SetJustifyH("LEFT")
@@ -4206,7 +4211,7 @@ local function ShowRegionPopover(anchorBtn)
                 local rc = GetRegionColor(rKey)
                 local isOn = (db.enabledRegions[rKey] ~= false)
 
-                SetSafeFont(r.badgeText, 10, "OUTLINE")
+                SetSafeFont(r.badgeText, 10, "")
                 SetSafeFont(r.titleText, 11, "")
                 r.badgeText:SetText(FormatRegionTag(rKey, m.badge))
                 r.titleText:SetText(m.pillLabel)
@@ -4385,9 +4390,9 @@ local function ShowFilterPopover(anchorBtn)
             row.bg:SetColorTexture(1, 1, 1, 0)
 
             row.check = row:CreateTexture(nil, "ARTWORK")
-            row.check:SetSize(11, 11)
-            row.check:SetPoint("LEFT", row, "LEFT", 8, 0)
-            row.check:SetTexture(ICON_CHECK)
+            row.check:SetSize(6, 6)
+            row.check:SetPoint("LEFT", row, "LEFT", 10, 0)
+            row.check:SetColorTexture(1, 1, 1, 1)
             DisableTexPixelSnap(row.check)
 
             row.dot = row:CreateTexture(nil, "ARTWORK")
@@ -4397,7 +4402,7 @@ local function ShowFilterPopover(anchorBtn)
             DisableTexPixelSnap(row.dot)
 
             row.badgeText = row:CreateFontString(nil, "OVERLAY")
-            SetSafeFont(row.badgeText, 10, "OUTLINE")
+            SetSafeFont(row.badgeText, 10, "")
             row.badgeText:SetPoint("LEFT", row, "LEFT", 26, 0)
             row.badgeText:SetWidth(48)
             row.badgeText:SetJustifyH("LEFT")
@@ -4455,7 +4460,7 @@ local function ShowFilterPopover(anchorBtn)
                 local isOn = (db[opt.key] == true)
                 local lbl = opt.labelFn and opt.labelFn() or opt.label
 
-                SetSafeFont(r.badgeText, 10, "OUTLINE")
+                SetSafeFont(r.badgeText, 10, "")
                 SetSafeFont(r.titleText, 11, "")
                 r.badgeText:SetText("|c" .. col.hex .. opt.badge .. "|r")
                 r.titleText:SetText(lbl or "")
@@ -4690,18 +4695,18 @@ function DynamicGroup:EnsureLFGMiniBar()
         ShowFilterPopover(s)
     end)
 
-    -- 4. Dedicated 1-Click Sign-Up Toggle Pill ([ 1-Click: ON ] / [ 1-Click: OFF ])
+    -- 4. Dedicated Quick Sign-Up Toggle Pill ([ Quick: ON ] / [ Quick: OFF ])
     bar.oneClickBtn = CreateMiniPill(bar, 72, "LEFT", bar.roleBtn, "RIGHT", 3, false)
     function bar.oneClickBtn:RefreshOneClickStyle()
         local isOn = EnsureDB().oneClickSignUp and true or false
         if isOn then
             self:SetBackdropColor(0.06, 0.16, 0.12, 0.96)
             self:SetBackdropBorderColor(0.204, 0.827, 0.600, 0.85)
-            self.label:SetText("|cFF34D3991-Click: ON|r")
+            self.label:SetText("|cFF34D399Quick: ON|r")
         else
             self:SetBackdropColor(0.08, 0.09, 0.12, 0.95)
             self:SetBackdropBorderColor(0.15, 0.17, 0.21, 0.95)
-            self.label:SetText("|cFF64748B1-Click: OFF|r")
+            self.label:SetText("|cFF64748BQuick: OFF|r")
         end
     end
     bar.oneClickBtn:HookScript("OnEnter", function(s)
@@ -4710,9 +4715,9 @@ function DynamicGroup:EnsureLFGMiniBar()
             local accHex = string.format("%02X%02X%02X", math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5))
             _G.GameTooltip:SetOwner(s, "ANCHOR_TOP")
             _G.GameTooltip:ClearLines()
-            _G.GameTooltip:AddLine("One-Click Sign-Up", 1, 1, 1)
-            _G.GameTooltip:AddLine("|cFF34D399Left-Click:|r |cFFE2E8F0Toggle instant 1-Click Sign-Up ON or OFF.|r", 0.886, 0.910, 0.941, true)
-            _G.GameTooltip:AddLine("|cFF" .. accHex .. "Hold Shift / Alt:|r |cFFE2E8F0Manually customise role & note when clicking a group.|r", 0.886, 0.910, 0.941, true)
+            _G.GameTooltip:AddLine("Quick Sign-Up (Cursor Snap)", 1, 1, 1)
+            _G.GameTooltip:AddLine("|cFF34D399Left-Click:|r |cFFE2E8F0Toggle Quick Sign-Up ON or OFF. Clicking a group fills your role and note and snaps the Sign Up button under your cursor for a quick confirm click.|r", 0.886, 0.910, 0.941, true)
+            _G.GameTooltip:AddLine("|cFF" .. accHex .. "Hold Shift / Alt:|r |cFFE2E8F0Keep the Sign-Up box centred to edit your role and note manually.|r", 0.886, 0.910, 0.941, true)
             _G.GameTooltip:Show()
         end
     end)
@@ -5830,12 +5835,19 @@ local function IsPlayerAlreadyInsideTargetDungeon(meta)
     return false
 end
 
-function DynamicGroup:UpdateTeleportToast(playAudioOnRosterIncrease)
+function DynamicGroup:UpdateTeleportToast(playAudioOnRosterIncrease, forceAudio)
     local db = EnsureDB()
     local data = self.activeTeleportToastData
     if not data or IsYieldingSharedHooks() or (not data.isPreview and db.showGroupTeleportToast == false) then
         self:HideTeleportToast()
         return
+    end
+    if not data.isPreview and _G.DynamicSuite and type(_G.DynamicSuite.IsModuleToastEnabled) == "function" then
+        local okAllowed, allowed = pcall(_G.DynamicSuite.IsModuleToastEnabled, "DynamicGroup")
+        if okAllowed and allowed == false then
+            self:HideTeleportToast()
+            return
+        end
     end
 
     local inGroup = SafeIsInGroup()
@@ -5850,11 +5862,35 @@ function DynamicGroup:UpdateTeleportToast(playAudioOnRosterIncrease)
         numMembers = math.max(1, math.min(5, tonumber(numMembers) or 1))
     end
 
-    if playAudioOnRosterIncrease then
-        local prevCount = data.lastMemberCount or 0
-        if numMembers > prevCount then
-            if type(_G.PlaySound) == "function" then
-                if numMembers >= 5 and prevCount < 5 then
+    local prevCount = data.lastMemberCount or 0
+    local wantAudio = (forceAudio == true)
+    if playAudioOnRosterIncrease and numMembers > prevCount then
+        wantAudio = true
+    end
+    local isFullChime = (numMembers >= 5 and (prevCount < 5 or forceAudio == true))
+    if wantAudio then
+        local soundAllowed = true
+        if not data.isPreview and _G.DynamicSuite and type(_G.DynamicSuite.IsModuleToastEnabled) == "function" then
+            local okEn, en = pcall(_G.DynamicSuite.IsModuleToastEnabled, "DynamicGroup")
+            if okEn and en == false then soundAllowed = false end
+        end
+        local stAudio = (_G.DynamicSuite and type(_G.DynamicSuite.GetSharedToastStyle) == "function") and _G.DynamicSuite.GetSharedToastStyle() or nil
+        if stAudio and stAudio.soundEnabled == false then
+            soundAllowed = false
+        end
+        if soundAllowed then
+            local gModSounds = _G.DynamicSuiteDB and type(_G.DynamicSuiteDB.global) == "table" and _G.DynamicSuiteDB.global.toastModuleSounds
+            local customKey = (type(gModSounds) == "table") and gModSounds["DynamicGroup"] or nil
+            if type(customKey) == "string" and customKey ~= "" then
+                if customKey ~= "NONE" and _G.DynamicSuite then
+                    if type(_G.DynamicSuite.PlaySuiteSound) == "function" then
+                        pcall(_G.DynamicSuite.PlaySuiteSound, customKey, "Master")
+                    elseif type(_G.DynamicSuite.PreviewToastSound) == "function" then
+                        pcall(_G.DynamicSuite.PreviewToastSound, customKey)
+                    end
+                end
+            elseif type(_G.PlaySound) == "function" then
+                if isFullChime then
                     pcall(_G.PlaySound, (_G.SOUNDKIT and _G.SOUNDKIT.READY_CHECK) or 8960, "Master")
                 else
                     pcall(_G.PlaySound, (_G.SOUNDKIT and _G.SOUNDKIT.IG_PLAYER_INVITE) or 880, "Master")
@@ -5938,6 +5974,7 @@ function DynamicGroup:UpdateTeleportToast(playAudioOnRosterIncrease)
     if _G.DynamicSuite and type(_G.DynamicSuite.ShowSharedToast) == "function" then
         local okShown, resShown = pcall(_G.DynamicSuite.ShowSharedToast, toast, {
             toastKind = "ACTION",
+            moduleKey = "DynamicGroup",
             title = titleDisplay,
             badge = rosterLine,
             subtext = statusLine,
@@ -6223,15 +6260,7 @@ function DynamicGroup:CheckHostedListingTeleportToast(overrideMeta)
         hasSeenInGroup = true,
     }
 
-    if type(_G.PlaySound) == "function" then
-        if numMembers >= 5 then
-            pcall(_G.PlaySound, (_G.SOUNDKIT and _G.SOUNDKIT.READY_CHECK) or 8960, "Master")
-        else
-            pcall(_G.PlaySound, (_G.SOUNDKIT and _G.SOUNDKIT.IG_PLAYER_INVITE) or 880, "Master")
-        end
-    end
-
-    self:UpdateTeleportToast(false)
+    self:UpdateTeleportToast(false, true)
 end
 
 function DynamicGroup:TriggerJoinerTeleportToast(searchResultID, groupName, sourceTag)
@@ -6387,15 +6416,7 @@ function DynamicGroup:TriggerJoinerTeleportToast(searchResultID, groupName, sour
         hasSeenInGroup = inGroup,
     }
 
-    if type(_G.PlaySound) == "function" then
-        if curMembers >= 5 then
-            pcall(_G.PlaySound, (_G.SOUNDKIT and _G.SOUNDKIT.READY_CHECK) or 8960, "Master")
-        else
-            pcall(_G.PlaySound, (_G.SOUNDKIT and _G.SOUNDKIT.IG_PLAYER_INVITE) or 880, "Master")
-        end
-    end
-
-    self:UpdateTeleportToast(false)
+    self:UpdateTeleportToast(false, true)
 end
 
 function DynamicGroup:HandleApplicationStatusUpdated(searchResultID, newStatus, oldStatus, groupName)
@@ -6471,15 +6492,7 @@ function DynamicGroup:TriggerTeleportToastPreview(mode)
         lastMemberCount = count,
     }
 
-    if type(_G.PlaySound) == "function" then
-        if isFull then
-            pcall(_G.PlaySound, (_G.SOUNDKIT and _G.SOUNDKIT.READY_CHECK) or 8960, "Master")
-        else
-            pcall(_G.PlaySound, (_G.SOUNDKIT and _G.SOUNDKIT.IG_PLAYER_INVITE) or 880, "Master")
-        end
-    end
-
-    self:UpdateTeleportToast(false)
+    self:UpdateTeleportToast(false, true)
 end
 
 function DynamicGroup:CycleTeleportToastPreview()
@@ -6636,15 +6649,33 @@ OnLFGListApplicationDialogUpdateRoles = function(dialog)
     if roleBtn and roleBtn.CheckButton then
         local okShown, shown = pcall(roleBtn.IsShown, roleBtn)
         if okShown and not IsSecretValue(shown) and shown then
-            pcall(roleBtn.CheckButton.SetChecked, roleBtn.CheckButton, true)
-            if type(_G.LFGListApplicationDialog_UpdateValidState) == "function" then
-                isUpdatingDialogValidState = true
-                pcall(_G.LFGListApplicationDialog_UpdateValidState, dialog)
-                isUpdatingDialogValidState = false
-            elseif type(dialog.UpdateValidState) == "function" then
-                isUpdatingDialogValidState = true
-                pcall(dialog.UpdateValidState, dialog)
-                isUpdatingDialogValidState = false
+            local alreadyChecked = false
+            if type(roleBtn.CheckButton.GetChecked) == "function" then
+                local okChk, rawChk = pcall(roleBtn.CheckButton.GetChecked, roleBtn.CheckButton)
+                if okChk and not IsSecretValue(rawChk) and rawChk == true then
+                    alreadyChecked = true
+                end
+            end
+            if not alreadyChecked then
+                pcall(roleBtn.CheckButton.SetChecked, roleBtn.CheckButton, true)
+            end
+            local needValidUpdate = (not alreadyChecked)
+            if not needValidUpdate and dialog.SignUpButton and type(dialog.SignUpButton.IsEnabled) == "function" then
+                local okEn, isEn = pcall(dialog.SignUpButton.IsEnabled, dialog.SignUpButton)
+                if okEn and not IsSecretValue(isEn) and isEn == false then
+                    needValidUpdate = true
+                end
+            end
+            if needValidUpdate then
+                if type(_G.LFGListApplicationDialog_UpdateValidState) == "function" then
+                    isUpdatingDialogValidState = true
+                    pcall(_G.LFGListApplicationDialog_UpdateValidState, dialog)
+                    isUpdatingDialogValidState = false
+                elseif type(dialog.UpdateValidState) == "function" then
+                    isUpdatingDialogValidState = true
+                    pcall(dialog.UpdateValidState, dialog)
+                    isUpdatingDialogValidState = false
+                end
             end
         end
     end
@@ -6832,6 +6863,8 @@ function DynamicGroup:UpdateAutoRefreshTicker()
         self.refreshTicker = nil
     end
 
+    if IsModuleDisabledInSuite("DynamicGroup") then return end
+
     local db = EnsureDB()
     local interval = tonumber(db.autoRefreshInterval) or 0
     if interval <= 0 then return end
@@ -6852,7 +6885,7 @@ local function OnLFGSearchEntryClick(entry, button)
     if button ~= nil and (IsSecretValue(button) or button ~= "LeftButton") then return end
     local db = EnsureDB()
     if not db.oneClickSignUp then return end
-    -- Holding Shift/Alt/Ctrl passes through to PerformLFGSignUp with wantAutoSubmit=false
+    -- Holding Shift/Alt/Ctrl passes through to PerformLFGSignUp with wantQuickSnap=false
     -- so the Sign-Up dialog opens normally at its centred position for manual role/note editing.
     PerformLFGSignUp(entry, false, nil)
 end
@@ -7372,7 +7405,7 @@ local function CreateObsidianScrollArea(parent)
     track:SetPoint("BOTTOMRIGHT", scrollFrame, "BOTTOMRIGHT", 10, 2)
     track:EnableMouse(true)
     track:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8" })
-    track:SetBackdropColor(1, 1, 1, 0.05)
+    track:SetBackdropColor(0.035, 0.039, 0.051, 0.90)
 
     local thumb = CreateFrame("Button", nil, track, "BackdropTemplate")
     thumb:SetWidth(4)
@@ -7383,11 +7416,9 @@ local function CreateObsidianScrollArea(parent)
     thumb:SetBackdropColor(0.38, 0.45, 0.56, 0.85)
 
     local function RefreshThumbColor()
-        if thumb.isDragging then
+        if thumb.isDragging or thumb:IsMouseOver() then
             local ar, ag, ab = GetSuiteAccent()
             thumb:SetBackdropColor(ar, ag, ab, 0.95)
-        elseif thumb:IsMouseOver() then
-            thumb:SetBackdropColor(0.52, 0.60, 0.72, 0.95)
         else
             thumb:SetBackdropColor(0.38, 0.45, 0.56, 0.85)
         end
@@ -7814,12 +7845,19 @@ local function AttachSegmentedSwitchToCard(card, getValue, onToggle, offText, on
         local fillAlpha = (_G.DynamicSuiteDB and _G.DynamicSuiteDB.global and _G.DynamicSuiteDB.global.pillFillAlpha) or 0.42
         if isEnabled then
             offBtn.OffBar:Hide()
-            offBtn:SetBackdropColor(0.059, 0.071, 0.094, 0)
-            offBtn:SetBackdropBorderColor(0, 0, 0, 0)
-            offBtn.label:SetTextColor(0.55, 0.60, 0.68)
+            if offBtn._hover then
+                offBtn:SetBackdropColor(0.085, 0.100, 0.135, 0.95)
+                offBtn:SetBackdropBorderColor(ar, ag, ab, 0.65)
+                offBtn.label:SetTextColor(0.88, 0.92, 0.98)
+            else
+                offBtn:SetBackdropColor(0.059, 0.071, 0.094, 0)
+                offBtn:SetBackdropBorderColor(0, 0, 0, 0)
+                offBtn.label:SetTextColor(0.55, 0.60, 0.68)
+            end
 
-            onBtn:SetBackdropColor(ar * fillAlpha, ag * fillAlpha, ab * fillAlpha, 0.96)
-            onBtn:SetBackdropBorderColor(ar, ag, ab, 0.95)
+            local onFill = onBtn._hover and math.min(0.62, fillAlpha + 0.10) or fillAlpha
+            onBtn:SetBackdropColor(ar * onFill, ag * onFill, ab * onFill, 0.98)
+            onBtn:SetBackdropBorderColor(ar, ag, ab, onBtn._hover and 1.0 or 0.95)
             onBtn.check:ClearAllPoints()
             onBtn.check:SetPoint("LEFT", onBtn, "LEFT", 8, 0)
             onBtn.check:SetColorTexture(1, 1, 1, 0.98)
@@ -7829,18 +7867,29 @@ local function AttachSegmentedSwitchToCard(card, getValue, onToggle, offText, on
             onBtn.label:SetTextColor(0.98, 0.99, 1.00)
         else
             offBtn.OffBar:Show()
-            offBtn:SetBackdropColor(0.118, 0.141, 0.188, 0.98)
-            offBtn:SetBackdropBorderColor(0.392, 0.455, 0.545, 0.90)
+            offBtn:SetBackdropColor(offBtn._hover and 0.145 or 0.118, offBtn._hover and 0.172 or 0.141, offBtn._hover and 0.228 or 0.188, 0.98)
+            offBtn:SetBackdropBorderColor(offBtn._hover and ar or 0.392, offBtn._hover and ag or 0.455, offBtn._hover and ab or 0.545, 0.95)
             offBtn.label:SetTextColor(0.886, 0.910, 0.941)
 
-            onBtn:SetBackdropColor(0.059, 0.071, 0.094, 0)
-            onBtn:SetBackdropBorderColor(0, 0, 0, 0)
+            if onBtn._hover then
+                onBtn:SetBackdropColor(0.085, 0.100, 0.135, 0.95)
+                onBtn:SetBackdropBorderColor(ar, ag, ab, 0.65)
+                onBtn.label:SetTextColor(0.88, 0.92, 0.98)
+            else
+                onBtn:SetBackdropColor(0.059, 0.071, 0.094, 0)
+                onBtn:SetBackdropBorderColor(0, 0, 0, 0)
+                onBtn.label:SetTextColor(0.55, 0.60, 0.68)
+            end
             onBtn.check:Hide()
             onBtn.label:ClearAllPoints()
             onBtn.label:SetPoint("CENTER", onBtn, "CENTER", 0, 0)
-            onBtn.label:SetTextColor(0.55, 0.60, 0.68)
         end
     end
+
+    offBtn:SetScript("OnEnter", function(self) self._hover = true; wrap:RefreshValue() end)
+    offBtn:SetScript("OnLeave", function(self) self._hover = false; wrap:RefreshValue() end)
+    onBtn:SetScript("OnEnter", function(self) self._hover = true; wrap:RefreshValue() end)
+    onBtn:SetScript("OnLeave", function(self) self._hover = false; wrap:RefreshValue() end)
 
     offBtn:SetScript("OnClick", function()
         CloseActiveDropdown()
@@ -7890,7 +7939,7 @@ local function CreateSubDrawerToggleBar(card, subCount, getExpanded, setExpanded
     label:SetPoint("CENTER", bar, "CENTER", 8, 0)
     label:SetJustifyH("CENTER")
     label:SetWordWrap(false)
-    label:SetText(string.format("Sub-Settings (%d)", subCount or 1))
+    label:SetText(string.format("Customise (%d)", subCount or 1))
     bar.label = label
 
     local chev = bar:CreateTexture(nil, "OVERLAY")
@@ -7908,7 +7957,7 @@ local function CreateSubDrawerToggleBar(card, subCount, getExpanded, setExpanded
         local ar, ag, ab = GetSuiteAccent()
         local fillAlpha = ((_G.DynamicSuiteDB and _G.DynamicSuiteDB.global and _G.DynamicSuiteDB.global.pillFillAlpha) or 0.42)
         SetSafeFont(label, 11, "")
-        label:SetText(string.format("Sub-Settings (%d)", subCount or 1))
+        label:SetText(string.format("Customise (%d)", subCount or 1))
         if isOpen then
             self:SetBackdropColor(ar * (fillAlpha * 0.60), ag * (fillAlpha * 0.60), ab * (fillAlpha * 0.60), 0.96)
             self:SetBackdropBorderColor(ar, ag, ab, 0.95)
@@ -8141,6 +8190,9 @@ local function RenderGroupEmbedded(arg1, arg2)
         "Filter Premade LFG groups by datacentre region, M+ rating, and party utility.",
         root
     )
+    if _G.DynamicSuite and _G.DynamicSuite.UI and type(_G.DynamicSuite.UI.CreateSectionHelpBadge) == "function" then
+        pcall(_G.DynamicSuite.UI.CreateSectionHelpBadge, sec1a, "group_finder")
+    end
     local sec1b = CreateSectionBox(
         page1,
         "SEARCH SORTING, OVERLAYS & QUICK SIGN-UP",
@@ -8711,9 +8763,9 @@ local function RenderGroupEmbedded(arg1, arg2)
     anyBtn:SetPoint("LEFT", scopeWrap, "LEFT", 1, 0)
     anyBtn:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
     anyBtn.check = anyBtn:CreateTexture(nil, "ARTWORK")
-    anyBtn.check:SetSize(11, 11)
-    anyBtn.check:SetTexture(ICON_CHECK)
-    anyBtn.check:SetPoint("LEFT", anyBtn, "LEFT", 8, 0)
+    anyBtn.check:SetSize(6, 6)
+    anyBtn.check:SetColorTexture(1, 1, 1, 1)
+    anyBtn.check:SetPoint("LEFT", anyBtn, "LEFT", 10, 0)
     anyBtn.label = anyBtn:CreateFontString(nil, "OVERLAY")
     SetSafeFont(anyBtn.label, 10, "")
     anyBtn.label:SetText("Anyone")
@@ -8723,9 +8775,9 @@ local function RenderGroupEmbedded(arg1, arg2)
     gfBtn:SetPoint("RIGHT", scopeWrap, "RIGHT", -1, 0)
     gfBtn:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
     gfBtn.check = gfBtn:CreateTexture(nil, "ARTWORK")
-    gfBtn.check:SetSize(11, 11)
-    gfBtn.check:SetTexture(ICON_CHECK)
-    gfBtn.check:SetPoint("LEFT", gfBtn, "LEFT", 8, 0)
+    gfBtn.check:SetSize(6, 6)
+    gfBtn.check:SetColorTexture(1, 1, 1, 1)
+    gfBtn.check:SetPoint("LEFT", gfBtn, "LEFT", 10, 0)
     gfBtn.label = gfBtn:CreateFontString(nil, "OVERLAY")
     SetSafeFont(gfBtn.label, 10, "")
     gfBtn.label:SetText("Guild & Friends Only")
@@ -9008,7 +9060,7 @@ local function RenderGroupEmbedded(arg1, arg2)
     root.allControls[#root.allControls + 1] = c3_keysGuild
 
     -- Card 3.3c: Dungeon Joined & Group Full Teleport Toast
-    local c3_tpToast = CreateCardRow(sec3a, 94,
+    local c3_tpToast = CreateCardRow(sec3a, 106,
         "Dungeon Joined & Group Full Teleport Toast",
         "Shows a dungeon teleport alert when hosting or joining a Premade Group (follows Shared Alert Toast settings)."
     )
@@ -9073,10 +9125,10 @@ local function RenderGroupEmbedded(arg1, arg2)
     page3.orderedCards[#page3.orderedCards + 1] = c3_tpToast
     root.allControls[#root.allControls + 1] = c3_tpToast
 
-    -- Card 3.3b: Instant One-Click Sign-Up
+    -- Card 3.3b: Quick Sign-Up (Cursor Snap)
     local c3_oneClick = CreateCardRow(sec3b, 62,
-        "Instant One-Click Sign-Up",
-        "Applies immediately when clicking a group using your active role and note (hold Shift/Alt to edit)."
+        "Quick Sign-Up (Cursor Snap)",
+        "Opens the Sign-Up box on click, pre-fills your role and note, and snaps Blizzard's Sign Up button right under your cursor for a clean confirm click (hold Shift or Alt to edit manually)."
     )
     AttachSegmentedSwitchToCard(c3_oneClick,
         function() return EnsureDB().oneClickSignUp end,
@@ -9330,8 +9382,23 @@ function DynamicGroup:RefreshConfigUI()
     if activeTab < 1 or activeTab > 3 then activeTab = 1 end
 
     local ar, ag, ab = GetSuiteAccent()
+    local sf = GetSuiteSurface()
+    local secBg = (sf and sf.panel) or { 0.055, 0.063, 0.082, 0.96 }
+    local cardBg = (sf and sf.card) or { 0.078, 0.090, 0.122, 0.95 }
+    local barBg = (sf and sf.header) or { 0.043, 0.051, 0.071, 0.98 }
+    local edgeCol = (sf and sf.border) or { 0.145, 0.165, 0.212, 0.95 }
+    if root.tabBar then
+        root.tabBar:SetBackdropColor(barBg[1], barBg[2], barBg[3], barBg[4] or 0.98)
+        root.tabBar:SetBackdropBorderColor(edgeCol[1], edgeCol[2], edgeCol[3], edgeCol[4] or 0.95)
+    end
+    for _, pg in ipairs(root.tabPages or {}) do
+        for _, sec in ipairs(pg.sections or {}) do
+            sec:SetBackdropColor(secBg[1], secBg[2], secBg[3], secBg[4] or 0.96)
+            sec:SetBackdropBorderColor(edgeCol[1], edgeCol[2], edgeCol[3], edgeCol[4] or 0.95)
+        end
+    end
 
-    -- Top Segmented Tab Bar (#14171F cells, #252A36 1px border, active Suite Accent border/tint)
+    -- Top Segmented Tab Bar
     if root.ReflowGroupTabBar then root.ReflowGroupTabBar() end
     for idx, btn in ipairs(root.tabButtons or {}) do
         SetSafeFont(btn.text, 11, "")
@@ -9341,8 +9408,8 @@ function DynamicGroup:RefreshConfigUI()
             btn:SetBackdropBorderColor(ar, ag, ab, 0.95)
             btn.text:SetTextColor(1, 1, 1, 1)
         else
-            btn:SetBackdropColor(0.078, 0.090, 0.122, 0.96) -- #14171F
-            btn:SetBackdropBorderColor(0.145, 0.165, 0.212, 0.95) -- #252A36
+            btn:SetBackdropColor(cardBg[1], cardBg[2], cardBg[3], cardBg[4] or 0.96)
+            btn:SetBackdropBorderColor(edgeCol[1], edgeCol[2], edgeCol[3], edgeCol[4] or 0.95)
             btn.text:SetTextColor(0.68, 0.74, 0.82, 1)
         end
     end
@@ -9352,6 +9419,8 @@ function DynamicGroup:RefreshConfigUI()
     end
 
     for _, c in ipairs(trackedCardRows) do
+        if c.SetBackdropColor then c:SetBackdropColor(cardBg[1], cardBg[2], cardBg[3], cardBg[4] or 0.95) end
+        if c.SetBackdropBorderColor then c:SetBackdropBorderColor(edgeCol[1], edgeCol[2], edgeCol[3], edgeCol[4] or 1.00) end
         if c.title then c.title:SetTextColor(0.97, 0.98, 1.0, 1.0) end
     end
 
@@ -9629,8 +9698,8 @@ local function EnsureStandaloneWindow()
                 _G.GameTooltip:SetOwner(s, "ANCHOR_TOPLEFT")
                 _G.GameTooltip:ClearLines()
                 _G.GameTooltip:AddLine("Resize Window", 1, 1, 1)
-                _G.GameTooltip:AddLine("|cFF34D399Left-Drag:|r |cFFE2E8F0Resize DynamicGroup window.|r", 0.886, 0.910, 0.941)
-                _G.GameTooltip:AddLine("|cFF34D399Right-Click:|r |cFFE2E8F0Reset size to 860x600.|r", 0.886, 0.910, 0.941)
+                _G.GameTooltip:AddLine(string.format("|cFF%02X%02X%02XLeft-Drag:|r |cFFE2E8F0Resize DynamicGroup window.|r", math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5)), 0.886, 0.910, 0.941)
+                _G.GameTooltip:AddLine(string.format("|cFF%02X%02X%02XRight-Click:|r |cFFE2E8F0Reset size to 860x600.|r", math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(b * 255 + 0.5)), 0.886, 0.910, 0.941)
                 _G.GameTooltip:Show()
             end
         end)
@@ -9745,6 +9814,10 @@ local function RegisterWithDynamicSuite()
         OpenWorkspace = function() return OpenGroupWorkspace() end,
         GetStatusText = function() return GetGroupStatusText() end,
         OnDisableInSuite = function()
+            if DynamicGroup.refreshTicker then
+                DynamicGroup.refreshTicker:Cancel()
+                DynamicGroup.refreshTicker = nil
+            end
             if DynamicGroup.lfgMiniBar then
                 if not IsPlayerInCombat() then
                     DynamicGroup.lfgMiniBar:Hide()

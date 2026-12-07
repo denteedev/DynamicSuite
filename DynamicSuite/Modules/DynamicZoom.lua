@@ -190,11 +190,11 @@ local DEFAULTS = {
     -- Engine 1: Max-Zoom, Reactive Scroll Accelerator & Collision Occlusion Shield
     maxZoomYards = 39,                  -- 15 to 39 yards (maps to 1.0 - 2.6 factor)
     reactiveScrollEnabled = true,       -- DynamicCam-style reactive scroll flick acceleration
-    scrollDrawerOpen = true,            -- Sub-Settings (1) inline sub-drawer state
+    scrollDrawerOpen = false,           -- Customise (1) inline sub-drawer state
     flickBoost = 3.0,                   -- 1.0x to 5.0x quadratic flick multiplier
     scrollSpeed = 35,                   -- Base zoom glide speed (15 to 50)
     indirectVisibility = true,          -- Foliage & Pillar Alpha Raycast Shield
-    pillarDrawerOpen = true,            -- Sub-Settings (1) inline sub-drawer state
+    pillarDrawerOpen = false,           -- Customise (1) inline sub-drawer state
     indirectOffset = 1.5,               -- Pillar Pre-Zoom Sensitivity (1.0 to 10.0, step 0.5)
     waterCollisionShield = true,        -- Prevents camera snapping over lakes during Skyriding
     reduceUnexpectedMovement = true,    -- Dampens sudden ramp/stairs camera jerks
@@ -1439,7 +1439,7 @@ local function CreateSegmentedSwitchCard(parent, yOffset, titleText, descText, g
         tuneLabel:SetPoint("CENTER", tuneBar, "CENTER", 8, 0)
         tuneLabel:SetJustifyH("CENTER")
         tuneLabel:SetWordWrap(false)
-        tuneLabel:SetText(string.format("Sub-Settings (%d)", subCount))
+        tuneLabel:SetText(string.format("Customise (%d)", subCount))
 
         tuneChevron = tuneBar:CreateTexture(nil, "ARTWORK")
         tuneChevron:SetSize(11, 11)
@@ -1506,7 +1506,7 @@ local function CreateSegmentedSwitchCard(parent, yOffset, titleText, descText, g
             if isOn then
                 tuneBar:Show()
                 local open = (tuneSpec.isOpen() ~= false)
-                tuneLabel:SetText(string.format("Sub-Settings (%d)", subCount))
+                tuneLabel:SetText(string.format("Customise (%d)", subCount))
                 if open then
                     ApplyBackdrop(card, s.card, { a.r, a.g, a.b, 0.85 })
                     ApplyBackdrop(tuneBar, { a.r * (fillAlpha * 0.60), a.g * (fillAlpha * 0.60), a.b * (fillAlpha * 0.60), 0.96 }, { a.r, a.g, a.b, 0.95 })
@@ -1977,9 +1977,9 @@ local function CreateDropdownCard(parent, yOffset, titleText, descText, optionsL
             if not item then
                 item = CreateFrame("Button", nil, menu, "BackdropTemplate")
                 local chk = item:CreateTexture(nil, "ARTWORK")
-                chk:SetSize(10, 10)
-                chk:SetPoint("LEFT", item, "LEFT", 8, 0)
-                chk:SetTexture(ICON_CHECK)
+                chk:SetSize(6, 6)
+                chk:SetPoint("LEFT", item, "LEFT", 10, 0)
+                chk:SetColorTexture(1, 1, 1, 1)
                 item.chk = chk
 
                 local itemText = item:CreateFontString(nil, "OVERLAY")

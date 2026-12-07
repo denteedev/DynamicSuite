@@ -553,8 +553,9 @@ local function CreateHarness(opts)
     env.CompleteQuest = function()
         calls.CompleteQuest = calls.CompleteQuest + 1
     end
-    env.GetQuestReward = function()
+    env.GetQuestReward = function(choiceIdx)
         calls.GetQuestReward = calls.GetQuestReward + 1
+        calls.GetQuestRewardChoice = choiceIdx
     end
     env.CloseQuest = function()
         calls.CloseQuest = calls.CloseQuest + 1
@@ -1810,6 +1811,144 @@ RunTest("T21: Wipe Auto-Release Timers Respect CanSafelyAutoRelease Self-Rez Opt
     h.FireEvent("PLAYER_REGEN_ENABLED")
     h.AdvanceTime(0.75)
     assertEqual(h.calls.RepopMe, 2, "PLAYER_REGEN_ENABLED wipe releases spirit once no self-rez option exists")
+end)
+
+-- ============================================================================
+-- TEST 22: DynamicDialogue Currency / Warband Reputation Quest Choices (Midnight)
+-- ============================================================================
+RunTest("T22: DynamicDialogue Currency/Reputation Quest Choices Render Cleanly Without Bogus Items", function()
+    local h = CreateHarness({ withSuite = true })
+    h.LoadModule(DIALOGUE_PATH, "DynamicSuite")
+    h.FireEvent("ADDON_LOADED", "DynamicSuite")
+    h.FireEvent("PLAYER_LOGIN")
+
+    local env = h.env
+    env.Enum.QuestLootType = { Item = 0, Currency = 1 }
+    env.LOOT_LIST_CURRENCY = 1
+
+    h.state.interactingQuest = true
+    h.state.npcName = "Biergoth"
+    h.state.questTitle = "Murder Row"
+    h.state.rewardText = "Choose a Midnight faction to receive Warband Reputation."
+    h.state.questChoices = 5
+
+    -- Simulate Blizzard returning LOOT_LIST_CURRENCY for all 5 choices and 1 guaranteed reward
+    env.GetNumQuestRewards = function() return 1 end
+    env.GetQuestItemInfoLootType = function(kind, idx)
+        if kind == "choice" or kind == "reward" then
+            return 1 -- Enum.QuestLootType.Currency
+        end
+        return 0
+    end
+
+    -- Simulate bogus low-ID item data (slots 1-3) and nil (slots 4-5) if GetQuestItemInfo is wrongly called
+    local bogusCalls = 0
+    env.GetQuestItemInfo = function(kind, idx)
+        bogusCalls = bogusCalls + 1
+        if idx == 1 then return "Patchwork Belt", 132493, 100000, 1 end
+        if idx == 2 then return "Dalaran Pendant", 133294, 100000, 2 end
+        if idx == 3 then return "Worn Shortsword", 135324, 100000, 1 end
+        return nil
+    end
+
+    local choiceCurrencies = {
+        [1] = { name = "Silvermoon Court",       texture = 5891170, currencyID = 3301, quality = 3, totalRewardAmount = 100000, displayAmount = 1000 },
+        [2] = { name = "Amani Tribe",            texture = 5891171, currencyID = 3302, quality = 3, totalRewardAmount = 1500 },
+        [3] = { name = "Hara'ti Wardens",        texture = 5891172, currencyID = 3303, quality = 3, bonusRewardAmount = 2500 },
+        [4] = { name = "The Singularity",        texture = 5891173, currencyID = 3304, quality = 4, totalRewardAmount = 500 },
+        -- Slot 5 intentionally omitted from C_QuestOffer so GetQuestCurrencyInfo + GetQuestCurrencyID fallback is exercised
+    }
+    env.C_QuestOffer = {
+        GetQuestRewardCurrencyInfo = function(kind, idx)
+            if kind == "choice" then return choiceCurrencies[idx] end
+            if kind == "reward" and idx == 1 then
+                return { name = "Valorstones", texture = 463446, currencyID = 3008, quality = 2, totalRewardAmount = 150 }
+            end
+            return nil
+        end,
+    }
+    env.GetQuestCurrencyInfo = function(kind, idx)
+        if kind == "choice" and idx == 5 then
+            return "Vanguard of the Light", 5891174, 1000, 3
+        end
+        return nil
+    end
+    env.GetQuestCurrencyID = function(kind, idx)
+        if kind == "choice" and idx == 5 then return 3305 end
+        return nil
+    end
+    -- Also return the same Valorstones in GetQuestRewardCurrencies to verify zero duplication
+    env.C_QuestInfoSystem = {
+        GetQuestRewardCurrencies = function()
+            return {
+                { name = "Valorstones", texture = 463446, currencyID = 3008, quality = 2, totalRewardAmount = 150 },
+            }
+        end,
+    }
+
+    -- Track tooltip calls
+    local tipCalls = { questItem = {}, questCurrency = {}, currencyByID = {} }
+    env.GameTooltip.SetQuestItem = function(_, kind, idx)
+        table.insert(tipCalls.questItem, { kind = kind, idx = idx })
+    end
+    env.GameTooltip.SetQuestCurrency = function(_, kind, idx)
+        table.insert(tipCalls.questCurrency, { kind = kind, idx = idx })
+    end
+    env.GameTooltip.SetCurrencyByID = function(_, curID)
+        table.insert(tipCalls.currencyByID, curID)
+    end
+
+    env.DynamicDialogue:ShowQuestComplete()
+
+    assertEqual(bogusCalls, 0, "Must never call GetQuestItemInfo on LOOT_LIST_CURRENCY slots")
+
+    local reader = env.DynamicDialogueReaderFrame
+    assertTrue(reader ~= nil and reader:IsShown(), "DynamicDialogue reader opens for Murder Row turn-in")
+
+    local visibleCards = {}
+    for _, c in ipairs(reader.rewardCards or {}) do
+        if c:IsShown() then
+            table.insert(visibleCards, c)
+        end
+    end
+    assertEqual(#visibleCards, 6, "All 5 reputation choices + 1 deduplicated Valorstones reward render cleanly")
+
+    local expectedNames = {
+        "Silvermoon Court",
+        "Amani Tribe",
+        "Hara'ti Wardens",
+        "The Singularity",
+        "Vanguard of the Light",
+        "Valorstones",
+    }
+    local expectedCounts = { "1K", "1.5K", "2.5K", "500", "1K", "150" }
+    for i = 1, 6 do
+        assertEqual(visibleCards[i].nameText:GetText(), expectedNames[i], "Card " .. i .. " displays exact currency/faction name")
+        assertEqual(visibleCards[i].countText:GetText(), expectedCounts[i], "Card " .. i .. " displays clean compact amount")
+    end
+
+    -- Hover choice 4 -> uses SetQuestCurrency("choice", 4), never SetQuestItem
+    visibleCards[4]:GetScript("OnEnter")(visibleCards[4])
+    assertEqual(#tipCalls.questItem, 0, "Currency choice hover must never call SetQuestItem")
+    assertEqual(#tipCalls.questCurrency, 1, "Currency choice hover calls SetQuestCurrency")
+    assertEqual(tipCalls.questCurrency[1].kind, "choice", "SetQuestCurrency receives 'choice' kind")
+    assertEqual(tipCalls.questCurrency[1].idx, 4, "SetQuestCurrency receives choice index 4")
+
+    -- Fallback to SetCurrencyByID when SetQuestCurrency is unavailable
+    local savedSetQC = env.GameTooltip.SetQuestCurrency
+    env.GameTooltip.SetQuestCurrency = nil
+    visibleCards[5]:GetScript("OnEnter")(visibleCards[5])
+    assertEqual(#tipCalls.currencyByID, 1, "Falls back to SetCurrencyByID when SetQuestCurrency is absent")
+    assertEqual(tipCalls.currencyByID[1], 3305, "Fallback SetCurrencyByID passes choice 5 currencyID (3305)")
+    env.GameTooltip.SetQuestCurrency = savedSetQC
+
+    -- Primary button starts disabled until a choice is picked, then submits GetQuestReward(4)
+    assertEqual(reader.priBtn:IsEnabled(), false, "Complete Quest disabled until player clicks a choice")
+    visibleCards[4]:Click()
+    assertEqual(reader.priBtn:IsEnabled(), true, "Clicking currency choice 4 enables Complete Quest")
+    reader.priBtn:Click()
+    assertEqual(h.calls.GetQuestReward, 1, "Complete Quest submits GetQuestReward once")
+    assertEqual(h.calls.GetQuestRewardChoice, 4, "GetQuestReward receives exact selected choice index 4")
 end)
 
 print(string.format("\nSummary: %d passed, %d failed", passed, failed))
