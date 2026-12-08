@@ -417,42 +417,81 @@ local THEME_PRESETS = {
     GOLD     = { name = "Royal Amber",     r = 0.96, g = 0.72, b = 0.18, hex = "F5B82E" },
 }
 
+local function BuildDualRGBA(r, g, b, a)
+    local cr = (type(r) == "number") and r or 0.035
+    local cg = (type(g) == "number") and g or 0.039
+    local cb = (type(b) == "number") and b or 0.051
+    local ca = (type(a) == "number") and a or 1.00
+    return { cr, cg, cb, ca, r = cr, g = cg, b = cb, a = ca }
+end
+
+local function BuildSurfacePreset(name, header, rail, panel, card, border)
+    local hCol = BuildDualRGBA(header[1], header[2], header[3], header[4])
+    local rCol = BuildDualRGBA(rail[1], rail[2], rail[3], rail[4])
+    local pCol = BuildDualRGBA(panel[1], panel[2], panel[3], panel[4])
+    local cCol = BuildDualRGBA(card[1], card[2], card[3], card[4])
+    local cellCol = BuildDualRGBA(
+        math.min(1, cCol[1] + 0.018),
+        math.min(1, cCol[2] + 0.020),
+        math.min(1, cCol[3] + 0.028),
+        math.max(0.84, cCol[4])
+    )
+    local bCol = border and BuildDualRGBA(border[1], border[2], border[3], border[4])
+        or BuildDualRGBA(0.145, 0.165, 0.212, 0.95)
+    return {
+        name   = name,
+        bg     = pCol,
+        panel  = pCol,
+        header = hCol,
+        rail   = rCol,
+        card   = cCol,
+        cell   = cellCol,
+        bevel  = rCol,
+        border = bCol,
+    }
+end
+
 local SURFACE_THEMES = {
-    PITCH_OLED = {
-        name   = "Pitch OLED (Ultra Contrast)",
-        header = { r = 0.000, g = 0.000, b = 0.000, a = 1.00 },
-        rail   = { r = 0.000, g = 0.000, b = 0.000, a = 1.00 },
-        panel  = { r = 0.000, g = 0.000, b = 0.000, a = 0.99 },
-        card   = { r = 0.020, g = 0.024, b = 0.031, a = 0.96 },
-    },
-    MIDNIGHT_BLACK = {
-        name   = "Midnight Pitch Black",
-        header = { r = 0.015, g = 0.018, b = 0.024, a = 1.00 },
-        rail   = { r = 0.024, g = 0.027, b = 0.035, a = 1.00 },
-        panel  = { r = 0.035, g = 0.039, b = 0.051, a = 0.99 },
-        card   = { r = 0.055, g = 0.063, b = 0.082, a = 0.96 },
-    },
-    OBSIDIAN_DARK = {
-        name   = "Obsidian Dark (Default)",
-        header = { r = 0.035, g = 0.039, b = 0.051, a = 1.00 },
-        rail   = { r = 0.047, g = 0.055, b = 0.071, a = 0.99 },
-        panel  = { r = 0.067, g = 0.075, b = 0.094, a = 0.98 },
-        card   = { r = 0.090, g = 0.102, b = 0.129, a = 0.96 },
-    },
-    SLATE_STEEL = {
-        name   = "Slate Steel",
-        header = { r = 0.055, g = 0.067, b = 0.090, a = 1.00 },
-        rail   = { r = 0.071, g = 0.086, b = 0.114, a = 0.99 },
-        panel  = { r = 0.090, g = 0.106, b = 0.141, a = 0.98 },
-        card   = { r = 0.118, g = 0.137, b = 0.180, a = 0.96 },
-    },
-    SMOKED_GLASS = {
-        name   = "Smoked Glass",
-        header = { r = 0.045, g = 0.055, b = 0.075, a = 0.92 },
-        rail   = { r = 0.055, g = 0.067, b = 0.090, a = 0.88 },
-        panel  = { r = 0.075, g = 0.090, b = 0.118, a = 0.86 },
-        card   = { r = 0.102, g = 0.122, b = 0.157, a = 0.84 },
-    },
+    PITCH_OLED = BuildSurfacePreset(
+        "Pitch OLED (Ultra Contrast)",
+        { 0.000, 0.000, 0.000, 1.00 },
+        { 0.000, 0.000, 0.000, 1.00 },
+        { 0.000, 0.000, 0.000, 0.99 },
+        { 0.020, 0.024, 0.031, 0.96 },
+        { 0.110, 0.128, 0.168, 0.95 }
+    ),
+    MIDNIGHT_BLACK = BuildSurfacePreset(
+        "Midnight Pitch Black",
+        { 0.015, 0.018, 0.024, 1.00 },
+        { 0.024, 0.027, 0.035, 1.00 },
+        { 0.035, 0.039, 0.051, 0.99 },
+        { 0.055, 0.063, 0.082, 0.96 },
+        { 0.145, 0.165, 0.212, 0.95 }
+    ),
+    OBSIDIAN_DARK = BuildSurfacePreset(
+        "Obsidian Dark (Default)",
+        { 0.035, 0.039, 0.051, 1.00 },
+        { 0.047, 0.055, 0.071, 0.99 },
+        { 0.067, 0.075, 0.094, 0.98 },
+        { 0.090, 0.102, 0.129, 0.96 },
+        { 0.145, 0.165, 0.212, 0.95 }
+    ),
+    SLATE_STEEL = BuildSurfacePreset(
+        "Slate Steel",
+        { 0.055, 0.067, 0.090, 1.00 },
+        { 0.071, 0.086, 0.114, 0.99 },
+        { 0.090, 0.106, 0.141, 0.98 },
+        { 0.118, 0.137, 0.180, 0.96 },
+        { 0.180, 0.208, 0.268, 0.95 }
+    ),
+    SMOKED_GLASS = BuildSurfacePreset(
+        "Smoked Glass",
+        { 0.045, 0.055, 0.075, 0.92 },
+        { 0.055, 0.067, 0.090, 0.88 },
+        { 0.075, 0.090, 0.118, 0.86 },
+        { 0.102, 0.122, 0.157, 0.84 },
+        { 0.160, 0.185, 0.235, 0.90 }
+    ),
 }
 
 local function GetStandaloneSurfaceColors(dm)
@@ -11767,10 +11806,10 @@ function DM:ShowStudioModal(mode)
         sumFS:SetPoint("RIGHT", slashPill, "LEFT", -10, 0)
         sumFS:SetJustifyH("LEFT")
         self:StyleFont(sumFS, 11, "", COLORS.TextSilver)
-        sumFS:SetText("Floating Focus Icon and World Flare bars alongside [DynamicMark] and [DynamicKick] macros.")
+        sumFS:SetText("Floating Focus Icon and World Flare bars with per-zone visibility alongside [DynamicMark] and [DynamicKick] macros.")
 
         local tips = {
-            "Generate [DynamicMark] and [DynamicKick] in Tab 3 so your interrupt swaps automatically by spec.",
+            "Generate [DynamicMark] and [DynamicKick] in Tab 3 so your interrupt swaps automatically by spec, and tick active zones in Tab 1 to keep Focus Icons out of raids.",
             "Out of combat, Shift + Left-Drag the Focus Icons or World Flare bar to snap-move them (hold Alt to fine-tune); Right-Click empty bar space or Shift + Right-Click an icon for " .. hudCmd .. ".",
             "Bind optional World Flare keys in Tab 2 (World Flares) to place or clear ground markers at cursor.",
         }
@@ -12452,7 +12491,7 @@ function DM:EnsureStandaloneShell()
             else
                 local regMod = Suite.modules[mInfo.key] or Suite.modules[mInfo.addon]
                 if regMod then
-                    local renderFn = regMod.RenderEmbedded or regMod.Render or regMod.BuildUI or regMod.Build or regMod.CreatePanel
+                    local renderFn = regMod.RenderEmbedded or regMod.BuildEmbeddedPanel or regMod.Render or regMod.BuildUI or regMod.Build or regMod.CreatePanel
                     if type(renderFn) == "function" then
                         self:SelectActiveModuleInShell(mInfo.key, regMod)
                     elseif type(regMod.ToggleUI) == "function" then

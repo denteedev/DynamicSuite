@@ -6,6 +6,8 @@
 ## [Unreleased]
 
 ### Improved
+* **Surface Palette & Embedded Panel Parity (`08/12/2026`):** Normalised all standalone `SURFACE_THEMES` presets (including **Pitch OLED**) to expose both numeric `[1..4]` and named `r, g, b, a` channels across `bg`, `panel`, `header`, `rail`, `card`, `cell`, `bevel`, and `border`, and added `BuildEmbeddedPanel` to the standalone shell's embedded renderer lookup.
+* **Quick Guide Copy Polish (`08/12/2026`):** Updated the standalone `?` Quick Guide modal summary and first tip to note per-zone Focus Icon visibility alongside `[DynamicMark]` and `[DynamicKick]` macros.
 * **Slim Sidebar Button Polish (`07/12/2026`):** Shortened the sidebar HUD button label to **HUD Edit** and widened the bottom **Changelog** and **Support** buttons inside the standalone sidebar so all labels display cleanly without ellipsis truncation.
 * **Zone-Based Focus Icons & Top-Anchored 1:1 Live Previews (`06/12/2026`):** Added **Show Focus Icons by Zone** options (`Open World`, `Dungeons`, `Raids`, `PvP`, and `Delves` -- hiding Focus Icons in raids by default while keeping Dungeons and Delves active) alongside true-scale **Preview Bar Above Window** and **Preview Flares Above Window** controls with live zone testing.
 * **Pitch OLED Theme, Readability, World-Peek & Standalone Parity (`06/12/2026`):** Added the **Pitch OLED** surface option, **Readability (+1pt)** larger text option, subtle window transparency while dragging scale and opacity sliders (**Slider World-Peek**), contextual **`?`** help badges, and consistent dark scrollbars, switch hovers, and collapsed `Customise` drawers matching the latest theme modal and slim footer layout.

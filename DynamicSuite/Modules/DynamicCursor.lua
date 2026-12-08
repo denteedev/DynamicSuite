@@ -1964,8 +1964,16 @@ do
             edgeSize = edgeSize or 1,
             insets = { left = 1, right = 1, top = 1, bottom = 1 },
         })
-        frame:SetBackdropColor(bg[1], bg[2], bg[3], bg[4] or 0.96)
-        frame:SetBackdropBorderColor(border[1], border[2], border[3], border[4] or 0.95)
+        local br = (type(bg) == "table" and ((type(bg[1]) == "number" and bg[1]) or (type(bg.r) == "number" and bg.r))) or 0.035
+        local bgG = (type(bg) == "table" and ((type(bg[2]) == "number" and bg[2]) or (type(bg.g) == "number" and bg.g))) or 0.039
+        local bb = (type(bg) == "table" and ((type(bg[3]) == "number" and bg[3]) or (type(bg.b) == "number" and bg.b))) or 0.051
+        local ba = (type(bg) == "table" and ((type(bg[4]) == "number" and bg[4]) or (type(bg.a) == "number" and bg.a))) or 0.96
+        local er = (type(border) == "table" and ((type(border[1]) == "number" and border[1]) or (type(border.r) == "number" and border.r))) or 0.145
+        local eg = (type(border) == "table" and ((type(border[2]) == "number" and border[2]) or (type(border.g) == "number" and border.g))) or 0.165
+        local eb = (type(border) == "table" and ((type(border[3]) == "number" and border[3]) or (type(border.b) == "number" and border.b))) or 0.212
+        local ea = (type(border) == "table" and ((type(border[4]) == "number" and border[4]) or (type(border.a) == "number" and border.a))) or 0.95
+        frame:SetBackdropColor(br, bgG, bb, ba)
+        frame:SetBackdropBorderColor(er, eg, eb, ea)
     end
 
     local function CreateTrue4pxSlider(parent, width, minV, maxV, stepV, fmtFn, getFn, setFn)

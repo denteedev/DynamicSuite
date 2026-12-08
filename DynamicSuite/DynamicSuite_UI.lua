@@ -138,42 +138,81 @@ local ACCENT_PRESETS = {
 }
 UI.ACCENT_PRESETS = ACCENT_PRESETS
 
+local function BuildDualRGBA(r, g, b, a)
+    local cr = (type(r) == "number") and r or 0.035
+    local cg = (type(g) == "number") and g or 0.039
+    local cb = (type(b) == "number") and b or 0.051
+    local ca = (type(a) == "number") and a or 1.00
+    return { cr, cg, cb, ca, r = cr, g = cg, b = cb, a = ca }
+end
+
+local function BuildSurfacePreset(name, header, rail, panel, card, border)
+    local hCol = BuildDualRGBA(header[1], header[2], header[3], header[4])
+    local rCol = BuildDualRGBA(rail[1], rail[2], rail[3], rail[4])
+    local pCol = BuildDualRGBA(panel[1], panel[2], panel[3], panel[4])
+    local cCol = BuildDualRGBA(card[1], card[2], card[3], card[4])
+    local cellCol = BuildDualRGBA(
+        math.min(1, cCol[1] + 0.018),
+        math.min(1, cCol[2] + 0.020),
+        math.min(1, cCol[3] + 0.028),
+        math.max(0.84, cCol[4])
+    )
+    local bCol = border and BuildDualRGBA(border[1], border[2], border[3], border[4])
+        or BuildDualRGBA(0.145, 0.165, 0.212, 0.95)
+    return {
+        name   = name,
+        bg     = pCol,
+        panel  = pCol,
+        header = hCol,
+        rail   = rCol,
+        card   = cCol,
+        cell   = cellCol,
+        bevel  = rCol,
+        border = bCol,
+    }
+end
+
 local SURFACE_THEMES = {
-    ["MIDNIGHT_BLACK"] = {
-        name   = "Midnight Pitch Black (Default)",
-        header = { r = 0.015, g = 0.018, b = 0.024, a = 1.00 }, -- #040506
-        rail   = { r = 0.024, g = 0.027, b = 0.035, a = 1.00 }, -- #060709
-        panel  = { r = 0.035, g = 0.039, b = 0.051, a = 0.99 }, -- #090A0D
-        card   = { r = 0.055, g = 0.063, b = 0.082, a = 0.96 }, -- #0E1015
-    },
-    ["OBSIDIAN_DARK"] = {
-        name   = "Obsidian Dark",
-        header = { r = 0.035, g = 0.039, b = 0.051, a = 1.00 }, -- #090A0D
-        rail   = { r = 0.047, g = 0.055, b = 0.071, a = 0.99 }, -- #0C0E12
-        panel  = { r = 0.067, g = 0.075, b = 0.094, a = 0.98 }, -- #111318
-        card   = { r = 0.090, g = 0.102, b = 0.129, a = 0.95 }, -- #171A21
-    },
-    ["SLATE_STEEL"] = {
-        name   = "Slate Steel",
-        header = { r = 0.055, g = 0.067, b = 0.090, a = 1.00 },
-        rail   = { r = 0.071, g = 0.086, b = 0.114, a = 0.99 },
-        panel  = { r = 0.090, g = 0.106, b = 0.141, a = 0.98 },
-        card   = { r = 0.118, g = 0.137, b = 0.180, a = 0.96 },
-    },
-    ["SMOKED_GLASS"] = {
-        name   = "Smoked Glass",
-        header = { r = 0.045, g = 0.055, b = 0.075, a = 0.92 },
-        rail   = { r = 0.055, g = 0.067, b = 0.090, a = 0.88 },
-        panel  = { r = 0.075, g = 0.090, b = 0.118, a = 0.86 },
-        card   = { r = 0.102, g = 0.122, b = 0.157, a = 0.84 },
-    },
-    ["PITCH_OLED"] = {
-        name   = "Pitch OLED",
-        header = { r = 0.004, g = 0.008, b = 0.012, a = 1.00 }, -- #010203
-        rail   = { r = 0.008, g = 0.012, b = 0.020, a = 1.00 }, -- #020305
-        panel  = { r = 0.015, g = 0.019, b = 0.031, a = 0.99 }, -- #040508
-        card   = { r = 0.035, g = 0.043, b = 0.063, a = 0.97 }, -- #090B10
-    },
+    ["MIDNIGHT_BLACK"] = BuildSurfacePreset(
+        "Midnight Pitch Black (Default)",
+        { 0.015, 0.018, 0.024, 1.00 }, -- #040506
+        { 0.024, 0.027, 0.035, 1.00 }, -- #060709
+        { 0.035, 0.039, 0.051, 0.99 }, -- #090A0D
+        { 0.055, 0.063, 0.082, 0.96 }, -- #0E1015
+        { 0.145, 0.165, 0.212, 0.95 }
+    ),
+    ["OBSIDIAN_DARK"] = BuildSurfacePreset(
+        "Obsidian Dark",
+        { 0.035, 0.039, 0.051, 1.00 }, -- #090A0D
+        { 0.047, 0.055, 0.071, 0.99 }, -- #0C0E12
+        { 0.067, 0.075, 0.094, 0.98 }, -- #111318
+        { 0.090, 0.102, 0.129, 0.95 }, -- #171A21
+        { 0.145, 0.165, 0.212, 0.95 }
+    ),
+    ["SLATE_STEEL"] = BuildSurfacePreset(
+        "Slate Steel",
+        { 0.055, 0.067, 0.090, 1.00 },
+        { 0.071, 0.086, 0.114, 0.99 },
+        { 0.090, 0.106, 0.141, 0.98 },
+        { 0.118, 0.137, 0.180, 0.96 },
+        { 0.180, 0.208, 0.268, 0.95 }
+    ),
+    ["SMOKED_GLASS"] = BuildSurfacePreset(
+        "Smoked Glass",
+        { 0.045, 0.055, 0.075, 0.92 },
+        { 0.055, 0.067, 0.090, 0.88 },
+        { 0.075, 0.090, 0.118, 0.86 },
+        { 0.102, 0.122, 0.157, 0.84 },
+        { 0.160, 0.185, 0.235, 0.90 }
+    ),
+    ["PITCH_OLED"] = BuildSurfacePreset(
+        "Pitch OLED",
+        { 0.004, 0.008, 0.012, 1.00 }, -- #010203
+        { 0.008, 0.012, 0.020, 1.00 }, -- #020305
+        { 0.015, 0.019, 0.031, 0.99 }, -- #040508
+        { 0.035, 0.043, 0.063, 0.97 }, -- #090B10
+        { 0.110, 0.128, 0.168, 0.95 }
+    ),
 }
 UI.SURFACE_THEMES = SURFACE_THEMES
 
@@ -551,6 +590,85 @@ end
 function UI.GetActiveSurfaceColors()
     local key = UI.GetActiveSurfaceKey()
     return SURFACE_THEMES[key] or SURFACE_THEMES["MIDNIGHT_BLACK"]
+end
+
+function UI.GetThemeColors()
+    local surf = UI.GetActiveSurfaceColors()
+    local ar, ag, ab = UI.GetActiveAccentColor()
+    return {
+        bg     = surf.bg,
+        panel  = surf.panel,
+        header = surf.header,
+        rail   = surf.rail,
+        card   = surf.card,
+        cell   = surf.cell,
+        bevel  = surf.bevel,
+        border = surf.border,
+        accent = BuildDualRGBA(ar, ag, ab, 1.00),
+    }
+end
+
+local function ResolveModuleRenderFn(regMod)
+    if type(regMod) ~= "table" then return nil, false end
+    if type(regMod.RenderEmbedded) == "function" then
+        return regMod.RenderEmbedded, true
+    elseif type(regMod.BuildEmbeddedPanel) == "function" then
+        return regMod.BuildEmbeddedPanel, true
+    elseif type(regMod.Render) == "function" then
+        return regMod.Render, false
+    elseif type(regMod.BuildUI) == "function" then
+        return regMod.BuildUI, false
+    elseif type(regMod.BuildConfigUI) == "function" then
+        return regMod.BuildConfigUI, false
+    end
+    return nil, false
+end
+
+local function InvokeModuleRender(regMod, modHost, moduleLabel)
+    local renderFn, passSelf = ResolveModuleRenderFn(regMod)
+    if type(renderFn) ~= "function" then return false, "No embedded renderer registered" end
+    local ok, err
+    if passSelf then
+        ok, err = pcall(renderFn, regMod, modHost)
+    else
+        ok, err = pcall(renderFn, modHost)
+    end
+    if not ok then
+        local okRetry, errRetry
+        if passSelf then
+            okRetry, errRetry = pcall(renderFn, modHost)
+        else
+            okRetry, errRetry = pcall(renderFn, regMod, modHost)
+        end
+        if okRetry then
+            ok, err = true, nil
+        else
+            err = err or errRetry
+        end
+    end
+    if not ok then
+        local modName = tostring(moduleLabel or (regMod and (regMod.title or regMod.name)) or "Module")
+        if _G.DynamicSuite and type(_G.DynamicSuite.Print) == "function" then
+            pcall(_G.DynamicSuite.Print, string.format("Failed to render %s options: %s", modName, tostring(err)))
+        end
+        if modHost and type(modHost.CreateFontString) == "function" then
+            if not modHost._dsRenderErrText then
+                local fs = modHost:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+                fs:SetPoint("CENTER", modHost, "CENTER", 0, 0)
+                fs:SetWidth(420)
+                fs:SetJustifyH("CENTER")
+                fs:SetWordWrap(true)
+                modHost._dsRenderErrText = fs
+            end
+            modHost._dsRenderErrText:SetText("|cFFF87171Could not open " .. modName .. " options.|r\n|cFF94A3B8" .. tostring(err or "Unknown error") .. "|r")
+            modHost._dsRenderErrText:Show()
+        end
+        return false, err
+    end
+    if modHost and modHost._dsRenderErrText then
+        modHost._dsRenderErrText:Hide()
+    end
+    return true, nil
 end
 
 function UI.RefreshPaletteCache()
@@ -4790,21 +4908,21 @@ end
 do
     local SECTION_TIPS = {
         studio_theme   = { title = "Surface Contrast & Readability", body = "Pick Pitch Black, Pitch OLED, or Slate Steel to match your UI, and turn on Comfortable Readability (+1pt) if text feels small." },
-        studio_toast   = { title = "Shared Alert Toasts & Sounds", body = "Control one shared banner style, turn noisy modules off individually, and test custom alert chimes here." },
-        studio_resets  = { title = "Safe Defaults & Backups", body = "Automatically saves a restore backup before resetting either the current module or the full suite." },
+        studio_toast   = { title = "Shared Alert Toasts & Sounds", body = "Control one shared banner style, turn noisy modules off individually, and preview chimes in the shared searchable Sound Picker." },
+        studio_resets  = { title = "Safe Defaults & Backups", body = "Automatically captures a rolling 5-slot Automatic Profile Backup before resetting either the current module or the full suite." },
         prep_presets   = { title = "Quick Bar Presets", body = "Apply a ready-made Top Info Bar layout in one click, then fine-tune individual items below." },
         prep_capsules  = { title = "Visible Bar Items & Order", body = "Click items to show or hide them on your Top Info Bar, and drag tiles to reorder them." },
         prep_style     = { title = "Bar Style & Behaviour", body = "Open Customise to tweak border style, combat fade, size, opacity, and stat sorting." },
         prep_buffs     = { title = "Clickable Raid Buffs Bar", body = "Shows only the group buffs, flask, food, or weapon oils you are missing. Click Preview Raid Buffs to inspect it above the window." },
         marker_zones   = { title = "Auto-Hide Focus Icons by Zone", body = "Untick Raids so Focus Icons stay out of the way on raid bosses while showing automatically in Dungeons and Delves." },
         marker_preview = { title = "1:1 Live Bar Preview", body = "Preview Focus Icons or World Flares at true in-game size above the window, or simulate how zone hiding behaves." },
-        talent_save    = { title = "Save or Import Builds", body = "Open Edit & Binds in the Talent Dock (or Right-Click Talents on the Top Info Bar) to capture your active tree or paste an import string." },
-        talent_binds   = { title = "Auto-Swap Binds", body = "Link a saved build to Raid bosses, Mythic+ dungeons, PvP, or zones in the Edit & Binds dock to get a 1-click swap prompt on arrival." },
+        talent_save    = { title = "Save or Import Builds", body = "Press N to open Talents (or Right-Click Talents on the Top Info Bar) to open Edit & Binds, pick a build from the top dropdown or click + New Loadout / Import, and save or paste a build string." },
+        talent_binds   = { title = "Auto-Swap Binds", body = "Switch to Edit & Binds inside the Talent Dock to link builds to Raid bosses, Mythic+ dungeons, PvP, or zones for 1-click swap alerts." },
         cursor_ring    = { title = "Cursor Ring & World-Peek", body = "Drag any size or opacity slider to fade this window gently so you can see your cursor ring directly in the game world." },
         fps_perf       = { title = "Recommended Performance Settings", body = "Keep heavy extras like Ray Traced Shadows Off or Low in raids to keep frame rates smooth and steady." },
         mail_inbox     = { title = "Fast Inbox & Safe Alt Sending", body = "Open all mail in one click, and safely tidy empty letters while keeping gold, items, COD, and GM mail untouched." },
-        bags_view      = { title = "One-Bag View & Saved Alt Vault", body = "Combine all bags into one clean grid, search across alts, and auto-sell grey junk safely at vendors." },
-        group_finder   = { title = "Premade Group Filters & Invites", body = "Highlight matching groups cleanly without altering Blizzard buttons, and set up whisper keyword auto-invites." },
+        bags_view      = { title = "Category Bags & Saved Alt Vault", body = "Group items into tidy categories (with optional Housing Decor split and Upgrade Track badges), search across alts, and auto-sell grey junk safely at vendors." },
+        group_finder   = { title = "Premade Group Filters & Quick Sign-Up", body = "Highlight matching groups cleanly without altering Blizzard buttons, use zero-taint cursor-snapped Quick Sign-Up, and set up whisper keyword auto-invites." },
     }
     UI.SECTION_TIPS = SECTION_TIPS
 
@@ -4990,24 +5108,24 @@ do
 
     local TOUR_STEPS = {
         {
-            title = "1. Clean Slim Rail & Quick Module Switch",
-            body  = "Modules are grouped into 4 tidy categories on the left. Click the pill switch on any module card to turn it off with zero reload lag, or collapse the rail to icons with <<.",
+            title = "1. 4/3/3/3 Collapsible Rail & Quick Module Switch",
+            body  = "Modules are grouped into 4 tidy collapsible categories on the left (Combat & Raid, Social & Group, Character & Loot, System & View). Click any switch to turn a module off with zero reload lag, or collapse the rail to icons with <<.",
         },
         {
             title = "2. One Search Bar: This Module or Entire Suite",
             body  = "Use the top workspace search bar to filter settings inside the active module, or click Entire Suite to jump directly to any feature or slash command across all 13 modules.",
         },
         {
-            title = "3. Suite Studio: Contrast, Readability & Alert Toasts",
-            body  = "Open Suite Studio anytime for surface presets (Pitch Black, Pitch OLED, Slate), Comfortable Readability (+1pt), World-Peek, per-module Toast toggles, custom alert sounds, and safe backups.",
+            title = "3. Suite Studio: Contrast, Sound Picker & Backups",
+            body  = "Open Suite Studio anytime for surface presets (Pitch Black, Pitch OLED, Slate), Comfortable Readability (+1pt), World-Peek, per-module Toast toggles, the shared searchable Sound Picker, and 5-slot Automatic Profile Backups.",
         },
         {
-            title = "4. + HUD Edit Mode & 1:1 Top Previews",
-            body  = "Click + HUD in the top-right to move and scale every on-screen bar with smart edge snapping, or use Live 1:1 Preview buttons to inspect bars cleanly above the window.",
+            title = "4. HUD Edit Mode & 1:1 Top Previews",
+            body  = "Click HUD Edit (or type /ds hud) to move and scale every on-screen bar with smart edge snapping, or use Live 1:1 Preview buttons to inspect bars cleanly above the window.",
         },
         {
-            title = "5. Inline ? Quick-Tip Badges",
-            body  = "Spot a small ? icon beside a section? Click it anytime for a plain-English explanation. You can turn these badges off anytime inside Suite Studio.",
+            title = "5. Quick Guide (?) & Inline Help Badges",
+            body  = "Click the ? Quick Guide button in any module header (or on the Talent Dock, DynamicBags, DynamicBank, and Great Vault dock) for plain-English starter steps, or toggle inline ? section tips inside Suite Studio.",
         },
     }
 
@@ -7414,11 +7532,8 @@ function addonTable.CreateMainConfigUI()
                         pcall(rFn, regMod)
                     end
                     if f.peerModuleHostFrame and f.peerModuleHostFrame:IsShown() then
-                        local renderFn = regMod.RenderEmbedded or regMod.Render or regMod.BuildUI or regMod.BuildConfigUI
-                        if type(renderFn) == "function" then
-                            local targetHost = f.peerModuleHostFrame._activeModHost or f.peerModuleHostFrame
-                            pcall(renderFn, regMod.RenderEmbedded and regMod or targetHost, targetHost)
-                        end
+                        local targetHost = f.peerModuleHostFrame._activeModHost or f.peerModuleHostFrame
+                        InvokeModuleRender(regMod, targetHost, modTitle)
                     end
                 end
             end
@@ -7445,11 +7560,8 @@ function addonTable.CreateMainConfigUI()
                     pcall(rFn, regMod)
                 end
                 if f.peerModuleHostFrame and f.peerModuleHostFrame:IsShown() then
-                    local renderFn = regMod.RenderEmbedded or regMod.Render or regMod.BuildUI or regMod.BuildConfigUI
-                    if type(renderFn) == "function" then
-                        local targetHost = f.peerModuleHostFrame._activeModHost or f.peerModuleHostFrame
-                        pcall(renderFn, regMod.RenderEmbedded and regMod or targetHost, targetHost)
-                    end
+                    local targetHost = f.peerModuleHostFrame._activeModHost or f.peerModuleHostFrame
+                    InvokeModuleRender(regMod, targetHost, modTitle)
                 end
             end
         end
@@ -8457,7 +8569,7 @@ function addonTable.CreateMainConfigUI()
                         end
                     end
                     if selectedPeerModuleKey == addonKey and activeWorkspaceView == "PEER_MODULE" then
-                        if regMod and (not regMod._disabledAtStartup) and type(regMod.RenderEmbedded or regMod.Render or regMod.BuildUI or regMod.BuildConfigUI) == "function" then
+                        if regMod and (not regMod._disabledAtStartup) and ResolveModuleRenderFn(regMod) then
                             card:GetScript("OnClick")(card, "LeftButton")
                             return
                         end
@@ -8524,7 +8636,7 @@ function addonTable.CreateMainConfigUI()
                 end
                 local regMod = (DynamicSuite and DynamicSuite.modules and (DynamicSuite.modules[addonKey] or DynamicSuite.modules[shortKey] or DynamicSuite.modules[modInfo.key])) or _G[addonKey]
                 if (not isExplicitDis) and (not (regMod and regMod._disabledAtStartup)) and (regMod or C_AddOns.IsAddOnLoaded(addonKey)) and regMod then
-                    local renderFn = regMod.RenderEmbedded or regMod.Render or regMod.BuildUI or regMod.BuildConfigUI
+                    local renderFn = ResolveModuleRenderFn(regMod)
                     if type(renderFn) == "function" then
                         selectedPeerModuleKey = addonKey
                         activeWorkspaceView = "PEER_HOST"
@@ -8613,11 +8725,7 @@ function addonTable.CreateMainConfigUI()
                             f.UpdateModuleConflictBanner(addonKey)
                         end
 
-                        if regMod.RenderEmbedded then
-                            pcall(regMod.RenderEmbedded, regMod, modHost)
-                        else
-                            pcall(renderFn, modHost)
-                        end
+                        InvokeModuleRender(regMod, modHost, modInfo.title or addonKey)
                         if not modHost._dsSubDrawersNormalized and UI.NormalizeEmbeddedSubDrawers then
                             modHost._dsSubDrawersNormalized = true
                             UI.NormalizeEmbeddedSubDrawers(modHost)
@@ -10074,7 +10182,7 @@ function addonTable.CreateMainConfigUI()
 
         local regMod = (DynamicSuite and DynamicSuite.modules and (DynamicSuite.modules[addonKey] or DynamicSuite.modules[shortKey] or DynamicSuite.modules[mInfo.key])) or _G[addonKey]
         local idx = hasStandalone or (regMod ~= nil)
-        if (not isExplicitDis) and regMod and (not regMod._disabledAtStartup) and type(regMod.RenderEmbedded or regMod.Render or regMod.BuildUI or regMod.BuildConfigUI) == "function" then
+        if (not isExplicitDis) and regMod and (not regMod._disabledAtStartup) and ResolveModuleRenderFn(regMod) then
             if hasStandalone and addonKey ~= "DynamicSuite" and addonKey ~= "DynamicMarker" then
                 C_AddOns.EnableAddOn(addonKey, pName)
                 C_AddOns.EnableAddOn(addonKey)
@@ -10133,7 +10241,7 @@ function addonTable.CreateMainConfigUI()
                 if liveMod and type(liveMod.OnEnableInSuite) == "function" then
                     pcall(liveMod.OnEnableInSuite, liveMod)
                 end
-                if liveMod and (not liveMod._disabledAtStartup) and type(liveMod.RenderEmbedded or liveMod.Render or liveMod.BuildUI or liveMod.BuildConfigUI) == "function" then
+                if liveMod and (not liveMod._disabledAtStartup) and ResolveModuleRenderFn(liveMod) then
                     addonTable.OpenPeerModule(addonKey)
                     return
                 end
@@ -15110,19 +15218,19 @@ function addonTable.CreateMainConfigUI()
             key = "style",
             pill = "1. Style",
             title = "CHOOSE YOUR OBSIDIAN THEME, ACCENT & FONT",
-            desc = "Pick a dark surface palette, accent colour, and font family below. Changes apply across the entire suite straight away.",
+            desc = "Pick a dark surface palette (including Pitch OLED), accent colour, and font family below. Changes apply across the entire suite straight away.",
         },
         {
             key = "conflicts",
             pill = "2. Conflicts",
             title = "CONFLICT SCANNER & AUTO-YIELD DIAGNOSTIC",
-            desc = "DynamicSuite scans for overlapping addons and automatically yields QoL sub-features or resolves full overlaps in 1 click.",
+            desc = "DynamicSuite scans for overlapping addons (including EllesmereUI Blizzard Skins+) and automatically yields shared features or lets you prioritise DynamicSuite in 1 click.",
         },
         {
             key = "modules",
             pill = "3. Modules",
             title = "PICK A STARTER PRESET OR TOGGLE INDIVIDUAL MODULES",
-            desc = "Start with all 13 modules, pick a focused preset, or flip individual switches below. You can change these anytime in the left rail.",
+            desc = "Start with all 13 modules, pick a focused preset, or flip individual switches below. You can change these anytime in the 4/3/3/3 left rail.",
         },
     }
 
@@ -22268,6 +22376,7 @@ do
     _G.DynamicSuite.UI.GetActiveAccentColor = UI.GetActiveAccentColor
     _G.DynamicSuite.UI.GetActiveSurfaceKey = UI.GetActiveSurfaceKey
     _G.DynamicSuite.UI.GetActiveSurfaceColors = UI.GetActiveSurfaceColors
+    _G.DynamicSuite.UI.GetThemeColors = UI.GetThemeColors
     _G.DynamicSuite.UI.GetActiveFontKey = UI.GetActiveFontKey
     _G.DynamicSuite.UI.GetFont = UI.GetFont
     _G.DynamicSuite.UI.GetFontPath = UI.GetFont

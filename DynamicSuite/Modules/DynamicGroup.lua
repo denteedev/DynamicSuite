@@ -9383,18 +9383,30 @@ function DynamicGroup:RefreshConfigUI()
 
     local ar, ag, ab = GetSuiteAccent()
     local sf = GetSuiteSurface()
-    local secBg = (sf and sf.panel) or { 0.055, 0.063, 0.082, 0.96 }
-    local cardBg = (sf and sf.card) or { 0.078, 0.090, 0.122, 0.95 }
-    local barBg = (sf and sf.header) or { 0.043, 0.051, 0.071, 0.98 }
-    local edgeCol = (sf and sf.border) or { 0.145, 0.165, 0.212, 0.95 }
+    local function UnpackRGBA(c, fb, alphaFallback)
+        local dr = (type(fb) == "table" and (fb[1] or fb.r)) or 0.035
+        local dg = (type(fb) == "table" and (fb[2] or fb.g)) or 0.039
+        local db = (type(fb) == "table" and (fb[3] or fb.b)) or 0.051
+        local da = alphaFallback or (type(fb) == "table" and (fb[4] or fb.a)) or 0.96
+        if type(c) ~= "table" then return dr, dg, db, da end
+        local r = (type(c[1]) == "number" and c[1]) or (type(c.r) == "number" and c.r) or dr
+        local g = (type(c[2]) == "number" and c[2]) or (type(c.g) == "number" and c.g) or dg
+        local b = (type(c[3]) == "number" and c[3]) or (type(c.b) == "number" and c.b) or db
+        local a = (type(c[4]) == "number" and c[4]) or (type(c.a) == "number" and c.a) or da
+        return r, g, b, a
+    end
+    local secR, secG, secB, secA = UnpackRGBA(sf and sf.panel, { 0.055, 0.063, 0.082, 0.96 }, 0.96)
+    local cardR, cardG, cardB, cardA = UnpackRGBA(sf and sf.card, { 0.078, 0.090, 0.122, 0.95 }, 0.95)
+    local barR, barG, barB, barA = UnpackRGBA(sf and sf.header, { 0.043, 0.051, 0.071, 0.98 }, 0.98)
+    local edgR, edgG, edgB, edgA = UnpackRGBA(sf and sf.border, { 0.145, 0.165, 0.212, 0.95 }, 0.95)
     if root.tabBar then
-        root.tabBar:SetBackdropColor(barBg[1], barBg[2], barBg[3], barBg[4] or 0.98)
-        root.tabBar:SetBackdropBorderColor(edgeCol[1], edgeCol[2], edgeCol[3], edgeCol[4] or 0.95)
+        root.tabBar:SetBackdropColor(barR, barG, barB, barA)
+        root.tabBar:SetBackdropBorderColor(edgR, edgG, edgB, edgA)
     end
     for _, pg in ipairs(root.tabPages or {}) do
         for _, sec in ipairs(pg.sections or {}) do
-            sec:SetBackdropColor(secBg[1], secBg[2], secBg[3], secBg[4] or 0.96)
-            sec:SetBackdropBorderColor(edgeCol[1], edgeCol[2], edgeCol[3], edgeCol[4] or 0.95)
+            sec:SetBackdropColor(secR, secG, secB, secA)
+            sec:SetBackdropBorderColor(edgR, edgG, edgB, edgA)
         end
     end
 
@@ -9408,8 +9420,8 @@ function DynamicGroup:RefreshConfigUI()
             btn:SetBackdropBorderColor(ar, ag, ab, 0.95)
             btn.text:SetTextColor(1, 1, 1, 1)
         else
-            btn:SetBackdropColor(cardBg[1], cardBg[2], cardBg[3], cardBg[4] or 0.96)
-            btn:SetBackdropBorderColor(edgeCol[1], edgeCol[2], edgeCol[3], edgeCol[4] or 0.95)
+            btn:SetBackdropColor(cardR, cardG, cardB, cardA)
+            btn:SetBackdropBorderColor(edgR, edgG, edgB, edgA)
             btn.text:SetTextColor(0.68, 0.74, 0.82, 1)
         end
     end
@@ -9419,8 +9431,8 @@ function DynamicGroup:RefreshConfigUI()
     end
 
     for _, c in ipairs(trackedCardRows) do
-        if c.SetBackdropColor then c:SetBackdropColor(cardBg[1], cardBg[2], cardBg[3], cardBg[4] or 0.95) end
-        if c.SetBackdropBorderColor then c:SetBackdropBorderColor(edgeCol[1], edgeCol[2], edgeCol[3], edgeCol[4] or 1.00) end
+        if c.SetBackdropColor then c:SetBackdropColor(cardR, cardG, cardB, cardA) end
+        if c.SetBackdropBorderColor then c:SetBackdropBorderColor(edgR, edgG, edgB, edgA) end
         if c.title then c.title:SetTextColor(0.97, 0.98, 1.0, 1.0) end
     end
 

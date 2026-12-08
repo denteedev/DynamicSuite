@@ -26,6 +26,7 @@ local CHAT_PATH   = "DynamicSuite/Modules/DynamicChat.lua"
 local LOAD_PATH   = "DynamicSuite/Modules/DynamicLoad.lua"
 local DIALOGUE_PATH = "DynamicSuite/Modules/DynamicDialogue.lua"
 local MAIL_PATH   = "DynamicSuite/Modules/DynamicMail.lua"
+local BAGS_PATH   = "DynamicSuite/Modules/DynamicBags.lua"
 
 local passed = 0
 local failed = 0
@@ -51,9 +52,11 @@ local function MakeAnimGroup()
         function a:SetOrder(o) self._order = o end
         function a:SetFromAlpha(v) self._from = v end
         function a:SetToAlpha(v) self._to = v end
+        function a:SetSmoothing() end
         self._anims[#self._anims + 1] = a
         return a
     end
+    function ag:SetLooping() end
     function ag:SetScript(ev, fn) self._scripts[ev] = fn end
     function ag:Stop() self._playing = false end
     function ag:Pause() self._playing = false end
@@ -238,6 +241,8 @@ local function MakeMockWidget(frameType, name, parent, allWidgets, inheritsTempl
     function w:SetPushedTexture() end
     function w:SetHighlightTexture() end
     function w:SetDisabledTexture() end
+    function w:SetID(id) self._id = id end
+    function w:GetID() return self._id or 0 end
     function w:SetAttribute() end
     function w:GetAttribute() return nil end
     function w:SetFormattedText(fmt, ...)
@@ -665,6 +670,94 @@ function tests.T02_DynamicTalentSingleSideDockAndInlineEdit()
     assertEqual(rRel, env.PlayerSpellsFrame, "Re-docked strictly to PlayerSpellsFrame")
     assertEqual(rp1, "TOPRIGHT", "Re-docked right edge anchored")
     assertEqual(rRelPt, "TOPLEFT", "Re-docked strictly left of PlayerSpellsFrame")
+
+    -- Case E: Edit & Binds Build Selector Dropdown (replaces click-to-cycle) + Prep Bar Tooltip clarity
+    local specID = dt:GetActiveSpecID() or 63
+    dt.db.talentGroupOrder = { "M+", "Raid", "Delves", "PvP", "Custom" }
+    dt.db.prioritiseCurrentZone = false
+    dt.db.talentStringLibrary = dt.db.talentStringLibrary or {}
+    local eRaid   = { id = "b_raid",   name = "Single Target Raid", group = "Raid",   heroAcronym = "SF", importString = "C8PAAA_RAID" }
+    local eMPlus  = { id = "b_mplus",  name = "AoE Keys",           group = "M+",     heroAcronym = "FF", importString = "C8PAAA_MPLUS" }
+    local eDelves = { id = "b_delves", name = "Solo Delve",         group = "Delves", heroAcronym = "SF", importString = "C8PAAA_DELVE" }
+    local eCustom = { id = "b_custom", name = "World Questing",     group = "Custom", heroAcronym = "FF", importString = "C8PAAA_CUSTOM" }
+    dt.db.talentStringLibrary[specID] = { eCustom, eRaid, eDelves, eMPlus }
+    dt.db.talentDungeonMap = dt.db.talentDungeonMap or {}
+    dt.db.talentDungeonMap[specID] = {
+        ["all m+ dungeons|ANY"] = { isAllMPlus = true, dungeonName = "All M+ Dungeons", keyTier = "ANY", loadoutID = "b_mplus", loadoutName = "AoE Keys" },
+    }
+    dt.db.talentBossMap = dt.db.talentBossMap or {}
+    dt.db.talentBossMap[specID] = {
+        ["boss1|NHM"] = { bossName = "Boss 1", loadoutID = "b_raid", loadoutName = "Single Target Raid" },
+    }
+    dt.db.talentZoneMap = dt.db.talentZoneMap or {}
+    dt.db.talentZoneMap[specID] = {
+        ["outdoor"] = { zoneKey = "outdoor", loadoutID = "b_raid", loadoutName = "Single Target Raid" },
+    }
+
+    dock.dockMode = "EDIT"
+    dock.dockEditEntry = eMPlus
+    dt:RefreshTalentDock()
+    local targetBtn = dock.editPane and dock.editPane.targetBtn
+    assertTrue(targetBtn ~= nil and targetBtn.chev ~= nil, "Edit & Binds selector bar and downward chevron exist")
+
+    -- Click selector -> opens Obsidian Core dropdown popover (not click-to-cycle)
+    targetBtn:GetScript("OnClick")(targetBtn)
+    local drop = env.DynamicTalentDockBuildDrop
+    assertTrue(drop ~= nil and drop:IsShown(), "Clicking Edit & Binds build selector opens dropdown popover")
+    assertEqual(targetBtn._dropOpen, true, "Selector marks _dropOpen=true while popover is open")
+    assertEqual(dock.dockEditEntry, eMPlus, "Clicking selector must NOT cycle dockEditEntry")
+
+    -- Verify all spec loadouts appear in exact GetSortedTalentProfiles order (M+, Raid, Delves, Custom)
+    local expectedOrder = dt:GetSortedTalentProfiles(specID, true)
+    assertEqual(#expectedOrder, 4, "4 saved loadouts sorted for spec")
+    assertEqual(expectedOrder[1], eMPlus, "M+ sorts first per custom talentGroupOrder")
+    assertEqual(expectedOrder[2], eRaid, "Raid sorts second per custom talentGroupOrder")
+    assertEqual(expectedOrder[3], eDelves, "Delves sorts third per custom talentGroupOrder")
+    assertEqual(expectedOrder[4], eCustom, "Custom sorts fourth per custom talentGroupOrder")
+
+    -- Row 1 is "+ New Loadout / Import", rows 2..5 match expectedOrder 1:1 with bind tags
+    assertTrue(drop.rows[1]._dtIsNew == true, "First dropdown row offers + New Loadout / Import")
+    for idx, expEntry in ipairs(expectedOrder) do
+        local rw = drop.rows[idx + 1]
+        assertTrue(rw ~= nil and rw:IsShown(), "Dropdown row " .. tostring(idx + 1) .. " shown")
+        assertEqual(rw._dtEntry, expEntry, "Dropdown row " .. tostring(idx + 1) .. " matches Loadouts tab order 1:1")
+    end
+    assertEqual(drop.rows[2]._dtBindTag, "(All M+)", "M+ row shows (All M+) bind summary tag")
+    assertEqual(drop.rows[3]._dtBindTag, "(Various)", "Multi-scope Raid row shows (Various) bind summary tag")
+
+    -- Click the 3rd saved build (Delves, row 4) directly -> selects immediately and closes popover
+    local delveRow = drop.rows[4]
+    delveRow:GetScript("OnClick")(delveRow)
+    assertEqual(dock.dockEditEntry, eDelves, "Clicking dropdown row directly selects Delves build without cycling")
+    assertTrue(not drop:IsShown(), "Dropdown closes immediately after selecting a build")
+    assertTrue(tostring(targetBtn.txt:GetText() or ""):find("Solo Delve", 1, true) ~= nil, "Selector label updates to selected build")
+
+    -- Verify compact search box appears when a spec has > 10 saved builds
+    for i = 1, 8 do
+        table.insert(dt.db.talentStringLibrary[specID], {
+            id = "b_extra_" .. i, name = "Extra Build " .. i, group = "Custom", importString = "C8PAAA_EX_" .. i,
+        })
+    end
+    targetBtn:GetScript("OnClick")(targetBtn)
+    assertTrue(drop.searchWrap and drop.searchWrap:IsShown(), "Search filter box shows automatically when spec has > 10 builds")
+    drop.searchBox:SetText("Solo Delve")
+    drop.searchBox:GetScript("OnTextChanged")(drop.searchBox)
+    assertEqual(drop.rows[1]._dtEntry, eDelves, "Search filter narrows dropdown rows to matching build")
+    dt:CloseDockBuildDropdown()
+    assertTrue(not drop:IsShown(), "CloseDockBuildDropdown hides popover cleanly")
+
+    -- Verify Prep Bar talent tooltip clearly describes Left-Click Quick-Switcher & Right-Click Edit & Binds Dock (press N)
+    local ttLines = {}
+    local mockTooltip = {
+        AddLine = function(_, text) table.insert(ttLines, tostring(text or "")) end,
+        AddDoubleLine = function(_, l, r) table.insert(ttLines, tostring(l or "") .. " " .. tostring(r or "")) end,
+    }
+    dt:PopulatePrepBarTooltip(mockTooltip)
+    local joinedTT = table.concat(ttLines, "\n")
+    assertTrue(joinedTT:find("Quick-Switcher", 1, true) ~= nil, "Prep Bar tooltip mentions Talent Quick-Switcher for Left-Click")
+    assertTrue(joinedTT:find("Edit & Binds Dock", 1, true) ~= nil, "Prep Bar tooltip mentions Edit & Binds Dock for Right-Click")
+    assertTrue(joinedTT:find("press N", 1, true) ~= nil, "Prep Bar tooltip notes pressing N for Blizzard's Talent Tree")
+    assertEqual(toggleSpellsCalls, 0, "Zero TogglePlayerSpellsFrame/ToggleTalentFrame calls throughout entire test")
 end
 
 function tests.T03_DynamicMarkerZoneHidingAndTopPreview()
@@ -1076,6 +1169,175 @@ function tests.T08_DynamicPrepCutsceneSeenOnlyAndSkipAll()
     movieStops = 0
     st.fireEvent("PLAY_MOVIE", 950)
     assertEqual(movieStops, 0, "After ClearSeenCutscenes, PLAY_MOVIE(950) plays once again")
+end
+
+function tests.T09_QuickGuidesAuditAndCompanionTriggers()
+    local env, st = BuildEnv()
+    env.PlayerSpellsFrame = MakeMockWidget("Frame", "PlayerSpellsFrame", env.UIParent, st.allWidgets)
+    env.PlayerSpellsFrame:SetSize(1000, 680)
+    env.PlayerSpellsFrame:Show()
+    env.PlayerSpellsFrame.TalentsFrame = MakeMockWidget("Frame", nil, env.PlayerSpellsFrame, st.allWidgets)
+    env.PlayerSpellsFrame.TalentsFrame:SetSize(1000, 680)
+    env.PlayerSpellsFrame.TalentsFrame:Show()
+
+    -- Minimal stubs for DynamicBags companion windows
+    env.GetMoney = function() return 123456 end
+    env.C_Container = {
+        GetContainerNumSlots = function() return 16 end,
+        GetContainerNumFreeSlots = function() return 16, 0 end,
+        GetContainerItemInfo = function() return nil end,
+        GetContainerItemLink = function() return nil end,
+        GetBagName = function() return "Backpack" end,
+    }
+    env.C_CurrencyInfo = {
+        GetCurrencyListSize = function() return 0 end,
+        GetBackpackCurrencyInfo = function() return nil end,
+    }
+    env.Enum = {
+        BagIndex = { Backpack = 0, Bag_1 = 1, Bag_2 = 2, Bag_3 = 3, Bag_4 = 4, ReagentBag = 5 },
+        BankType = { Character = 1, Account = 2, Guild = 3 },
+    }
+
+    local addonTable = {}
+    st.loadLua(CORE_PATH, "DynamicSuite", addonTable)
+    st.loadLua(UI_PATH, "DynamicSuite", addonTable)
+    st.loadLua(TALENT_PATH, "DynamicSuite", addonTable)
+    st.loadLua(BAGS_PATH, "DynamicSuite", addonTable)
+    st.initAddon("DynamicSuite")
+
+    local ds = env.DynamicSuite
+    local guides = ds and ds.MODULE_QUICK_GUIDES
+    assertTrue(type(guides) == "table", "MODULE_QUICK_GUIDES table exported")
+
+    -- 1. Every entry (suite + all 13 modules) has valid summary, slash, 3 non-empty tips, and zero stale copy
+    local expectedKeys = {
+        "suite", "prep", "talent", "marker", "cursor",
+        "group", "chat", "mail", "bags", "vault", "dialogue",
+        "load", "fps", "zoom",
+    }
+    for _, key in ipairs(expectedKeys) do
+        local g = guides[key]
+        assertTrue(type(g) == "table", "Quick Guide exists for " .. key)
+        assertTrue(type(g.summary) == "string" and #g.summary >= 15, "Quick Guide summary valid for " .. key)
+        assertTrue(type(g.slash) == "string" and g.slash:find("/", 1, true) ~= nil, "Quick Guide slash valid for " .. key)
+        assertTrue(type(g.tips) == "table" and #g.tips == 3, "Quick Guide has exactly 3 tips for " .. key)
+        local joined = (g.summary or "") .. "\n" .. table.concat(g.tips, "\n")
+        for idx = 1, 3 do
+            assertTrue(type(g.tips[idx]) == "string" and #g.tips[idx] >= 12, "Tip " .. idx .. " non-empty for " .. key)
+        end
+        assertTrue(joined:find("Reset Sort", 1, true) == nil, "Zero stale 'Reset Sort' in Quick Guide: " .. key)
+        assertTrue(joined:find("Talent Loadouts Manager", 1, true) == nil, "Zero stale 'Talent Loadouts Manager' in Quick Guide: " .. key)
+        if key == "talent" or key == "bags" then
+            assertTrue(joined:find("Tab 2", 1, true) == nil, "Zero stale 'Tab 2' reference in Quick Guide: " .. key)
+        end
+    end
+
+    -- 2. Verify updated current-behaviour highlights across key modules
+    local function GuideText(k)
+        local g = guides[k]
+        return (g.summary or "") .. "\n" .. table.concat(g.tips or {}, "\n")
+    end
+    assertTrue(GuideText("suite"):find("4/3/3/3", 1, true) ~= nil, "Suite Quick Guide mentions 4/3/3/3 rail")
+    assertTrue(GuideText("suite"):find("Sound Picker", 1, true) ~= nil, "Suite Quick Guide mentions shared Sound Picker")
+    assertTrue(GuideText("talent"):find("Edit & Binds", 1, true) ~= nil, "Talent Quick Guide mentions Edit & Binds")
+    assertTrue(GuideText("talent"):find("+ New Loadout / Import", 1, true) ~= nil, "Talent Quick Guide mentions + New Loadout / Import")
+    assertTrue(GuideText("talent"):find("Hero", 1, true) ~= nil, "Talent Quick Guide mentions Hero Talent medallion flip")
+    assertTrue(GuideText("prep"):find("Seen Only", 1, true) ~= nil, "Prep Quick Guide mentions Seen Only cutscene protection")
+    assertTrue(GuideText("prep"):find("Hold Shift", 1, true) ~= nil, "Prep Quick Guide mentions Hold Shift cutscene override")
+    assertTrue(GuideText("prep"):find("Edit & Binds", 1, true) ~= nil, "Prep Quick Guide mentions Talent Edit & Binds dock")
+    assertTrue(GuideText("group"):find("Quick Sign-Up", 1, true) ~= nil, "Group Quick Guide mentions Quick Sign-Up")
+    assertTrue(GuideText("group"):find("Cursor Snap", 1, true) ~= nil, "Group Quick Guide mentions Cursor Snap")
+    assertTrue(GuideText("bags"):find("Upgrade Track", 1, true) ~= nil, "Bags Quick Guide mentions Upgrade Track")
+    assertTrue(GuideText("bags"):find("Deposit Warbound", 1, true) ~= nil, "Bags Quick Guide mentions Deposit Warbound")
+    assertTrue(GuideText("bags"):find("Housing Decor", 1, true) ~= nil, "Bags Quick Guide mentions Housing Decor")
+    assertTrue(GuideText("bags"):find("Tab 3", 1, true) ~= nil, "Bags Quick Guide points to Tab 3 for vendor/Alt Vault")
+    assertTrue(GuideText("dialogue"):find("EllesmereUI", 1, true) ~= nil, "Dialogue Quick Guide mentions EllesmereUI coexistence")
+    assertTrue(GuideText("dialogue"):lower():find("currency", 1, true) ~= nil, "Dialogue Quick Guide mentions currency choice cards")
+    assertTrue(GuideText("dialogue"):lower():find("reputation", 1, true) ~= nil, "Dialogue Quick Guide mentions reputation choice cards")
+
+    -- 3. DynamicTalentLoadoutsDock '?' Quick Guide button in docked & floating modes + zero PlayerSpellsFrame mutation
+    local dt = env.DynamicTalent
+    assertTrue(dt ~= nil, "DynamicTalent loaded")
+    local psfKeysBefore = {}
+    for k in pairs(env.PlayerSpellsFrame) do psfKeysBefore[k] = true end
+
+    dt:RefreshTalentDock()
+    local dock = env.DynamicTalentLoadoutsDock
+    assertTrue(dock ~= nil and dock.btnQuickGuide ~= nil, "DynamicTalentLoadoutsDock creates btnQuickGuide '?' button")
+    assertEqual(dock.btnQuickGuide:GetParent(), dock, "btnQuickGuide parented to dock, never PlayerSpellsFrame")
+    assertEqual(dock.btnQuickGuide.txt:GetText(), "?", "btnQuickGuide displays '?' glyph")
+    assertTrue(dock.btnQuickGuide:IsShown(), "btnQuickGuide shown in Docked LIST mode")
+    assertTrue(dock.emptyHint ~= nil and dock.emptyHint:IsShown(), "Loadouts empty-state hint shown when 0 saved builds")
+
+    -- Switch to Docked EDIT mode -> btnQuickGuide remains shown, bind empty-state hint shown
+    dock.dockMode = "EDIT"
+    dt:RefreshTalentDock()
+    assertTrue(dock.btnQuickGuide:IsShown(), "btnQuickGuide shown in Docked EDIT mode")
+    assertTrue(dock.editPane and dock.editPane.bindEmptyFS and dock.editPane.bindEmptyFS:IsShown(), "Edit & Binds empty-state hint shown when 0 binds")
+
+    -- Clicking '?' in Docked mode opens shared DynamicSuite Quick Guide modal for 'talent'
+    dock.btnQuickGuide:GetScript("OnClick")(dock.btnQuickGuide)
+    local qgModal = env.DynamicSuiteQuickGuideModal
+    assertTrue(qgModal ~= nil and qgModal:IsShown(), "Clicking dock '?' opens DynamicSuiteQuickGuideModal")
+    assertEqual(qgModal._activeGuideKey, "talent", "Quick Guide modal displays 'talent' guide")
+    assertEqual(qgModal.titleFS:GetText(), "DynamicTalent", "Quick Guide modal title is DynamicTalent")
+    qgModal:Hide()
+
+    -- Verify Floating LIST & EDIT modes also show btnQuickGuide and open Quick Guide cleanly
+    env.PlayerSpellsFrame:Hide()
+    env.PlayerSpellsFrame.TalentsFrame:Hide()
+    dock:Hide()
+    dt:OpenTalentEditDock(nil, { mode = "LIST" })
+    assertEqual(dock.isFloatingMode, true, "Dock opened in floating LIST mode")
+    assertTrue(dock.btnQuickGuide:IsShown(), "btnQuickGuide shown in Floating LIST mode")
+
+    dock.dockMode = "EDIT"
+    dt:RefreshTalentDock()
+    assertEqual(dock.isFloatingMode, true, "Dock stays in floating EDIT mode")
+    assertTrue(dock.btnQuickGuide:IsShown(), "btnQuickGuide shown in Floating EDIT mode")
+    dock.btnQuickGuide:GetScript("OnClick")(dock.btnQuickGuide)
+    assertTrue(qgModal:IsShown() and qgModal._activeGuideKey == "talent", "Floating dock '?' opens DynamicTalent Quick Guide")
+    qgModal:Hide()
+
+    -- Verify zero custom fields added to PlayerSpellsFrame (Invariant #6)
+    for k in pairs(env.PlayerSpellsFrame) do
+        assertTrue(psfKeysBefore[k] == true, "PlayerSpellsFrame must not be mutated with custom field: " .. tostring(k))
+    end
+
+    -- Verify standalone fallback when hub ShowModuleQuickGuide is absent
+    local savedShowGuide = ds.ShowModuleQuickGuide
+    ds.ShowModuleQuickGuide = nil
+    dock.btnQuickGuide:GetScript("OnClick")(dock.btnQuickGuide)
+    local fallbackPop = env.DynamicTalentQuickGuidePopover
+    assertTrue(fallbackPop ~= nil and fallbackPop:IsShown(), "Standalone fallback opens DynamicTalentQuickGuidePopover")
+    local regInSpecial = false
+    for _, nm in ipairs(env.UISpecialFrames) do
+        if nm == "DynamicTalentQuickGuidePopover" then regInSpecial = true; break end
+    end
+    assertTrue(regInSpecial, "Standalone fallback popover registered in UISpecialFrames (Esc-closable)")
+    dt:CloseTalentQuickGuide()
+    assertTrue(not fallbackPop:IsShown(), "CloseTalentQuickGuide hides standalone fallback cleanly")
+    ds.ShowModuleQuickGuide = savedShowGuide
+
+    -- 4. DynamicBags & DynamicBank '?' Quick Guide buttons open 'bags' Quick Guide cleanly
+    local dbag = env.DynamicBags
+    assertTrue(dbag ~= nil, "DynamicBags loaded")
+    assertTrue(type(env.SlashCmdList["DYNAMICBAGS"]) == "function", "DynamicBags slash handler registered")
+    env.SlashCmdList["DYNAMICBAGS"]("open")
+    local bagWin = env.DynamicBagsFrame
+    assertTrue(bagWin ~= nil and bagWin.helpBtn ~= nil, "DynamicBagsFrame creates '?' helpBtn")
+    assertEqual(bagWin.helpBtn.label:GetText(), "?", "DynamicBagsFrame helpBtn displays '?'")
+    bagWin.helpBtn:GetScript("OnClick")(bagWin.helpBtn)
+    assertTrue(qgModal:IsShown() and qgModal._activeGuideKey == "bags", "DynamicBagsFrame '?' opens DynamicBags Quick Guide")
+    qgModal:Hide()
+
+    env.SlashCmdList["DYNAMICBAGS"]("bank")
+    local bankWin = env.DynamicBagsBankFrame
+    assertTrue(bankWin ~= nil and bankWin.helpBtn ~= nil, "DynamicBagsBankFrame creates '?' helpBtn")
+    assertEqual(bankWin.helpBtn.label:GetText(), "?", "DynamicBagsBankFrame helpBtn displays '?'")
+    bankWin.helpBtn:GetScript("OnClick")(bankWin.helpBtn)
+    assertTrue(qgModal:IsShown() and qgModal._activeGuideKey == "bags", "DynamicBagsBankFrame '?' opens DynamicBags Quick Guide")
+    qgModal:Hide()
 end
 
 for name, fn in pairs(tests) do
