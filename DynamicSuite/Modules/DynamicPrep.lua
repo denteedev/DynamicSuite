@@ -2504,41 +2504,62 @@ function DynamicPrep:GetFPSAndLatencyData()
 end
 
 function DynamicPrep:GetHeaderStatusText()
-    local topStat = self:GetTopPriorityStatLabel()
-    local _, activeSpec, lootSpec, isOffSpec = self:GetSpecAndLootData()
-    local _, lowestDur = self:GetDurabilityData()
-    local _, fps, worldMS, _, fpsColor, msColor = self:GetFPSAndLatencyData()
-    local accentHex = GetAccentHex()
-    local specSummary = isOffSpec
-        and string.format("|cFFFFFFFF%s|r |cFFFBBF24[Loot: %s]|r", activeSpec or "Spec", lootSpec or "Loot")
-        or string.format("|cFFFFFFFF%s|r", activeSpec or "Spec")
-
-    local extraTag = ""
-    if self._lastCombatBuffSummary and self._lastCombatBuffSummary.missingCount and self._lastCombatBuffSummary.missingCount > 0 then
-        local s = self._lastCombatBuffSummary
-        extraTag = string.format("  |cFF475569/|r  |cFFF87171%s: %d/%d MISSING|r", s.shortLabel or "Buff", s.activeCount or 0, math.max(1, s.totalEligible or 1))
-    elseif self._symbioticBondCache and self._symbioticBondCache.active and self._symbioticBondCache.coloredName then
-        extraTag = string.format("  |cFF475569/|r  |cFF34D399Linked:|r %s", self._symbioticBondCache.coloredName)
-    elseif self.GetActiveFoodBuffBenefit then
-        local hasFood, foodShort = self:GetActiveFoodBuffBenefit()
-        if hasFood and foodShort then
-            extraTag = string.format("  |cFF475569/|r  |cFF34D399Food:|r |cFFFFFFFF%s|r", foodShort)
+    local function SafeText(val, fb)
+        if val == nil then return fb end
+        if type(issecretvalue) == "function" then
+            local okS, sec = pcall(issecretvalue, val)
+            if okS and sec then return fb end
         end
+        if type(canaccessvalue) == "function" then
+            local okA, acc = pcall(canaccessvalue, val)
+            if okA and not acc then return fb end
+        end
+        local okT, s = pcall(tostring, val)
+        return (okT and type(s) == "string" and s ~= "") and s or fb
+    end
+    local function SafeInt(val, fb)
+        if val == nil then return fb end
+        if type(issecretvalue) == "function" then
+            local okS, sec = pcall(issecretvalue, val)
+            if okS and sec then return fb end
+        end
+        if type(canaccessvalue) == "function" then
+            local okA, acc = pcall(canaccessvalue, val)
+            if okA and not acc then return fb end
+        end
+        local n = tonumber(val)
+        return n and math.floor(n + 0.5) or fb
     end
 
+    local okTop, rawTop = pcall(self.GetTopPriorityStatLabel, self)
+    local topStat = okTop and SafeText(rawTop, "Haste") or "Haste"
+    local okSpec, _, rawSpec = pcall(self.GetSpecAndLootData, self)
+    local activeSpec = okSpec and SafeText(rawSpec, "Current Spec") or "Current Spec"
+    if #activeSpec > 16 then
+        activeSpec = activeSpec:sub(1, 14) .. ".."
+    end
+
+    local missingCount = 0
+    if type(self._lastCombatBuffSummary) == "table" then
+        missingCount = SafeInt(self._lastCombatBuffSummary.missingCount, 0)
+    end
+    if missingCount <= 0 and type(self.clickableBuffBar) == "table" then
+        missingCount = SafeInt(self.clickableBuffBar._activeBuffCount, 0)
+    end
+    local buffsSeg = (missingCount > 0)
+        and string.format("|cFF94A3B8Buffs:|r |cFFEF4444%d Missing|r", missingCount)
+        or "|cFF94A3B8Buffs:|r |cFF34D399Ready|r"
+
+    local okDur, _, rawDur = pcall(self.GetDurabilityData, self)
+    local lowestDur = math.max(0, math.min(100, okDur and SafeInt(rawDur, 100) or 100))
+    local durColor = (lowestDur >= 80) and "|cFF34D399" or ((lowestDur >= 35) and "|cFFFACC15" or "|cFFEF4444")
+
     return string.format(
-        "|cFF34D399*|r Prio: |cFF%s%s|r  |cFF475569/|r  Spec: %s%s  |cFF475569/|r  Dur |cFFFFFFFF%d%%|r  |cFF475569/|r  %s%d|r |cFF94A3B8FPS|r  %s%d|r |cFF94A3B8ms|r",
-        accentHex,
-        topStat or "Haste",
-        specSummary,
-        extraTag,
-        lowestDur or 100,
-        fpsColor or "|cFF34D399",
-        fps or 60,
-        msColor or "|cFF34D399",
-        worldMS or 0
+        "|cFFFFFFFF%s|r |cFF94A3B8(%s)|r |cFF475569|||r %s |cFF475569|||r |cFF94A3B8Dur:|r %s%d%%|r",
+        activeSpec, topStat, buffsSeg, durColor, lowestDur
     )
 end
+DynamicPrep.GetStatusText = DynamicPrep.GetHeaderStatusText
 
 -- ============================================================================
 -- Automatic Alert Toast Deduplication & Fallback Integration
@@ -4880,6 +4901,9 @@ function DynamicPrep:RefreshBar()
         return
     end
     if not self.db then return end
+    if _G.DynamicSuite and type(_G.DynamicSuite.RefreshHeaderStatus) == "function" then
+        pcall(_G.DynamicSuite.RefreshHeaderStatus)
+    end
     local bar = self:CreatePrepBar()
     self:ApplyBarBorderStyle(bar)
 
@@ -7070,6 +7094,125 @@ function DynamicPrep:GetClassSurvivalSpell()
     return list[1] or "Crimson Vial"
 end
 
+local PRIMARY_HEAL_POT_META = {
+    -- Midnight Health Potions (potencyTier 4)
+    [271884] = { potency = 4, craftQuality = 3 },
+    [271883] = { potency = 4, craftQuality = 2 },
+    [271882] = { potency = 4, craftQuality = 2 },
+    [271881] = { potency = 4, craftQuality = 1 },
+    [241305] = { potency = 4, craftQuality = 2 },
+    [241304] = { potency = 4, craftQuality = 2 },
+    [241303] = { potency = 4, craftQuality = 1 },
+    -- The War Within Health Potions (potencyTier 3)
+    [211880] = { potency = 3, craftQuality = 3 },
+    [211879] = { potency = 3, craftQuality = 2 },
+    [211878] = { potency = 3, craftQuality = 1 },
+    -- Dragonflight & Legacy Health Potions (potencyTier 2 / 1)
+    [191380] = { potency = 2, craftQuality = 3 },
+    [191379] = { potency = 2, craftQuality = 2 },
+    [191378] = { potency = 2, craftQuality = 1 },
+    [187802] = { potency = 1, craftQuality = 1 },
+    [171266] = { potency = 1, craftQuality = 1 },
+}
+local SECONDARY_HEAL_POT_META = {
+    [212265] = { potency = 3, craftQuality = 3 },
+    [212264] = { potency = 3, craftQuality = 2 },
+    [212263] = { potency = 3, craftQuality = 1 },
+}
+
+local function DetectHealPotionCandidateMeta(itemID, link, bag, slot, rawName)
+    local cleanName = ""
+    if type(rawName) == "string" and not IsSecretValue(rawName) then
+        cleanName = rawName:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|A:.-|a", ""):gsub("|T.-|t", ""):match("^%s*(.-)%s*$") or rawName
+    end
+    local lower = cleanName:lower()
+    local isFleeting = (lower:find("fleeting", 1, true) ~= nil)
+
+    local craftQ = nil
+    if C_TradeSkillUI then
+        if type(C_TradeSkillUI.GetItemReagentQualityByItemInfo) == "function" then
+            local ok, q = pcall(C_TradeSkillUI.GetItemReagentQualityByItemInfo, link or itemID)
+            if ok and type(q) == "number" and not IsSecretValue(q) and q > 0 then craftQ = q end
+        end
+        if not craftQ and type(C_TradeSkillUI.GetItemCraftedQualityByItemInfo) == "function" then
+            local ok, q = pcall(C_TradeSkillUI.GetItemCraftedQualityByItemInfo, link or itemID)
+            if ok and type(q) == "number" and not IsSecretValue(q) and q > 0 then craftQ = q end
+        end
+    end
+    if not craftQ and type(link) == "string" and not IsSecretValue(link) then
+        local t = link:match("Professions%-ChatIcon%-Quality%-12%-Tier(%d)")
+            or link:match("Professions%-ChatIcon%-Quality%-Tier(%d)")
+            or link:match("Professions%-Icon%-Quality%-Tier(%d)")
+        if t then craftQ = tonumber(t) end
+    end
+
+    local known = PRIMARY_HEAL_POT_META[itemID] or SECONDARY_HEAL_POT_META[itemID]
+    if not craftQ and known then
+        craftQ = known.craftQuality
+    end
+
+    local potency = (known and known.potency) or 0
+    if potency == 0 then
+        if lower:find("silvermoon", 1, true) or isFleeting or (type(itemID) == "number" and itemID >= 240000) then
+            potency = 4
+        elseif lower:find("algari", 1, true) or (type(itemID) == "number" and itemID >= 210000) then
+            potency = 3
+        elseif lower:find("refreshing", 1, true) or (type(itemID) == "number" and itemID >= 190000) then
+            potency = 2
+        else
+            potency = 1
+        end
+    end
+
+    local healAmount = 0
+    if C_TooltipInfo and bag ~= nil and slot ~= nil and type(C_TooltipInfo.GetBagItem) == "function" then
+        local okTip, tipData = pcall(C_TooltipInfo.GetBagItem, bag, slot)
+        if okTip and type(tipData) == "table" and type(tipData.lines) == "table" then
+            for i = 1, #tipData.lines do
+                local ln = tipData.lines[i]
+                local txt = (type(ln) == "table" and type(ln.leftText) == "string" and not IsSecretValue(ln.leftText)) and ln.leftText or nil
+                if txt then
+                    local numStr = txt:lower():match("restores%s+([%d,]+)%s+health")
+                    if numStr then
+                        local parsed = tonumber((numStr:gsub(",", "")))
+                        if parsed and parsed > healAmount then
+                            healAmount = parsed
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    return {
+        itemID = itemID,
+        name = cleanName,
+        isFleeting = isFleeting,
+        craftQuality = craftQ or 0,
+        potency = potency,
+        healAmount = healAmount,
+    }
+end
+
+local function IsBetterHealPotion(cand, best)
+    if not best then return true end
+    if (cand.potency or 0) ~= (best.potency or 0) then
+        return (cand.potency or 0) > (best.potency or 0)
+    end
+    local cf, bf = cand.isFleeting and true or false, best.isFleeting and true or false
+    if cf ~= bf then return cf end
+    if (cand.craftQuality or 0) ~= (best.craftQuality or 0) then
+        return (cand.craftQuality or 0) > (best.craftQuality or 0)
+    end
+    if (cand.healAmount or 0) ~= (best.healAmount or 0) then
+        return (cand.healAmount or 0) > (best.healAmount or 0)
+    end
+    if (cand.cnt or 0) ~= (best.cnt or 0) then
+        return (cand.cnt or 0) > (best.cnt or 0)
+    end
+    return (cand.itemID or 0) > (best.itemID or 0)
+end
+
 function DynamicPrep:ScanHealingConsumables()
     local bestStoneID, stoneCount = nil, 0
     for _, id in ipairs(HEALTHSTONES) do
@@ -7081,35 +7224,53 @@ function DynamicPrep:ScanHealingConsumables()
         end
     end
 
-    local bestPotID, potCount = nil, 0
+    local primaryByID = {}
+    local secondaryByID = {}
+
+    local function RecordCandidate(bucket, itemID, cnt, link, bag, slot, rawName)
+        if not itemID or (cnt or 0) <= 0 then return end
+        local existing = bucket[itemID]
+        if existing then
+            if cnt > (existing.cnt or 0) then existing.cnt = cnt end
+            if link and not existing.link then
+                local meta = DetectHealPotionCandidateMeta(itemID, link, bag, slot, rawName)
+                existing.link = link
+                existing.isFleeting = existing.isFleeting or meta.isFleeting
+                if (meta.craftQuality or 0) > (existing.craftQuality or 0) then existing.craftQuality = meta.craftQuality end
+                if (meta.potency or 0) > (existing.potency or 0) then existing.potency = meta.potency end
+                if (meta.healAmount or 0) > (existing.healAmount or 0) then existing.healAmount = meta.healAmount end
+            end
+            return
+        end
+        local nameFallback = rawName
+        if (not nameFallback or nameFallback == "") and C_Item and type(C_Item.GetItemNameByID) == "function" then
+            local okN, nm = pcall(C_Item.GetItemNameByID, itemID)
+            if okN and type(nm) == "string" and not IsSecretValue(nm) then
+                nameFallback = nm
+            end
+        end
+        local meta = DetectHealPotionCandidateMeta(itemID, link, bag, slot, nameFallback)
+        meta.cnt = cnt
+        meta.link = link
+        bucket[itemID] = meta
+    end
+
+    -- 1. Check known Primary & Secondary Healing Potions
     for _, id in ipairs(PRIMARY_HEALING_POTIONS) do
         local cnt = GetSafeBagItemCount(id)
         if cnt and cnt > 0 then
-            bestPotID = id
-            potCount = cnt
-            break
+            RecordCandidate(primaryByID, id, cnt, nil, nil, nil, nil)
         end
     end
-
-    local secondaryPotID, secondaryPotCount = nil, 0
     for _, id in ipairs(SECONDARY_HEALING_POTIONS) do
         local cnt = GetSafeBagItemCount(id)
         if cnt and cnt > 0 then
-            secondaryPotID = id
-            secondaryPotCount = cnt
-            break
+            RecordCandidate(secondaryByID, id, cnt, nil, nil, nil, nil)
         end
     end
 
-    if not bestPotID and secondaryPotID then
-        bestPotID = secondaryPotID
-        potCount = secondaryPotCount
-        secondaryPotID = nil
-        secondaryPotCount = 0
-    end
-
-    -- Dynamic Bag Scan Fallback: Detects any health potion in bags if not in hardcoded list
-    if not bestPotID and C_Container and C_Container.GetContainerNumSlots then
+    -- 2. Always scan bags (0..4) so Fleeting (cauldron) and newly added healing potions are ranked fairly
+    if C_Container and C_Container.GetContainerNumSlots then
         for bag = 0, 4 do
             local slots = C_Container.GetContainerNumSlots(bag) or 0
             for slot = 1, slots do
@@ -7117,24 +7278,63 @@ function DynamicPrep:ScanHealingConsumables()
                 if info and info.itemID and info.hyperlink and not IsSecretValue(info.hyperlink) then
                     local _, _, _, _, _, classID, subClassID
                     if C_Item and type(C_Item.GetItemInfoInstant) == "function" then
-                        _, _, _, _, _, classID, subClassID = C_Item.GetItemInfoInstant(info.itemID)
+                        _, _, _, _, _, classID, subClassID = C_Item.GetItemInfoInstant(info.hyperlink or info.itemID)
                     end
-                    -- Consumable (0): Potion (1)
-                    if classID == 0 and subClassID == 1 then
-                        local name = info.hyperlink:match("%[(.-)%]") or (C_Item.GetItemNameByID and C_Item.GetItemNameByID(info.itemID)) or ""
-                        if name:find("Health Potion") or name:find("Healing Potion") then
-                            local cnt = GetSafeBagItemCount(info.itemID)
-                            if cnt and cnt > 0 then
-                                bestPotID = info.itemID
-                                potCount = cnt
-                                break
-                            end
+                    local rawName = info.hyperlink:match("%[(.-)%]")
+                        or (C_Item and C_Item.GetItemNameByID and C_Item.GetItemNameByID(info.itemID)) or ""
+                    if type(rawName) ~= "string" or IsSecretValue(rawName) then rawName = "" end
+                    local lower = rawName:lower()
+                    local isKnownPrimary = (PRIMARY_HEAL_POT_META[info.itemID] ~= nil)
+                    local isKnownSecondary = (SECONDARY_HEAL_POT_META[info.itemID] ~= nil)
+                    local isDynamicHealPot = (classID == 0 and subClassID == 1)
+                        and (lower:find("health potion", 1, true) or lower:find("healing potion", 1, true))
+                        and not lower:find("mana potion", 1, true)
+                    if isKnownPrimary or isDynamicHealPot then
+                        local cnt = GetSafeBagItemCount(info.itemID)
+                        if (not cnt or cnt <= 0) and type(info.stackCount) == "number" and not IsSecretValue(info.stackCount) then
+                            cnt = info.stackCount
+                        end
+                        if cnt and cnt > 0 then
+                            RecordCandidate(primaryByID, info.itemID, cnt, info.hyperlink, bag, slot, rawName)
+                        end
+                    elseif isKnownSecondary then
+                        local cnt = GetSafeBagItemCount(info.itemID)
+                        if (not cnt or cnt <= 0) and type(info.stackCount) == "number" and not IsSecretValue(info.stackCount) then
+                            cnt = info.stackCount
+                        end
+                        if cnt and cnt > 0 then
+                            RecordCandidate(secondaryByID, info.itemID, cnt, info.hyperlink, bag, slot, rawName)
                         end
                     end
                 end
             end
-            if bestPotID then break end
         end
+    end
+
+    local bestPrimary = nil
+    for _, cand in pairs(primaryByID) do
+        if IsBetterHealPotion(cand, bestPrimary) then
+            bestPrimary = cand
+        end
+    end
+
+    local bestSecondary = nil
+    for _, cand in pairs(secondaryByID) do
+        if IsBetterHealPotion(cand, bestSecondary) then
+            bestSecondary = cand
+        end
+    end
+
+    local bestPotID = bestPrimary and bestPrimary.itemID or nil
+    local potCount = bestPrimary and bestPrimary.cnt or 0
+    local secondaryPotID = bestSecondary and bestSecondary.itemID or nil
+    local secondaryPotCount = bestSecondary and bestSecondary.cnt or 0
+
+    if not bestPotID and secondaryPotID then
+        bestPotID = secondaryPotID
+        potCount = secondaryPotCount
+        secondaryPotID = nil
+        secondaryPotCount = 0
     end
 
     return bestStoneID, stoneCount, bestPotID, potCount, secondaryPotID, secondaryPotCount
@@ -7171,6 +7371,19 @@ function DynamicPrep:UpdateHealMacro(pickupToCursor, forceReset)
             if rawChain[i] == id then return end
         end
         rawChain[#rawChain + 1] = id
+    end
+
+    -- Honour any user-customised item priority list first (if configured)
+    if type(self.db.healMacroCustomItems) == "table" and #self.db.healMacroCustomItems > 0 then
+        for i = 1, #self.db.healMacroCustomItems do
+            local customID = tonumber(self.db.healMacroCustomItems[i])
+            if customID and customID > 0 then
+                local customCnt = GetSafeBagItemCount(customID)
+                if customCnt and customCnt > 0 then
+                    PushUniqueItem(customID, customCnt)
+                end
+            end
+        end
     end
 
     if order == "POT_FIRST" then
@@ -9364,7 +9577,7 @@ local function StyleObsidianScrollBar(scrollFrame, wsFrame)
         if thumbBtn.isDragging then
             local ar, ag, ab = GetActiveAccentRGB()
             thumbBtn.tex:SetColorTexture(ar, ag, ab, 1.0)
-        elseif thumbBtn:IsMouseOver() then
+        elseif thumbBtn.isHovered then
             local ar, ag, ab = GetActiveAccentRGB()
             thumbBtn.tex:SetColorTexture(ar, ag, ab, 0.92)
         else
@@ -9376,13 +9589,31 @@ local function StyleObsidianScrollBar(scrollFrame, wsFrame)
         if self.UpdateScrollChildRect then
             pcall(self.UpdateScrollChildRect, self)
         end
+        if self._hasScroll == false then
+            trackFrame:Hide()
+            thumbBtn:Hide()
+            if (self:GetVerticalScroll() or 0) ~= 0 then
+                self:SetVerticalScroll(0)
+            end
+            return
+        end
         local child = self:GetScrollChild()
-        local viewH = self:GetHeight() or 0
-        local contentH = (child and child:GetHeight()) or viewH
-        local trackH = trackFrame:GetHeight() or viewH
-        if trackH <= 1 or viewH <= 1 then return end
+        local rawViewH = self:GetHeight() or 0
+        local viewH = (rawViewH > 1) and rawViewH or (self._expectedViewH or 0)
+        local rawContentH = (child and child:GetHeight()) or 0
+        local contentH = (rawContentH > 1) and rawContentH or (self._expectedTotalH or viewH)
+        if viewH <= 1 then
+            trackFrame:Hide()
+            thumbBtn:Hide()
+            if (self:GetVerticalScroll() or 0) ~= 0 then
+                self:SetVerticalScroll(0)
+            end
+            return
+        end
+        local rawTrackH = trackFrame:GetHeight() or 0
+        local trackH = (rawTrackH > 1) and rawTrackH or viewH
         local maxScroll = math.max(0, contentH - viewH)
-        if maxScroll <= 0.5 then
+        if maxScroll <= 2 then
             trackFrame:Hide()
             thumbBtn:Hide()
             if (self:GetVerticalScroll() or 0) ~= 0 then
@@ -9450,8 +9681,14 @@ local function StyleObsidianScrollBar(scrollFrame, wsFrame)
         scrollFrame:UpdateScrollThumb()
     end
 
-    thumbBtn:SetScript("OnEnter", RefreshThumbVisual)
-    thumbBtn:SetScript("OnLeave", RefreshThumbVisual)
+    thumbBtn:SetScript("OnEnter", function(selfBtn)
+        selfBtn.isHovered = true
+        RefreshThumbVisual()
+    end)
+    thumbBtn:SetScript("OnLeave", function(selfBtn)
+        selfBtn.isHovered = false
+        RefreshThumbVisual()
+    end)
     thumbBtn:SetScript("OnMouseDown", function(selfBtn, button)
         if button == "LeftButton" then
             CloseActiveDropdown()
@@ -9481,6 +9718,7 @@ local function StyleObsidianScrollBar(scrollFrame, wsFrame)
     end)
     thumbBtn:SetScript("OnHide", function(selfBtn)
         selfBtn.isDragging = false
+        selfBtn.isHovered = false
         selfBtn.grabOffset = nil
         selfBtn:SetScript("OnUpdate", nil)
         trackFrame:SetScript("OnUpdate", nil)
@@ -9803,8 +10041,12 @@ local function CreateObsidianDropdown(parent, width, optionsProvider, getValue, 
             local contentH = math.max(26, math.abs(y) - 2)
             local maxVisibleRows = 10
             local viewH = math.min(contentH, maxVisibleRows * 28 - 2)
-            local totalW = math.ceil(maxOptionW) + (contentH > viewH and 10 or 0)
+            local hasScroll = (contentH > viewH + 2)
+            local totalW = math.ceil(maxOptionW) + (hasScroll and 10 or 0)
             local headerExtra = hasSearch and 28 or 0
+            sf._expectedTotalH = contentH
+            sf._expectedViewH = viewH
+            sf._hasScroll = hasScroll
             menu:SetSize(totalW, viewH + 12 + headerExtra)
             sc:SetSize(totalW - (hasSearch and 18 or 12), contentH)
             sf:SetVerticalScroll(0)
@@ -9833,6 +10075,16 @@ local function CreateObsidianDropdown(parent, width, optionsProvider, getValue, 
             menu:SetPoint("TOPRIGHT", selfBtn, "BOTTOMRIGHT", 0, -2)
         end
         menu:Show()
+        if sf.UpdateScrollThumb then
+            sf:UpdateScrollThumb()
+        end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0, function()
+                if menu and menu:IsShown() and sf and sf.UpdateScrollThumb then
+                    sf:UpdateScrollThumb()
+                end
+            end)
+        end
         if sf.UpdateScrollThumb then
             sf:UpdateScrollThumb()
         end
@@ -10485,6 +10737,447 @@ function DynamicPrep:EnsureDragGhostPill()
     return ghost
 end
 
+function DynamicPrep:HideAllPrepLivePreviews()
+    if self.HideTopBarLivePreview then self:HideTopBarLivePreview() end
+    if self.HideRaidBuffsPreview then self:HideRaidBuffsPreview() end
+end
+
+function DynamicPrep:HideTopBarLivePreview()
+    self._topBarPreviewActive = false
+    local sui = _G.DynamicSuite and _G.DynamicSuite.UI
+    if sui and sui.DetachTopLivePreview then
+        sui.DetachTopLivePreview("DynamicPrepBarPreview")
+    end
+    local ws = self.workspaceFrame
+    if ws and ws.topBarPrevBtn and ws.topBarPrevBtn.txt then
+        ws.topBarPrevBtn.txt:SetText("Preview Above Window")
+        SetPixelBackdrop(ws.topBarPrevBtn, COLORS.BgElevated, COLORS.BorderStrong, 1)
+    end
+end
+
+function DynamicPrep:RefreshTopBarLivePreview()
+    if InCombatLockdown and InCombatLockdown() then
+        self:HideTopBarLivePreview()
+        return
+    end
+    local sui = _G.DynamicSuite and _G.DynamicSuite.UI
+    if not (sui and sui.AttachTopLivePreview) then return end
+    if type(sui.RegisterLivePreviewCloser) == "function" then
+        sui.RegisterLivePreviewCloser("DynamicPrepBarPreview", function()
+            if DynamicPrep._topBarPreviewActive then
+                DynamicPrep:HideTopBarLivePreview()
+            end
+        end)
+    end
+
+    local db = self.db or DEFAULTS
+    local isCompact = (db.barCompactMode == true)
+    local barScale = math.max(0.60, math.min(1.25, tonumber(db.barScale) or 1.0))
+    local barOpacity = math.max(0.20, math.min(1.00, tonumber(db.barOpacity) or 0.95))
+    local borderStyle = db.hudBorderStyle or "ACCENT"
+    local colorTheme = db.barColorTheme or "PRIORITY_GLOW"
+    local themeLabels = {
+        PRIORITY_GLOW = "Priority Glow",
+        CLASS_ACCENT  = "Class Accent",
+        MONOCHROME    = "Monochrome",
+    }
+
+    local barHeight = isCompact and 24 or 30
+    local segHeight = isCompact and 18 or 22
+    local segPadX   = isCompact and 10 or 14
+    local segGap    = isCompact and 3 or 4
+    local hostH     = math.max(76, math.ceil(barHeight * barScale) + 42)
+
+    local FALLBACK_CAPSULE_TEXT = {
+        primary = "PRI 12.4k",
+        stats   = "C 31% H 24% M 42%",
+        spec    = "Spec (Loot)",
+        talents = "M+ Loadout",
+        vault   = "Vault 3/3",
+        folio   = "Folio OK",
+        dur     = "98%",
+        bags    = "Bags 42",
+        key     = "+12 Key",
+        rc      = "+ RC",
+        pull    = "> Pull",
+        fps     = "120 FPS",
+        ping    = "24 ms",
+    }
+
+    self._topBarPreviewActive = true
+    sui.AttachTopLivePreview("DynamicPrepBarPreview", {
+        title = "Top Info Bar Live Preview (1:1 Settings)",
+        height = hostH,
+        onRestore = function()
+            DynamicPrep._topBarPreviewActive = false
+            local ws = DynamicPrep.workspaceFrame
+            if ws and ws.topBarPrevBtn and ws.topBarPrevBtn.txt then
+                ws.topBarPrevBtn.txt:SetText("Preview Above Window")
+                SetPixelBackdrop(ws.topBarPrevBtn, COLORS.BgElevated, COLORS.BorderStrong, 1)
+            end
+        end,
+        build = function(body)
+            DynamicPrep._topBarPreviewHost = body
+            local ar2, ag2, ab2, accentHex = GetActiveAccentRGB()
+            local surf = (sui and sui.GetActiveSurfaceColors and sui.GetActiveSurfaceColors()) or nil
+            local barBgRGBA = (surf and surf.panel)
+                and { surf.panel.r, surf.panel.g, surf.panel.b, 0.96 }
+                or { 0.03, 0.04, 0.06, 0.96 }
+
+            local _, classFile = UnitClass("player")
+            local classCol = (RAID_CLASS_COLORS and classFile and RAID_CLASS_COLORS[classFile]) or nil
+            local cr, cg, cb = ar2, ag2, ab2
+            if colorTheme == "CLASS_ACCENT" and classCol then
+                cr, cg, cb = classCol.r or ar2, classCol.g or ag2, classCol.b or ab2
+            elseif colorTheme == "MONOCHROME" then
+                cr, cg, cb = 0.82, 0.86, 0.92
+            end
+
+            local barBorderRGBA
+            if borderStyle == "NONE" then
+                barBorderRGBA = { 0, 0, 0, 0 }
+            elseif borderStyle == "DARK" or borderStyle == "SUBTLE" then
+                barBorderRGBA = COLORS.BorderStrong
+            else
+                barBorderRGBA = { cr, cg, cb, 0.88 }
+            end
+
+            if not body._dpHdr then
+                body._dpHdr = CreateText(body, "OVERLAY", "GameFontHighlightSmall", 10)
+                body._dpHdr:SetPoint("TOPLEFT", body, "TOPLEFT", 12, -8)
+            end
+            body._dpHdr:SetText(string.format(
+                "Top Info Bar 1:1 Preview  |cFF94A3B8(%s | %s Border | Scale %d%% | Opacity %d%%)|r",
+                themeLabels[colorTheme] or colorTheme,
+                borderStyle,
+                math.floor(barScale * 100 + 0.5),
+                math.floor(barOpacity * 100 + 0.5)
+            ))
+            body._dpHdr:SetTextColor(ar2, ag2, ab2, 1)
+            body._dpHdr:Show()
+
+            if not body._dpCloseBtn then
+                local clsBtn = CreateFrame("Button", nil, body, "BackdropTemplate")
+                clsBtn:SetSize(54, 20)
+                clsBtn:SetPoint("TOPRIGHT", body, "TOPRIGHT", -10, -6)
+                clsBtn.t = CreateText(clsBtn, "OVERLAY", "GameFontHighlightSmall")
+                clsBtn.t:SetPoint("CENTER")
+                clsBtn.t:SetText("Close")
+                clsBtn:SetScript("OnClick", function()
+                    DynamicPrep:HideTopBarLivePreview()
+                end)
+                body._dpCloseBtn = clsBtn
+            end
+            SetPixelBackdrop(body._dpCloseBtn, COLORS.BgElevated, COLORS.BorderStrong, 1)
+            body._dpCloseBtn:Show()
+
+            if not body._dpPreviewBar then
+                local pBar = CreateFrame("Frame", nil, body, "BackdropTemplate")
+                pBar.capsules = {}
+                body._dpPreviewBar = pBar
+            end
+            local pBar = body._dpPreviewBar
+            pBar:SetHeight(barHeight)
+            pBar:SetScale(barScale)
+            pBar:SetAlpha(barOpacity)
+            SetPixelBackdrop(pBar, barBgRGBA, barBorderRGBA, 1)
+
+            local capBorderRGBA
+            if borderStyle == "NONE" then
+                capBorderRGBA = { 0.14, 0.17, 0.22, 0.45 }
+            elseif borderStyle == "DARK" or borderStyle == "SUBTLE" then
+                capBorderRGBA = COLORS.BorderSubtle
+            else
+                capBorderRGBA = { cr, cg, cb, 0.45 }
+            end
+            local capBgRGBA = (surf and surf.card)
+                and { surf.card.r, surf.card.g, surf.card.b, 0.94 }
+                or COLORS.BgSurface
+
+            local order = (db.segmentOrder and #db.segmentOrder > 0) and db.segmentOrder or DEFAULT_SEGMENT_ORDER
+            local rendered = {}
+            local xCursor = isCompact and 4 or 6
+            local capIdx = 0
+            for _, segKey in ipairs(order) do
+                if db.segments and db.segments[segKey] then
+                    capIdx = capIdx + 1
+                    local cap = pBar.capsules[capIdx]
+                    if not cap then
+                        cap = CreateFrame("Frame", nil, pBar, "BackdropTemplate")
+                        cap.text = CreateText(cap, "OVERLAY", "GameFontHighlightSmall", isCompact and 10 or 11)
+                        cap.text:SetPoint("CENTER", cap, "CENTER", 0, 0)
+                        cap.text:SetWordWrap(false)
+                        pBar.capsules[capIdx] = cap
+                    end
+                    local okTxt, liveStr = pcall(DynamicPrep.GetSegmentTelemetryText, DynamicPrep, segKey)
+                    local dispStr = (okTxt and type(liveStr) == "string" and liveStr ~= "") and liveStr or nil
+                    if not dispStr then
+                        local rawFb = FALLBACK_CAPSULE_TEXT[segKey] or ((SEGMENT_META[segKey] and SEGMENT_META[segKey].short) or tostring(segKey))
+                        if colorTheme == "MONOCHROME" then
+                            dispStr = "|cFFE2E8F0" .. rawFb .. "|r"
+                        elseif colorTheme == "CLASS_ACCENT" then
+                            local hexC = string.format("%02X%02X%02X", math.floor(cr * 255 + 0.5), math.floor(cg * 255 + 0.5), math.floor(cb * 255 + 0.5))
+                            dispStr = "|cFF" .. hexC .. rawFb .. "|r"
+                        else
+                            dispStr = "|cFF" .. accentHex .. rawFb .. "|r"
+                        end
+                    end
+                    cap.segKey = segKey
+                    cap:SetHeight(segHeight)
+                    SetPixelBackdrop(cap, capBgRGBA, capBorderRGBA, 1)
+                    cap.text:SetText(dispStr)
+                    local txtW = SafeGetStringWidth(cap.text, 54)
+                    local capW = math.max(isCompact and 38 or 44, math.ceil(txtW + segPadX))
+                    cap:SetWidth(capW)
+                    cap:ClearAllPoints()
+                    cap:SetPoint("LEFT", pBar, "LEFT", xCursor, 0)
+                    cap:Show()
+                    rendered[#rendered + 1] = { key = segKey, text = dispStr, frame = cap }
+                    xCursor = xCursor + capW + segGap
+                end
+            end
+            for i = capIdx + 1, #pBar.capsules do
+                pBar.capsules[i]:Hide()
+            end
+
+            local totalBarW = math.max(isCompact and 180 or 220, xCursor + (isCompact and 2 or 4))
+            pBar:SetWidth(totalBarW)
+            local hostW = math.max(520, math.min(920, math.ceil(totalBarW * barScale) + 28))
+            body:SetSize(hostW, hostH)
+            if (totalBarW * barScale) > (hostW - 20) then
+                local fitScale = math.max(0.55, (hostW - 20) / math.max(1, totalBarW))
+                pBar:SetScale(fitScale)
+            end
+            pBar:ClearAllPoints()
+            pBar:SetPoint("BOTTOM", body, "BOTTOM", 0, 8)
+            pBar:Show()
+            body._renderedCapsules = rendered
+            body._barBorderStyle = borderStyle
+            body._barColorTheme = colorTheme
+            body._barScale = barScale
+            body._barOpacity = barOpacity
+        end,
+    })
+
+    local ws = self.workspaceFrame
+    if ws and ws.topBarPrevBtn and ws.topBarPrevBtn.txt then
+        local ar2, ag2, ab2 = GetActiveAccentRGB()
+        SetPixelBackdrop(ws.topBarPrevBtn, { ar2 * 0.36, ag2 * 0.36, ab2 * 0.36, 0.96 }, { ar2, ag2, ab2, 0.95 }, 1)
+        ws.topBarPrevBtn.txt:SetText("Hide Preview")
+    end
+end
+
+function DynamicPrep:ToggleTopBarLivePreview()
+    local sui = _G.DynamicSuite and _G.DynamicSuite.UI
+    if (sui and sui.IsTopLivePreviewActive and sui.IsTopLivePreviewActive("DynamicPrepBarPreview")) or self._topBarPreviewActive then
+        self:HideTopBarLivePreview()
+    else
+        self:RefreshTopBarLivePreview()
+    end
+end
+
+function DynamicPrep:HideRaidBuffsPreview()
+    local wasPrev = (self.previewRaidBuffs == true)
+    self.previewRaidBuffs = false
+    local sui = _G.DynamicSuite and _G.DynamicSuite.UI
+    if sui and sui.DetachTopLivePreview then
+        sui.DetachTopLivePreview("DynamicPrepRaidBuffsPreview")
+    end
+    local ws = self.workspaceFrame
+    if ws and ws.raidBuffsPreviewBtn and ws.raidBuffsPreviewBtn.txt then
+        SetPixelBackdrop(ws.raidBuffsPreviewBtn, COLORS.BgElevated, COLORS.BorderStrong, 1)
+        ws.raidBuffsPreviewBtn.txt:SetText("Preview Raid Buffs")
+    end
+    if wasPrev and self.RefreshClickableBuffs and not (InCombatLockdown and InCombatLockdown()) then
+        self:RefreshClickableBuffs(true)
+    end
+end
+
+function DynamicPrep:RefreshRaidBuffsTopPreview()
+    if not self.previewRaidBuffs then return end
+    if InCombatLockdown and InCombatLockdown() then
+        self:HideRaidBuffsPreview()
+        return
+    end
+    local sui = _G.DynamicSuite and _G.DynamicSuite.UI
+    if not (sui and sui.AttachTopLivePreview) then
+        if self.RefreshClickableBuffs then self:RefreshClickableBuffs(true) end
+        return
+    end
+    if type(sui.RegisterLivePreviewCloser) == "function" then
+        sui.RegisterLivePreviewCloser("DynamicPrepRaidBuffsPreview", function()
+            if DynamicPrep.previewRaidBuffs then
+                DynamicPrep:HideRaidBuffsPreview()
+            end
+        end)
+    end
+
+    local rb = (self.db and self.db.raidBuffs) or DEFAULTS.raidBuffs
+    local iconSize = math.max(32, math.min(64, tonumber(rb.iconSize) or 44))
+    local gap = math.max(2, math.min(24, tonumber(rb.iconSpacing) or 10))
+    local isVert = (rb.orientation == "VERTICAL")
+    local hudScale = math.max(0.60, math.min(1.50, tonumber(rb.hudScale) or 1.0))
+    local hudOpa = math.max(0.20, math.min(1.00, tonumber(rb.hudOpacity) or 0.95))
+    local borderStyle = rb.hudBorderStyle or (self.db and self.db.hudBorderStyle) or "ACCENT"
+    local hideMissingLbl = (rb.hideMissingLabel == true)
+
+    local count = (self.ScanAndPopulateRaidBuffQueue and self:ScanAndPopulateRaidBuffQueue()) or 0
+    local entries = {}
+    if self._GetLastRaidBuffQueue then
+        entries = self:_GetLastRaidBuffQueue(count)
+    end
+
+    local visScale = math.min(1.25, hudScale)
+    local rowCount = math.max(1, #entries)
+    local barW = isVert and (iconSize + 20) or math.max(180, rowCount * iconSize + math.max(0, rowCount - 1) * gap + 20)
+    local barH = isVert and math.max(iconSize + 28, rowCount * (iconSize + 12) + math.max(0, rowCount - 1) * gap + 18) or (iconSize + 26)
+    local hostW = math.max(460, math.min(820, math.ceil(barW * visScale) + 32))
+    local hostH = math.max(92, math.ceil(barH * visScale) + 42)
+
+    sui.AttachTopLivePreview("DynamicPrepRaidBuffsPreview", {
+        title = "Raid Buffs Live Preview (1:1 Settings)",
+        width = hostW,
+        height = hostH,
+        onRestore = function()
+            DynamicPrep.previewRaidBuffs = false
+            local ws = DynamicPrep.workspaceFrame
+            if ws and ws.raidBuffsPreviewBtn and ws.raidBuffsPreviewBtn.txt then
+                SetPixelBackdrop(ws.raidBuffsPreviewBtn, COLORS.BgElevated, COLORS.BorderStrong, 1)
+                ws.raidBuffsPreviewBtn.txt:SetText("Preview Raid Buffs")
+            end
+        end,
+        build = function(body)
+            DynamicPrep._raidBuffsPreviewHost = body
+            local ar2, ag2, ab2 = GetActiveAccentRGB()
+            local surf = (sui and sui.GetActiveSurfaceColors and sui.GetActiveSurfaceColors()) or nil
+            local barBgRGBA = (surf and surf.panel)
+                and { surf.panel.r, surf.panel.g, surf.panel.b, 0.96 }
+                or { 0.03, 0.04, 0.06, 0.96 }
+            local tileBorderRGBA
+            if borderStyle == "NONE" then
+                tileBorderRGBA = { 0, 0, 0, 0 }
+            elseif borderStyle == "DARK" or borderStyle == "SUBTLE" then
+                tileBorderRGBA = COLORS.BorderStrong
+            else
+                tileBorderRGBA = { ar2, ag2, ab2, 0.90 }
+            end
+
+            if not body._rbHdr then
+                body._rbHdr = CreateText(body, "OVERLAY", "GameFontHighlightSmall", 10)
+                body._rbHdr:SetPoint("TOPLEFT", body, "TOPLEFT", 12, -8)
+            end
+            body._rbHdr:SetText(string.format(
+                "Raid Buffs 1:1 Preview  |cFF94A3B8(%s | %s Border | Scale %d%% | Opacity %d%%)|r",
+                isVert and "Vertical" or "Horizontal",
+                borderStyle,
+                math.floor(hudScale * 100 + 0.5),
+                math.floor(hudOpa * 100 + 0.5)
+            ))
+            body._rbHdr:SetTextColor(ar2, ag2, ab2, 1)
+            body._rbHdr:Show()
+
+            if not body._rbCloseBtn then
+                local clsBtn = CreateFrame("Button", nil, body, "BackdropTemplate")
+                clsBtn:SetSize(54, 20)
+                clsBtn:SetPoint("TOPRIGHT", body, "TOPRIGHT", -10, -6)
+                clsBtn.t = CreateText(clsBtn, "OVERLAY", "GameFontHighlightSmall")
+                clsBtn.t:SetPoint("CENTER")
+                clsBtn.t:SetText("Close")
+                clsBtn:SetScript("OnClick", function()
+                    DynamicPrep:HideRaidBuffsPreview()
+                end)
+                body._rbCloseBtn = clsBtn
+            end
+            SetPixelBackdrop(body._rbCloseBtn, COLORS.BgElevated, COLORS.BorderStrong, 1)
+            body._rbCloseBtn:Show()
+
+            if not body._rbBar then
+                local rBar = CreateFrame("Frame", nil, body, "BackdropTemplate")
+                rBar.tiles = {}
+                body._rbBar = rBar
+            end
+            local rBar = body._rbBar
+            rBar:SetSize(barW, barH)
+            rBar:SetScale(visScale)
+            rBar:SetAlpha(hudOpa)
+            SetPixelBackdrop(rBar, barBgRGBA, tileBorderRGBA, 1)
+
+            local renderedTiles = {}
+            for i = 1, #entries do
+                local ent = entries[i]
+                local tile = rBar.tiles[i]
+                if not tile then
+                    tile = CreateFrame("Frame", nil, rBar, "BackdropTemplate")
+                    tile.icon = tile:CreateTexture(nil, "ARTWORK")
+                    tile.icon:SetPoint("TOPLEFT", tile, "TOPLEFT", 2, -2)
+                    tile.icon:SetPoint("BOTTOMRIGHT", tile, "BOTTOMRIGHT", -2, 2)
+                    tile.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                    tile.badge = CreateText(tile, "OVERLAY", "GameFontHighlightSmall", 9)
+                    tile.badge:SetPoint("TOP", tile, "TOP", 0, -2)
+                    tile.count = CreateText(tile, "OVERLAY", "GameFontHighlightSmall", 9)
+                    tile.count:SetPoint("BOTTOMRIGHT", tile, "BOTTOMRIGHT", -2, 2)
+                    tile.lbl = CreateText(tile, "OVERLAY", "GameFontHighlightSmall", 9)
+                    tile.lbl:SetPoint("TOP", tile, "BOTTOM", 0, -2)
+                    rBar.tiles[i] = tile
+                end
+                tile:SetSize(iconSize, iconSize)
+                SetPixelBackdrop(tile, COLORS.BgElevated, tileBorderRGBA, 1)
+                tile.icon:SetTexture(ent.icon or 134419)
+                tile.badge:SetText(ent.badge or "")
+                tile.count:SetText(ent.countText or "")
+                if hideMissingLbl then
+                    tile.lbl:SetText("")
+                    tile.lbl:Hide()
+                else
+                    tile.lbl:SetText(ent.subLabel or "")
+                    tile.lbl:Show()
+                end
+                tile:ClearAllPoints()
+                if isVert then
+                    tile:SetPoint("TOP", rBar, "TOP", 0, -(8 + (i - 1) * (iconSize + 12 + gap)))
+                else
+                    tile:SetPoint("LEFT", rBar, "LEFT", 10 + (i - 1) * (iconSize + gap), 5)
+                end
+                tile:Show()
+                renderedTiles[#renderedTiles + 1] = {
+                    icon = ent.icon,
+                    subLabel = ent.subLabel,
+                    title = ent.tooltipTitle,
+                    frame = tile,
+                }
+            end
+            for i = #entries + 1, #rBar.tiles do
+                rBar.tiles[i]:Hide()
+            end
+
+            rBar:ClearAllPoints()
+            rBar:SetPoint("BOTTOM", body, "BOTTOM", 0, 8)
+            rBar:Show()
+            body._renderedTiles = renderedTiles
+            body._orientation = isVert and "VERTICAL" or "HORIZONTAL"
+            body._borderStyle = borderStyle
+            body._hudScale = hudScale
+            body._hudOpacity = hudOpa
+        end,
+    })
+
+    local ws = self.workspaceFrame
+    if ws and ws.raidBuffsPreviewBtn and ws.raidBuffsPreviewBtn.txt then
+        local ar2, ag2, ab2 = GetActiveAccentRGB()
+        SetPixelBackdrop(ws.raidBuffsPreviewBtn, { ar2 * 0.36, ag2 * 0.36, ab2 * 0.36, 0.96 }, { ar2, ag2, ab2, 0.95 }, 1)
+        ws.raidBuffsPreviewBtn.txt:SetText("Hide Buff Preview")
+    end
+end
+
+function DynamicPrep:ToggleRaidBuffsPreview()
+    if self.previewRaidBuffs then
+        self:HideRaidBuffsPreview()
+    else
+        self.previewRaidBuffs = true
+        self:RefreshRaidBuffsTopPreview()
+    end
+end
+
 function DynamicPrep:RefreshLiveStagePreview()
     local ws = self.workspaceFrame
     if not ws or not self.db then return end
@@ -10494,6 +11187,10 @@ function DynamicPrep:RefreshLiveStagePreview()
         if ws.posScreenBtn.icon then ws.posScreenBtn.icon:SetVertexColor(ar, ag, ab, 1.0) end
         SetPixelBackdrop(ws.posScreenBtn, self.inEditMode and { ar, ag, ab, 0.22 } or COLORS.BgElevated, { ar, ag, ab, 0.90 }, 1)
         ws.posScreenBtn.txt:SetText(self.inEditMode and string.format("|cFF%sLock Bar Position|r", hex) or "Position on Screen")
+    end
+    local sui = _G.DynamicSuite and _G.DynamicSuite.UI
+    if self._topBarPreviewActive or (sui and sui.IsTopLivePreviewActive and sui.IsTopLivePreviewActive("DynamicPrepBarPreview")) then
+        self:RefreshTopBarLivePreview()
     end
 end
 
@@ -10807,13 +11504,7 @@ local function BuildRaidBuffsTab(self, ws)
     cbPreviewBtn.txt:SetPoint("CENTER")
     cbPreviewBtn.txt:SetText("Preview Raid Buffs")
     cbPreviewBtn:SetScript("OnClick", function()
-        self.previewRaidBuffs = not (self.previewRaidBuffs == true)
-        self:RefreshClickableBuffs(true)
-        local ar2, ag2, ab2 = GetActiveAccentRGB()
-        SetPixelBackdrop(cbPreviewBtn,
-            self.previewRaidBuffs and { ar2 * 0.36, ag2 * 0.36, ab2 * 0.36, 0.96 } or COLORS.BgElevated,
-            self.previewRaidBuffs and { ar2, ag2, ab2, 0.95 } or COLORS.BorderStrong, 1)
-        cbPreviewBtn.txt:SetText(self.previewRaidBuffs and "Hide Buff Preview" or "Preview Raid Buffs")
+        self:ToggleRaidBuffsPreview()
     end)
     ws.raidBuffsPreviewBtn = cbPreviewBtn
 
@@ -11211,6 +11902,11 @@ function DynamicPrep:RenderWorkspace(parentFrame)
             end
         end)
         self.workspaceFrame = ws
+        ws:HookScript("OnHide", function()
+            if self.HideAllPrepLivePreviews then
+                self:HideAllPrepLivePreviews()
+            end
+        end)
         self.refreshWidgets = {}
 
         -- Sub-Tab Navigation Bar (34px bevel strip at 14,-10 / -16,-10; 26px buttons anchored LEFT/RIGHT only)
@@ -11236,6 +11932,12 @@ function DynamicPrep:RenderWorkspace(parentFrame)
             tBtn.label:SetText(def.label)
             tBtn:SetScript("OnClick", function()
                 CloseActiveDropdown()
+                if def.id ~= 1 and self.HideTopBarLivePreview then
+                    self:HideTopBarLivePreview()
+                end
+                if def.id ~= 2 and self.HideRaidBuffsPreview then
+                    self:HideRaidBuffsPreview()
+                end
                 self.db.activeSubTab = def.id
                 self:RefreshWorkspaceView()
                 if ws.scrollFrame then
@@ -11491,55 +12193,9 @@ function DynamicPrep:RenderWorkspace(parentFrame)
         c1PrevBtn.txt:SetPoint("CENTER")
         c1PrevBtn.txt:SetText("Preview Above Window")
         c1PrevBtn:SetScript("OnClick", function()
-            local sui = _G.DynamicSuite and _G.DynamicSuite.UI
-            if not (sui and sui.AttachTopLivePreview) then return end
-            if sui.IsTopLivePreviewActive and sui.IsTopLivePreviewActive("DynamicPrepBarPreview") then
-                sui.DetachTopLivePreview("DynamicPrepBarPreview")
-                c1PrevBtn.txt:SetText("Preview Above Window")
-                return
-            end
-            sui.AttachTopLivePreview("DynamicPrepBarPreview", {
-                title = "Top Info Bar Live Preview (1:1 Active Items)",
-                height = 68,
-                build = function(body)
-                    local ar2, ag2, ab2 = GetActiveAccentRGB()
-                    local hdr = CreateText(body, "OVERLAY", "GameFontHighlightSmall", 10)
-                    hdr:SetPoint("TOPLEFT", body, "TOPLEFT", 12, -8)
-                    hdr:SetText("Top Info Bar 1:1 Live Strip")
-                    hdr:SetTextColor(ar2, ag2, ab2, 1)
-                    local clsBtn = CreateFrame("Button", nil, body, "BackdropTemplate")
-                    clsBtn:SetSize(54, 20)
-                    clsBtn:SetPoint("TOPRIGHT", body, "TOPRIGHT", -10, -6)
-                    SetPixelBackdrop(clsBtn, COLORS.BgElevated, COLORS.BorderStrong, 1)
-                    clsBtn.t = CreateText(clsBtn, "OVERLAY", "GameFontHighlightSmall")
-                    clsBtn.t:SetPoint("CENTER")
-                    clsBtn.t:SetText("Close")
-                    clsBtn:SetScript("OnClick", function()
-                        sui.DetachTopLivePreview("DynamicPrepBarPreview")
-                        c1PrevBtn.txt:SetText("Preview Above Window")
-                    end)
-                    local strip = CreateFrame("Frame", nil, body, "BackdropTemplate")
-                    strip:SetHeight(28)
-                    strip:SetPoint("BOTTOMLEFT", body, "BOTTOMLEFT", 12, 8)
-                    strip:SetPoint("BOTTOMRIGHT", body, "BOTTOMRIGHT", -12, 8)
-                    SetPixelBackdrop(strip, { 0.03, 0.04, 0.06, 0.96 }, { ar2, ag2, ab2, 0.78 }, 1)
-                    local txt = CreateText(strip, "OVERLAY", "GameFontHighlightSmall", 11)
-                    txt:SetPoint("LEFT", strip, "LEFT", 10, 0)
-                    txt:SetPoint("RIGHT", strip, "RIGHT", -10, 0)
-                    txt:SetJustifyH("LEFT")
-                    txt:SetWordWrap(false)
-                    local shown = {}
-                    for _, sk in ipairs((DynamicPrep.db and DynamicPrep.db.segmentOrder) or DEFAULT_SEGMENT_ORDER) do
-                        if DynamicPrep.db and DynamicPrep.db.segments and DynamicPrep.db.segments[sk] then
-                            local meta = SEGMENT_META[sk]
-                            table.insert(shown, (meta and meta.short) or sk)
-                        end
-                    end
-                    txt:SetText("Active Items (" .. #shown .. "):  |cFFFFFFFF" .. table.concat(shown, "  |cFF475569|||r  |cFFFFFFFF") .. "|r")
-                end,
-            })
-            c1PrevBtn.txt:SetText("Hide Preview")
+            self:ToggleTopBarLivePreview()
         end)
+        ws.topBarPrevBtn = c1PrevBtn
 
         local resetSegOrderBtn = CreateFrame("Button", nil, card1, "BackdropTemplate")
         resetSegOrderBtn:SetSize(88, 22)
@@ -14764,6 +15420,12 @@ function DynamicPrep:RegisterWithSuite()
             local idx = (type(a1) == "number") and a1 or a2 or 1
             local expandDrawers = (type(a1) == "number") and a2 or a3
             local entry = (type(a1) == "number") and a3 or a4
+            if idx ~= 1 and DynamicPrep.HideTopBarLivePreview then
+                DynamicPrep:HideTopBarLivePreview()
+            end
+            if idx ~= 2 and DynamicPrep.HideRaidBuffsPreview then
+                DynamicPrep:HideRaidBuffsPreview()
+            end
             if DynamicPrep.db then
                 DynamicPrep.db.activeSubTab = idx
                 DynamicPrep.db.drawerExpanded = DynamicPrep.db.drawerExpanded or {}
@@ -15786,6 +16448,30 @@ end
 DynamicPrep._bagConsumablesDirty = true
 local _cachedFoods, _cachedFlasks, _cachedOil, _cachedRune = nil, nil, nil, nil
 
+local function IsFleetingConsumableName(rawName)
+    if type(rawName) ~= "string" then return false end
+    return rawName:lower():find("fleeting", 1, true) ~= nil
+end
+
+local function CompareConsumablePriority(a, b)
+    local af = (a and a.isFleeting) and true or false
+    local bf = (b and b.isFleeting) and true or false
+    if af ~= bf then return af end
+    local qa = (a and tonumber(a.quality)) or 0
+    local qb = (b and tonumber(b.quality)) or 0
+    if qa ~= qb then return qa > qb end
+    local ra = (a and tonumber(a.itemRarity)) or 0
+    local rb = (b and tonumber(b.itemRarity)) or 0
+    if ra ~= rb then return ra > rb end
+    local ca = (a and tonumber(a.cnt)) or 0
+    local cb = (b and tonumber(b.cnt)) or 0
+    if ca ~= cb then return ca > cb end
+    local na = (a and (a.baseName or a.name or "") or ""):lower()
+    local nb = (b and (b.baseName or b.name or "") or ""):lower()
+    if na ~= nb then return na < nb end
+    return (a and a.itemID or 0) < (b and b.itemID or 0)
+end
+
 local function ScanOwnedFoods()
     if _cachedFoods and not DynamicPrep._bagConsumablesDirty then
         return _cachedFoods
@@ -15829,6 +16515,7 @@ local function ScanOwnedFoods()
                                 icon = icon or info.iconFileID or 134400,
                                 name = cleanName,
                                 baseName = NormalizeConsumableBaseName(cleanName),
+                                isFleeting = IsFleetingConsumableName(cleanName),
                                 isHearty = isHearty,
                                 itemRarity = itemRarity,
                                 quality = q,
@@ -15850,13 +16537,9 @@ local function ScanOwnedFoods()
         end
     end
 
-    -- Sort by Item Rarity (Epic > Rare Blue like Impossibly Royal Roast > Uncommon Green), then Crafting Quality, then Stack Count!
+    -- Sort by Fleeting first, then Crafting Quality descending, Item Rarity descending, Stack Count, then alphabetical name
     local function sortFoodGroup(a, b)
-        local ra, rb = a.itemRarity or 1, b.itemRarity or 1
-        if ra ~= rb then return ra > rb end
-        local qa, qb = a.quality or 0, b.quality or 0
-        if qa ~= qb then return qa > qb end
-        return (a.cnt or 0) > (b.cnt or 0)
+        return CompareConsumablePriority(a, b)
     end
     table.sort(heartyList, sortFoodGroup)
     table.sort(normalList, sortFoodGroup)
@@ -15937,6 +16620,7 @@ local function ScanOwnedFlasks()
                                 name = cleanName,
                                 baseName = baseName,
                                 isFleeting = isFleeting,
+                                itemRarity = info.quality or 1,
                                 quality = q or 1,
                                 maxTiers = maxT or 2,
                                 atlas = atlas,
@@ -15951,17 +16635,8 @@ local function ScanOwnedFlasks()
     end
 
     if #list > 0 then
-        -- Group by Flask Name (`baseName`) first, and within that Flask put Rank 2 Gold before Rank 1 Silver!
-        table.sort(list, function(a, b)
-            if a.isFleeting ~= b.isFleeting then return a.isFleeting end
-            if a.baseName ~= b.baseName then
-                return a.baseName < b.baseName
-            end
-            local qa = a.quality or 0
-            local qb = b.quality or 0
-            if qa ~= qb then return qa > qb end
-            return (a.cnt or 0) > (b.cnt or 0)
-        end)
+        -- Priority: Fleeting first -> highest crafting quality tier descending -> rarity -> count -> alphabetical baseName
+        table.sort(list, CompareConsumablePriority)
     end
 
     _cachedFlasks = list
@@ -16021,11 +16696,14 @@ local function ScanOwnedWeaponOil()
                             cnt = cnt,
                             icon = icon or info.iconFileID or 134400,
                             name = name,
-                            quality = q or 1,
+                            baseName = NormalizeConsumableBaseName(name),
+                            isFleeting = IsFleetingConsumableName(name),
+                            itemRarity = info.quality or 1,
+                            quality = q or 0,
                             maxTiers = maxT or 2,
                             atlas = atlas,
                         }
-                        if not bestOil or (entry.quality > bestOil.quality) or (entry.quality == bestOil.quality and cnt > bestOil.cnt) then
+                        if not bestOil or CompareConsumablePriority(entry, bestOil) then
                             bestOil = entry
                         end
                     end
@@ -16111,11 +16789,14 @@ local function ScanOwnedAugmentRune()
                             cnt = cnt,
                             icon = icon or info.iconFileID or 134400,
                             name = name,
-                            quality = q,
+                            baseName = NormalizeConsumableBaseName(name),
+                            isFleeting = IsFleetingConsumableName(name),
+                            itemRarity = info.quality or 1,
+                            quality = q or 0,
                             maxTiers = maxT,
                             atlas = atlas,
                         }
-                        if not bestRune or cnt > bestRune.cnt then
+                        if not bestRune or CompareConsumablePriority(entry, bestRune) then
                             bestRune = entry
                         end
                     end
@@ -16132,20 +16813,47 @@ local function ScanOwnedAugmentRune()
     return nil, 0, nil, nil, nil, nil, nil
 end
 
--- 5. Generic Consumable Scanner (fallback)
+-- 5. Generic Consumable Scanner (fallback: ranks owned items by Fleeting -> highest crafting tier -> count)
 local function ScanOwnedConsumable(itemList)
     if C_Item and C_Item.GetItemCount then
+        local best = nil
         for i = 1, #itemList do
             local itemID = itemList[i]
             local ok, cnt = pcall(C_Item.GetItemCount, itemID, false, false, false)
             if ok and type(cnt) == "number" and not _IsSecret(cnt) and cnt > 0 then
                 local icon = C_Item.GetItemIconByID and C_Item.GetItemIconByID(itemID) or 134400
                 local name = C_Item.GetItemNameByID and C_Item.GetItemNameByID(itemID) or ("item:" .. itemID)
-                return itemID, cnt, icon, name
+                local q = DetectConsumableQuality(nil, itemID, nil, nil, 0)
+                local entry = {
+                    itemID = itemID,
+                    cnt = cnt,
+                    icon = icon,
+                    name = name,
+                    baseName = NormalizeConsumableBaseName(name),
+                    isFleeting = IsFleetingConsumableName(name),
+                    itemRarity = 1,
+                    quality = q or 0,
+                }
+                if not best or CompareConsumablePriority(entry, best) then
+                    best = entry
+                end
             end
+        end
+        if best then
+            return best.itemID, best.cnt, best.icon, best.name
         end
     end
     return nil, 0, nil, nil
+end
+
+DynamicPrep._CompareConsumablePriority = CompareConsumablePriority
+DynamicPrep._ScanOwnedFlasks = ScanOwnedFlasks
+DynamicPrep._ScanOwnedWeaponOil = ScanOwnedWeaponOil
+DynamicPrep._ScanOwnedAugmentRune = ScanOwnedAugmentRune
+DynamicPrep._ScanOwnedConsumable = ScanOwnedConsumable
+DynamicPrep._ResetBagConsumablesCache = function()
+    DynamicPrep._bagConsumablesDirty = true
+    _cachedFoods, _cachedFlasks, _cachedOil, _cachedRune = nil, nil, nil, nil
 end
 
 local _unitAuraStateCache = {}
@@ -18289,6 +18997,38 @@ local function AddRuneItemSignatures(id, ic, nm)
     end
 end
 
+local function ResolveValidPreviewItemIcon(itemIDs, fallbackFileID)
+    if C_Item and type(C_Item.GetItemIconByID) == "function" and type(itemIDs) == "table" then
+        for i = 1, #itemIDs do
+            local ok, ic = pcall(C_Item.GetItemIconByID, itemIDs[i])
+            if ok and ic and not _IsSecret(ic) then
+                if (type(ic) == "number" and ic > 0 and ic ~= 134400) or (type(ic) == "string" and ic ~= "") then
+                    return ic
+                end
+            end
+        end
+    end
+    return fallbackFileID
+end
+DynamicPrep._ResolveValidPreviewItemIcon = ResolveValidPreviewItemIcon
+DynamicPrep._GetLastRaidBuffQueue = function(_, count)
+    local out = {}
+    local n = math.min(count or MAX_CRB_SLOTS, #_crbQueue)
+    for i = 1, n do
+        local s = _crbQueue[i]
+        if s and s.active then
+            out[#out + 1] = {
+                icon = s.icon,
+                badge = s.topText or "",
+                subLabel = s.bottomText or "",
+                countText = s.stackText or "",
+                tooltipTitle = s.tooltipTitle or "",
+            }
+        end
+    end
+    return out
+end
+
 function DynamicPrep:ScanAndPopulateRaidBuffQueue()
     for i = 1, MAX_CRB_SLOTS do _crbQueue[i].active = false end
     if not self:ShouldShowRaidBuffsForZone() then return 0 end
@@ -18323,11 +19063,26 @@ function DynamicPrep:ScanAndPopulateRaidBuffQueue()
     if self.previewRaidBuffs then
         local _, classFile = UnitClass("player")
         local cDef = (classFile and CLASS_RAID_BUFFS[classFile]) or CLASS_RAID_BUFFS.DRUID
-        PushEntry("spell", cDef.name, "player", cDef.icon, "|cFFF871714/5|r", "|cFFF87171MISSING|r", "", false, cDef.name .. " (Preview)", "Click to cast " .. cDef.name)
-        PushEntry("item", "item:212283", nil, 463543, "|cFFFBBF244m|r", "|cFFFBBF24EXPIRING|r", "8", true, "Flask of Alchemical Chaos [Rank 2 Gold] (Preview)", "Click to refresh Flask before key starts.", nil, false, 2, 2, "Professions-Icon-Quality-Tier3-Small")
-        PushEntry("macro", nil, nil, 463546, "", "|cFFF87171OIL|r", "12", false, "Algari Mana Oil [Rank 2 Gold] (Preview)", "1-Click Auto-Apply: Left-Click applies to Main-Hand (slot 16); Right-Click applies to Off-Hand (slot 17).", "/use 16", false, 2, 2, "Professions-Icon-Quality-Tier3-Small")
-        PushEntry("item", "item:222746", nil, 134019, "", "|cFFFFD100HEARTY|r", "5", false, "Hearty Feast of the Midnight Masquerade [Hearty] (Preview)", "Hearty Well Fed persists through death in M+ and raids. Click to eat.", nil, true, nil, nil, nil)
-        PushEntry("item", "item:224572", nil, 5764478, "", "|cFFF87171RUNE|r", "18", false, "Crystallized Augment Rune (Preview)", "Click to activate your Augment Rune.", nil, false, nil, nil, nil)
+        local flaskIcon = ResolveValidPreviewItemIcon({ 241320, 212283, 212271 }, 134830)
+        local oilIcon   = ResolveValidPreviewItemIcon(CONSUMABLE_WEAPON_OILS, 134712)
+        local foodIcon  = ResolveValidPreviewItemIcon({ 255847, 222746 }, 134019)
+        local runeIcon  = ResolveValidPreviewItemIcon(CONSUMABLE_RUNES, 134419)
+        local anyTracked = (rb.trackClassBuffs ~= false) or (rb.trackFlasks ~= false) or (rb.trackOils ~= false) or (rb.trackFood ~= false) or (rb.trackRunes ~= false)
+        if (not anyTracked) or rb.trackClassBuffs ~= false then
+            PushEntry("spell", cDef.name, "player", cDef.icon, "|cFFF871714/5|r", "|cFFF87171MISSING|r", "", false, cDef.name .. " (Preview)", "Click to cast " .. cDef.name)
+        end
+        if (not anyTracked) or rb.trackFlasks ~= false then
+            PushEntry("item", "item:212283", nil, flaskIcon, "|cFFFBBF244m|r", "|cFFFBBF24EXPIRING|r", "8", true, "Flask of Alchemical Chaos [Rank 2 Gold] (Preview)", "Click to refresh Flask before key starts.", nil, false, 2, 2, "Professions-Icon-Quality-Tier3-Small")
+        end
+        if (not anyTracked) or rb.trackOils ~= false then
+            PushEntry("macro", nil, nil, oilIcon, "", "|cFFF87171OIL|r", "12", false, "Algari Mana Oil [Rank 2 Gold] (Preview)", "1-Click Auto-Apply: Left-Click applies to Main-Hand (slot 16); Right-Click applies to Off-Hand (slot 17).", "/use 16", false, 2, 2, "Professions-Icon-Quality-Tier3-Small")
+        end
+        if (not anyTracked) or rb.trackFood ~= false then
+            PushEntry("item", "item:222746", nil, foodIcon, "", "|cFFFFD100HEARTY|r", "5", false, "Hearty Feast of the Midnight Masquerade [Hearty] (Preview)", "Hearty Well Fed persists through death in M+ and raids. Click to eat.", nil, true, nil, nil, nil)
+        end
+        if (not anyTracked) or rb.trackRunes ~= false then
+            PushEntry("item", "item:259085", nil, runeIcon, "", "|cFFF87171RUNE|r", "18", false, "Void-Touched Augment Rune (Preview)", "Click to activate your Augment Rune.", nil, false, nil, nil, nil)
+        end
         return qCount
     end
 
@@ -18950,8 +19705,16 @@ function DynamicPrep:RefreshClickableBuffs(forceImmediate)
     -- Whether 1, 2, 3, or 8 icons are active, they are always centered symmetrically around the middle of `bar`!
     local visibleCount = math.max(1, count)
     local isVert = (rb.orientation == "VERTICAL")
+    local hudScale = math.max(0.60, math.min(1.50, tonumber(rb.hudScale) or 1.0))
+    bar:SetScale(hudScale)
     local hudOpa = math.max(0.20, math.min(1.00, tonumber(rb.hudOpacity) or 0.95))
     local borderStyle = rb.hudBorderStyle or (self.db and self.db.hudBorderStyle) or "ACCENT"
+    if self.previewRaidBuffs and not inBuffEdit then
+        local sui = _G.DynamicSuite and _G.DynamicSuite.UI
+        if sui and sui.IsTopLivePreviewActive and sui.IsTopLivePreviewActive("DynamicPrepRaidBuffsPreview") then
+            self:RefreshRaidBuffsTopPreview()
+        end
+    end
     local isShownSetting = (rb.enabled ~= false)
     if inBuffEdit then
         bar:SetAlpha(isShownSetting and hudOpa or math.min(0.65, hudOpa))
@@ -19317,6 +20080,9 @@ crbEventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4)
     end
     if event == "PLAYER_REGEN_DISABLED" then
         DynamicPrep._inCombatState = true
+        if DynamicPrep.HideAllPrepLivePreviews then
+            DynamicPrep:HideAllPrepLivePreviews()
+        end
         if DynamicPrep.prepBarFrame and DynamicPrep.prepBarFrame._dpDirectDragActive and DynamicPrep.prepBarFrame._dpEndDirectDrag then
             DynamicPrep.prepBarFrame._dpEndDirectDrag(true)
         end

@@ -856,6 +856,9 @@ function DynamicVault:SnapshotCurrentCharacter(silent)
     if not silent and RefreshEmbeddedUI then
         RefreshEmbeddedUI()
     end
+    if _G.DynamicSuite and type(_G.DynamicSuite.RefreshHeaderStatus) == "function" then
+        pcall(_G.DynamicSuite.RefreshHeaderStatus)
+    end
 end
 
 function DynamicVault:OpenBlizzardVault()
@@ -879,21 +882,35 @@ end
 
 function DynamicVault:GetStatusText()
     local db = EnsureDB()
-    if IsModuleDisabledInSuite("DynamicVault") or not db.enabled then
-        return "|cFFF43F5EDisabled|r"
-    end
     local pKey = GetPlayerKey()
-    local ch = pKey and db.characters[pKey]
-    if ch and type(ch.vault) == "table" then
-        local totalSlots = SafeNum(ch.vault.raid and ch.vault.raid.unlocked, 0)
-            + SafeNum(ch.vault.mplus and ch.vault.mplus.unlocked, 0)
-            + SafeNum(ch.vault.world and ch.vault.world.unlocked, 0)
-        if ch.vault.hasAvailableReward then
-            return "|cFFFBBF24Reward Ready!|r"
-        end
-        return string.format("|cFF10B981%d/9 Vault Slots|r", totalSlots)
+    local ch = pKey and type(db.characters) == "table" and db.characters[pKey]
+    local keysCount = SafeNum(ch and type(ch.currencies) == "table" and ch.currencies.cofferKeys, 0)
+    local secsLeft = 0
+    if C_DateAndTime and type(C_DateAndTime.GetSecondsUntilWeeklyReset) == "function" then
+        local okR, r = pcall(C_DateAndTime.GetSecondsUntilWeeklyReset)
+        if okR then secsLeft = SafeNum(r, 0) end
     end
-    return "|cFF10B981Active|r"
+    local resetText = (secsLeft > 0) and FormatTimeRemaining(secsLeft) or "--"
+
+    local vaultSeg
+    if IsModuleDisabledInSuite("DynamicVault") or not db.enabled then
+        vaultSeg = "|cFF94A3B8Vault:|r |cFFEF4444Disabled|r"
+    elseif ch and type(ch.vault) == "table" then
+        if ch.vault.hasAvailableReward then
+            vaultSeg = "|cFF94A3B8Vault:|r |cFFFACC15Reward Ready!|r"
+        else
+            local totalSlots = SafeNum(ch.vault.raid and ch.vault.raid.unlocked, 0)
+                + SafeNum(ch.vault.mplus and ch.vault.mplus.unlocked, 0)
+                + SafeNum(ch.vault.world and ch.vault.world.unlocked, 0)
+            local slotColor = (totalSlots > 0) and "|cFF34D399" or "|cFFFFFFFF"
+            vaultSeg = string.format("|cFF94A3B8Vault:|r %s%d/9|r", slotColor, totalSlots)
+        end
+    else
+        vaultSeg = "|cFF94A3B8Vault:|r |cFFFFFFFF0/9|r"
+    end
+
+    return string.format("%s |cFF475569|||r |cFF94A3B8Keys:|r |cFFFFFFFF%d|r |cFF475569|||r |cFF94A3B8Reset:|r |cFFFFFFFF%s|r",
+        vaultSeg, keysCount, resetText)
 end
 
 -- ============================================================================
@@ -1481,10 +1498,10 @@ local function RenderVaultEmbedded(parent)
     local function UpdateScrollBar()
         if scrollFrame.UpdateScrollChildRect then pcall(scrollFrame.UpdateScrollChildRect, scrollFrame) end
         SyncThumbColor()
-        local viewH = scrollFrame:GetHeight() or 1
-        local totalH = scrollContent:GetHeight() or 1
+        local viewH = scrollFrame:GetHeight() or 0
+        local totalH = scrollContent:GetHeight() or 0
         local maxScroll = math.max(0, totalH - viewH)
-        if maxScroll <= 1 then
+        if viewH <= 1 or maxScroll <= 2 then
             track:Hide()
             thumb:Hide()
             scrollFrame:SetVerticalScroll(0)
@@ -1493,7 +1510,8 @@ local function RenderVaultEmbedded(parent)
         track:Show()
         thumb:Show()
         local cur = math.max(0, math.min(maxScroll, scrollFrame:GetVerticalScroll() or 0))
-        local trackH = track:GetHeight() or 1
+        local rawTrackH = track:GetHeight() or 0
+        local trackH = (rawTrackH > 1) and rawTrackH or viewH
         local thumbH = math.max(24, math.floor(trackH * math.min(1, viewH / totalH) + 0.5))
         local travel = math.max(1, trackH - thumbH)
         thumb:SetHeight(thumbH)
@@ -1546,9 +1564,32 @@ local function RenderVaultEmbedded(parent)
     thumb:SetScript("OnMouseDown", function(self, btn)
         if btn == "LeftButton" then
             self.isDragging = true
+            local _, rawY = GetCursorPosition()
+            local sc = self:GetEffectiveScale() or 1
+            if sc <= 0 then sc = 1 end
+            local dragStartY = (rawY or 0) / sc
+            local dragStartScroll = scrollFrame:GetVerticalScroll() or 0
             SyncThumbColor()
-            ScrollVaultFromCursor()
-            self:SetScript("OnUpdate", ScrollVaultFromCursor)
+            self:SetScript("OnUpdate", function(s)
+                if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
+                    s.isDragging = false
+                    s:SetScript("OnUpdate", nil)
+                    SyncThumbColor()
+                    return
+                end
+                local viewH = scrollFrame:GetHeight() or 1
+                local totalH = scrollContent:GetHeight() or 1
+                local maxScroll = math.max(0, totalH - viewH)
+                if maxScroll <= 0 then return end
+                local eff = s:GetEffectiveScale() or 1
+                if eff <= 0 then eff = 1 end
+                local _, curRawY = GetCursorPosition()
+                local dy = dragStartY - ((curRawY or 0) / eff)
+                local trackH = track:GetHeight() or viewH
+                local travel = math.max(1, trackH - (s:GetHeight() or 28))
+                scrollFrame:SetVerticalScroll(math.max(0, math.min(maxScroll, dragStartScroll + (dy / travel) * maxScroll)))
+                UpdateScrollBar()
+            end)
         end
     end)
     thumb:SetScript("OnMouseUp", function(self, btn)
@@ -2630,6 +2671,9 @@ function DynamicVault:RefreshOverlays()
     RefreshScreenOverlay()
     if _G.DynamicPrep and type(_G.DynamicPrep.RefreshBar) == "function" then
         pcall(_G.DynamicPrep.RefreshBar, _G.DynamicPrep)
+    end
+    if _G.DynamicSuite and type(_G.DynamicSuite.RefreshHeaderStatus) == "function" then
+        pcall(_G.DynamicSuite.RefreshHeaderStatus)
     end
 end
 

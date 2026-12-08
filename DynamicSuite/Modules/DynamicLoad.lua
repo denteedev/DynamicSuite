@@ -8339,7 +8339,7 @@ function addonTable.MountDynamicLoadWorkspace(f, workspace)
             if f.telemetryStrip then f.telemetryStrip:Show() end
             if f.legendStrip then f.legendStrip:Show() end
             if f.scrollFrame then f.scrollFrame:Show() end
-            if f.scrollTrack then f.scrollTrack:Show() end
+            if f.UpdateThinScrollBar then f.UpdateThinScrollBar() end
             if selectedAltKey and f.altBanner then
                 f.altBanner:Show()
                 if f.scrollFrame then
@@ -9506,19 +9506,21 @@ function addonTable.MountDynamicLoadWorkspace(f, workspace)
     end
 
     local function UpdateThinScrollBar()
+        if scrollFrame.UpdateScrollChildRect then pcall(scrollFrame.UpdateScrollChildRect, scrollFrame) end
         local contentH = scrollChild:GetHeight() or 0
-        local visibleH = scrollFrame:GetHeight() or 1
-        if visibleH <= 0 then visibleH = 1 end
+        local visibleH = scrollFrame:GetHeight() or 0
         local maxScroll = math.max(0, contentH - visibleH)
-        if maxScroll <= 1 then
+        if visibleH <= 1 or maxScroll <= 2 then
             scrollTrack:Hide()
             scrollThumb:Hide()
+            scrollFrame:SetVerticalScroll(0)
             return
         end
         scrollTrack:Show()
         scrollThumb:Show()
         SyncScrollThumbTint()
-        local trackH = scrollTrack:GetHeight() or visibleH
+        local rawTrackH = scrollTrack:GetHeight() or 0
+        local trackH = (rawTrackH > 1) and rawTrackH or visibleH
         local ratio = visibleH / contentH
         local thumbH = math.max(28, math.floor(trackH * ratio + 0.5))
         scrollThumb:SetHeight(thumbH)
@@ -9581,9 +9583,32 @@ function addonTable.MountDynamicLoadWorkspace(f, workspace)
     scrollThumb:SetScript("OnMouseDown", function(self, button)
         if button == "LeftButton" then
             self.isDragging = true
+            local _, rawY = GetCursorPosition()
+            local sc = self:GetEffectiveScale() or 1
+            if sc <= 0 then sc = 1 end
+            local dragStartY = (rawY or 0) / sc
+            local dragStartScroll = scrollFrame:GetVerticalScroll() or 0
             SyncScrollThumbTint()
-            ScrollFromCursor()
-            self:SetScript("OnUpdate", ScrollFromCursor)
+            self:SetScript("OnUpdate", function(s)
+                if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
+                    s.isDragging = false
+                    s:SetScript("OnUpdate", nil)
+                    SyncScrollThumbTint()
+                    return
+                end
+                local maxScroll = math.max(0, (scrollChild:GetHeight() or 0) - (scrollFrame:GetHeight() or 0))
+                if maxScroll <= 0 then return end
+                local eff = s:GetEffectiveScale() or 1
+                if eff <= 0 then eff = 1 end
+                local _, curRawY = GetCursorPosition()
+                local dy = dragStartY - ((curRawY or 0) / eff)
+                local trackH = scrollTrack:GetHeight() or (scrollFrame:GetHeight() or 200)
+                local travel = math.max(1, trackH - (s:GetHeight() or 28))
+                local nextScroll = math.max(0, math.min(maxScroll, dragStartScroll + (dy / travel) * maxScroll))
+                scrollFrame._lastUserScroll = nextScroll
+                scrollFrame:SetVerticalScroll(nextScroll)
+                UpdateThinScrollBar()
+            end)
         end
     end)
     scrollThumb:SetScript("OnMouseUp", function(self, button)
@@ -9863,25 +9888,33 @@ function addonTable.MountDynamicLoadWorkspace(f, workspace)
     toastSbThumb:SetPoint("TOP", toastSbTrack, "TOP", 0, 0)
     toastSbThumb:EnableMouse(true)
     toastSbThumb:SetHitRectInsets(-5, -5, 0, 0)
-    toastSbThumb.tex = UI.SolidTex(toastSbThumb, "OVERLAY", 2, UI.COLORS.ACCENT.r, UI.COLORS.ACCENT.g, UI.COLORS.ACCENT.b, 0.78)
+    toastSbThumb.tex = UI.SolidTex(toastSbThumb, "OVERLAY", 2, 0.38, 0.45, 0.56, 0.85)
     toastSbThumb.tex:SetAllPoints()
 
     local function UpdateToastScrollbar()
         if toastScroll.UpdateScrollChildRect then pcall(toastScroll.UpdateScrollChildRect, toastScroll) end
-        local ar, ag, ab = UI.GetActiveAccentColor()
         if toastSbThumb.isDragging then
+            local ar, ag, ab = UI.GetActiveAccentColor()
             toastSbThumb.tex:SetColorTexture(ar, ag, ab, 1.0)
         elseif toastSbThumb.isHovered then
+            local ar, ag, ab = UI.GetActiveAccentColor()
             toastSbThumb.tex:SetColorTexture(ar, ag, ab, 0.92)
         else
-            toastSbThumb.tex:SetColorTexture(ar, ag, ab, 0.78)
+            toastSbThumb.tex:SetColorTexture(0.38, 0.45, 0.56, 0.85)
         end
+        if toastScroll.UpdateScrollChildRect then pcall(toastScroll.UpdateScrollChildRect, toastScroll) end
         local viewH = toastScroll:GetHeight() or 0
         local totalH = toastScrollChild:GetHeight() or 0
-        local trackH = toastSbTrack:GetHeight() or 0
-        if viewH <= 1 or trackH <= 1 then return end
+        local rawTrackH = toastSbTrack:GetHeight() or 0
+        if viewH <= 1 then
+            toastSbTrack:Hide()
+            toastSbThumb:Hide()
+            toastScroll:SetVerticalScroll(0)
+            return
+        end
+        local trackH = (rawTrackH > 1) and rawTrackH or viewH
         local maxScroll = math.max(0, totalH - viewH)
-        if maxScroll <= 1 then
+        if maxScroll <= 2 then
             toastSbTrack:Hide()
             toastSbThumb:Hide()
             toastScroll:SetVerticalScroll(0)
@@ -9927,14 +9960,38 @@ function addonTable.MountDynamicLoadWorkspace(f, workspace)
     toastSbThumb:SetScript("OnMouseDown", function(s, button)
         if button == "LeftButton" then
             s.isDragging = true
-            ScrollToastPanelFromCursor()
-            s:SetScript("OnUpdate", ScrollToastPanelFromCursor)
+            local _, rawY = GetCursorPosition()
+            local sc = s:GetEffectiveScale() or 1
+            if sc <= 0 then sc = 1 end
+            local dragStartY = (rawY or 0) / sc
+            local dragStartScroll = toastScroll:GetVerticalScroll() or 0
+            UpdateToastScrollbar()
+            s:SetScript("OnUpdate", function(selfBtn)
+                if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
+                    selfBtn.isDragging = false
+                    selfBtn:SetScript("OnUpdate", nil)
+                    UpdateToastScrollbar()
+                    return
+                end
+                local viewH = toastScroll:GetHeight() or 0
+                local totalH = toastScrollChild:GetHeight() or 0
+                local maxScroll = math.max(0, totalH - viewH)
+                if maxScroll <= 1 then return end
+                local eff = selfBtn:GetEffectiveScale() or 1
+                if eff <= 0 then eff = 1 end
+                local _, curRawY = GetCursorPosition()
+                local dy = dragStartY - ((curRawY or 0) / eff)
+                local trackH = toastSbTrack:GetHeight() or viewH
+                local travel = math.max(1, trackH - (selfBtn:GetHeight() or 24))
+                toastScroll:SetVerticalScroll(math.max(0, math.min(maxScroll, dragStartScroll + (dy / travel) * maxScroll)))
+                UpdateToastScrollbar()
+            end)
         end
     end)
     toastSbThumb:SetScript("OnMouseUp", function(s, button)
         if button == "LeftButton" then s.isDragging = false; s:SetScript("OnUpdate", nil); UpdateToastScrollbar() end
     end)
-    toastSbThumb:SetScript("OnHide", function(s) s.isDragging = false; s.isHovered = false; s:SetScript("OnUpdate", nil) end)
+    toastSbThumb:SetScript("OnHide", function(s) s.isDragging = false; s.isHovered = false; s:SetScript("OnUpdate", nil); UpdateToastScrollbar() end)
     toastSbTrack:SetScript("OnMouseDown", function(s, button)
         if button == "LeftButton" then
             toastSbThumb.isDragging = true
@@ -10721,16 +10778,29 @@ do
             if addonTable.ApplySuiteThemeAndGeometry then addonTable.ApplySuiteThemeAndGeometry() end
         end,
         GetStatusText = function()
+            local function SafeText(val, fb)
+                if val == nil then return fb end
+                if type(issecretvalue) == "function" then
+                    local okS, sec = pcall(issecretvalue, val)
+                    if okS and sec then return fb end
+                end
+                if type(canaccessvalue) == "function" then
+                    local okA, acc = pcall(canaccessvalue, val)
+                    if okA and not acc then return fb end
+                end
+                local okT, s = pcall(tostring, val)
+                return (okT and type(s) == "string" and s ~= "") and s or fb
+            end
             local isOverride = (addonTable.IsManualOverrideActive and addonTable.IsManualOverrideActive()) or false
             local loadedProf = (addonTable.GetLoadedProfile and addonTable.GetLoadedProfile()) or (DynamicLoadDB and DynamicLoadDB.loadedProfile) or (DynamicLoadDB and DynamicLoadDB.activeProfile) or "outdoor"
-            local envDetail = (addonTable.GetEnvironmentDetail and addonTable.GetEnvironmentDetail()) or "Outdoor"
-            local deltaCount = (addonTable.CalculateAddonDelta and addonTable.CalculateAddonDelta(selectedTabKey)) or 0
-            local profName = (DynamicLoadDB and DynamicLoadDB.profiles and DynamicLoadDB.profiles[loadedProf] and DynamicLoadDB.profiles[loadedProf].name) or loadedProf
-            local stagedStr = (deltaCount > 0) and string.format("|cFFF5B82E%d Pending Reload|r", deltaCount) or "|cFF22C55EIn Sync|r"
+            local envDetail = SafeText((addonTable.GetEnvironmentDetail and addonTable.GetEnvironmentDetail()), "Outdoor")
+            local deltaCount = tonumber((addonTable.CalculateAddonDelta and addonTable.CalculateAddonDelta(selectedTabKey)) or 0) or 0
+            local profName = SafeText((DynamicLoadDB and DynamicLoadDB.profiles and DynamicLoadDB.profiles[loadedProf] and DynamicLoadDB.profiles[loadedProf].name) or loadedProf, "Outdoor")
+            local stagedStr = (deltaCount > 0) and string.format("|cFFFACC15%d Pending Reload|r", deltaCount) or "|cFF34D399In Sync|r"
             if isOverride then
-                return string.format("|cFF22C55E|TInterface\\Buttons\\WHITE8X8:6:6:0:0:8:8:0:8:0:8:34:197:94|t Loaded:|r |cFFFFFFFF%s|r |cFFF5B82E[Manual]|r   |   |cFF38BDF8|TInterface\\Buttons\\WHITE8X8:6:6:0:0:8:8:0:8:0:8:56:189:248|t Location:|r |cFFFFFFFF%s|r   |   State: %s", profName, envDetail, stagedStr)
+                return string.format("|cFF34D399|TInterface\\Buttons\\WHITE8X8:6:6:0:0:8:8:0:8:0:8:52:211:153|t|r |cFF94A3B8Loaded:|r |cFFFFFFFF%s|r |cFFFACC15[Manual]|r |cFF475569|||r |cFF94A3B8Location:|r |cFFFFFFFF%s|r |cFF475569|||r |cFF94A3B8State:|r %s", profName, envDetail, stagedStr)
             else
-                return string.format("|cFF22C55E|TInterface\\Buttons\\WHITE8X8:6:6:0:0:8:8:0:8:0:8:34:197:94|t Loaded:|r |cFFFFFFFF%s [Auto]|r   |   |cFF38BDF8|TInterface\\Buttons\\WHITE8X8:6:6:0:0:8:8:0:8:0:8:56:189:248|t Location:|r |cFFFFFFFF%s|r   |   State: %s", profName, envDetail, stagedStr)
+                return string.format("|cFF34D399|TInterface\\Buttons\\WHITE8X8:6:6:0:0:8:8:0:8:0:8:52:211:153|t|r |cFF94A3B8Loaded:|r |cFFFFFFFF%s|r |cFF94A3B8[Auto]|r |cFF475569|||r |cFF94A3B8Location:|r |cFFFFFFFF%s|r |cFF475569|||r |cFF94A3B8State:|r %s", profName, envDetail, stagedStr)
             end
         end,
     }

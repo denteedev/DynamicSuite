@@ -1158,12 +1158,11 @@ end
 -- ============================================================================
 function DynamicZoom:GetStatusText()
     local db = EnsureDB()
-    local maxStr = tostring(db.maxZoomYards or 39) .. " yds"
-    local cleanZone = (activeContextLabel or "Outdoor"):gsub("%s*%b()", "")
-    if cleanZone == "" then cleanZone = "Outdoor" end
-    local autoStr = db.autoZoomEnabled and cleanZone or "Off"
-    local shieldStr = db.indirectVisibility and "ON" or "OFF"
-    return "Max Zoom: " .. maxStr .. "  |  Auto-Zoom: " .. autoStr .. "  |  Collision Shield: " .. shieldStr
+    local maxYards = math.floor(tonumber(db.maxZoomYards) or 39)
+    local autoStr = db.autoZoomEnabled and "|cFF34D399On|r" or "|cFFEF4444Off|r"
+    local shieldStr = db.indirectVisibility and "|cFF34D399On|r" or "|cFFEF4444Off|r"
+    return string.format("|cFF94A3B8Max:|r |cFFFFFFFF%d yds|r |cFF475569|||r |cFF94A3B8Auto-Zoom:|r %s |cFF475569|||r |cFF94A3B8Shield:|r %s",
+        maxYards, autoStr, shieldStr)
 end
 
 -- ============================================================================
@@ -2847,7 +2846,7 @@ local function RenderZoomEmbedded(parent)
         if thumb.isDragging then
             local _, a = GetTheme()
             ApplyBackdrop(thumb, { a.r, a.g, a.b, 1.0 }, { 0, 0, 0, 0 })
-        elseif thumb:IsMouseOver() then
+        elseif thumb.isHovered then
             local _, a = GetTheme()
             ApplyBackdrop(thumb, { a.r, a.g, a.b, 0.92 }, { 0, 0, 0, 0 })
         else
@@ -2856,16 +2855,20 @@ local function RenderZoomEmbedded(parent)
     end
 
     UpdateScrollbar = function()
-        local viewH = scrollFrame:GetHeight() or 1
-        local contentH = scrollContent:GetHeight() or 1
+        if scrollFrame.UpdateScrollChildRect then pcall(scrollFrame.UpdateScrollChildRect, scrollFrame) end
+        local viewH = scrollFrame:GetHeight() or 0
+        local contentH = scrollContent:GetHeight() or 0
         local maxScroll = math.max(0, contentH - viewH)
-        if maxScroll <= 2 then
+        if viewH <= 1 or maxScroll <= 2 then
             track:Hide()
+            thumb:Hide()
             scrollFrame:SetVerticalScroll(0)
             return
         end
         track:Show()
-        local trackH = track:GetHeight() or 200
+        thumb:Show()
+        local rawTrackH = track:GetHeight() or 0
+        local trackH = (rawTrackH > 1) and rawTrackH or viewH
         local thumbH = math.max(28, math.min(trackH, math.floor((viewH / contentH) * trackH + 0.5)))
         thumb:SetHeight(thumbH)
 
@@ -2942,8 +2945,8 @@ local function RenderZoomEmbedded(parent)
         scrollFrame:SetVerticalScroll(nextScroll)
         UpdateScrollbar()
     end
-    thumb:SetScript("OnEnter", function() RefreshThumbColor() end)
-    thumb:SetScript("OnLeave", function() RefreshThumbColor() end)
+    thumb:SetScript("OnEnter", function(self) self.isHovered = true; RefreshThumbColor() end)
+    thumb:SetScript("OnLeave", function(self) self.isHovered = false; RefreshThumbColor() end)
     thumb:SetScript("OnMouseDown", function(self, button)
         if button ~= "LeftButton" then return end
         CloseAnyDropdown()
@@ -2961,6 +2964,7 @@ local function RenderZoomEmbedded(parent)
     end)
     thumb:SetScript("OnHide", function(self)
         self.isDragging = false
+        self.isHovered = false
         self:SetScript("OnUpdate", nil)
         RefreshThumbColor()
     end)

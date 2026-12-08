@@ -800,5 +800,162 @@ RunTest("T04_DynamicSuiteHostDispatchesModulesCleanly", function()
     assertEqual(#state.nilColorErrors, 0, "Zero nil RGB errors across full hub OpenModule sweep")
 end)
 
+local function StripWoWFormatting(str)
+    local s = tostring(str or "")
+    s = s:gsub("|T.-|t", "")
+    s = s:gsub("|c%x%x%x%x%x%x%x%x", "")
+    s = s:gsub("|r", "")
+    s = s:gsub("||", "|")
+    s = s:gsub("%s+", " "):gsub("^%s+", ""):gsub("%s+$", "")
+    return s
+end
+
+local function CountPipeSegments(plain)
+    local segs = {}
+    for seg in (plain .. "|"):gmatch("([^|]*)|") do
+        local trimmed = seg:gsub("^%s+", ""):gsub("%s+$", "")
+        if trimmed ~= "" then
+            segs[#segs + 1] = trimmed
+        end
+    end
+    return #segs, segs
+end
+
+local function AssertPureASCII(str, label)
+    for i = 1, #str do
+        local b = str:byte(i)
+        assertTrue(b >= 9 and b <= 126, string.format("%s contains non-ASCII byte %d at pos %d", label, b, i))
+    end
+end
+
+-- Test 5: All 13 modules expose standardised 3-segment Obsidian header status bars
+RunTest("T05_All13ModulesStandardisedHeaderStatusBars", function()
+    local mainFrame = env.DynamicSuiteMainFrame
+    if mainFrame and mainFrame.SetWidth then
+        mainFrame:SetWidth(800)
+    end
+    for _, m in ipairs(ALL_13_MODULES) do
+        state.currentModule = "STATUS:" .. m.addon
+        local regMod = (env.DynamicSuite.modules and (env.DynamicSuite.modules[m.addon] or env.DynamicSuite.modules[m.key])) or env[m.addon]
+        assertTrue(type(regMod) == "table" and type(regMod.GetStatusText) == "function", m.addon .. " exposes GetStatusText()")
+        local ok, raw = pcall(regMod.GetStatusText, regMod)
+        assertTrue(ok and type(raw) == "string" and raw ~= "", string.format("%s GetStatusText() returned non-empty string (err=%s)", m.addon, tostring(raw)))
+        AssertPureASCII(raw, m.addon .. ":GetStatusText()")
+        assertTrue(raw:find("|cFF475569|||r", 1, true) ~= nil, m.addon .. " uses standardised muted slate separator |cFF475569|||r")
+        local plain = StripWoWFormatting(raw)
+        local segCount = CountPipeSegments(plain)
+        assertTrue(segCount == 3, string.format("%s expected 3 pipe-separated segments, got %d: %s", m.addon, segCount, plain))
+        assertTrue(#plain <= 82, string.format("%s status bar too wide for 800px (%d chars): %s", m.addon, #plain, plain))
+        print(string.format("    [%s] (%d chars): %s", m.addon, #plain, plain))
+
+        if mainFrame and type(env.DynamicSuite.OpenModule) == "function" then
+            env.DynamicSuite:OpenModule(m.addon)
+            if type(env.DynamicSuite.RefreshHeaderStatus) == "function" then
+                env.DynamicSuite.RefreshHeaderStatus()
+            end
+        end
+    end
+
+    -- Verify live setting changes update GetStatusText immediately
+    local prevRem = env.DynamicTalentDB.talentReminderEnabled
+    env.DynamicTalentDB.talentReminderEnabled = false
+    local tPlain = StripWoWFormatting(env.DynamicTalent:GetStatusText())
+    assertTrue(tPlain:find("Alerts: Off", 1, true) ~= nil, "DynamicTalent status reflects disabled swap alerts live: " .. tPlain)
+    env.DynamicTalentDB.talentReminderEnabled = prevRem
+
+    local prevShort = env.DynamicChatDB.shortChannelNames
+    env.DynamicChatDB.shortChannelNames = true
+    local cPlain = StripWoWFormatting(env.DynamicChat:GetStatusText())
+    assertTrue(cPlain:find("Tags: Compact", 1, true) ~= nil, "DynamicChat status reflects Compact tags live: " .. cPlain)
+    env.DynamicChatDB.shortChannelNames = prevShort
+
+    local prevAuto = env.DynamicZoomDB.autoZoomEnabled
+    env.DynamicZoomDB.autoZoomEnabled = false
+    local zPlain = StripWoWFormatting(env.DynamicZoom:GetStatusText())
+    assertTrue(zPlain:find("Auto-Zoom: Off", 1, true) ~= nil, "DynamicZoom status reflects Auto-Zoom Off live: " .. zPlain)
+    env.DynamicZoomDB.autoZoomEnabled = prevAuto
+
+    local prevRep, prevSell = env.DynamicBagsDB.autoRepairEnabled, env.DynamicBagsDB.autoSellGrey
+    env.DynamicBagsDB.autoRepairEnabled = false
+    env.DynamicBagsDB.autoSellGrey = false
+    local bPlain = StripWoWFormatting(env.DynamicBags:GetStatusText())
+    assertTrue(bPlain:find("Repair & Sell: Off", 1, true) ~= nil, "DynamicBags status reflects Repair & Sell Off live: " .. bPlain)
+    env.DynamicBagsDB.autoRepairEnabled = prevRep
+    env.DynamicBagsDB.autoSellGrey = prevSell
+
+    -- Verify DynamicVault Reward Ready! + Keys + Reset formatting
+    local pKey = (env.UnitName("player") or "Test") .. "-" .. ((env.GetRealmName() or "Realm"):gsub("%s+", ""))
+    env.DynamicVaultDB.characters = env.DynamicVaultDB.characters or {}
+    env.DynamicVaultDB.characters[pKey] = {
+        vault = {
+            raid = { unlocked = 3 }, mplus = { unlocked = 3 }, world = { unlocked = 0 },
+            hasAvailableReward = true,
+        },
+        currencies = { cofferKeys = 4 },
+    }
+    local savedWeekly = env.C_DateAndTime and env.C_DateAndTime.GetSecondsUntilWeeklyReset
+    if env.C_DateAndTime then
+        env.C_DateAndTime.GetSecondsUntilWeeklyReset = function() return 2 * 86400 + 14 * 3600 end
+    end
+    local vPlain = StripWoWFormatting(env.DynamicVault:GetStatusText())
+    assertTrue(vPlain:find("Vault: Reward Ready!", 1, true) ~= nil, "DynamicVault shows Reward Ready!: " .. vPlain)
+    assertTrue(vPlain:find("Keys: 4", 1, true) ~= nil, "DynamicVault shows Keys: 4: " .. vPlain)
+    assertTrue(vPlain:find("Reset: 2d 14h", 1, true) ~= nil, "DynamicVault shows Reset: 2d 14h: " .. vPlain)
+    if env.C_DateAndTime then
+        env.C_DateAndTime.GetSecondsUntilWeeklyReset = savedWeekly
+    end
+end)
+
+-- Test 6: Secret-value chaos safety across all 13 GetStatusText() implementations
+RunTest("T06_All13ModulesHeaderStatusSecretValueSafe", function()
+    local secretSentinel = {}
+    local savedIsSecret = env.issecretvalue
+    local savedCanAccess = env.canaccessvalue
+    local savedUnitName = env.UnitName
+    local savedGetRealm = env.GetRealmName
+    local savedGetZone = env.GetZoneText
+    local savedGetRealZone = env.GetRealZoneText
+    local savedGetSpecInfo = env.GetSpecializationInfo
+    local savedWeeklyReset = env.C_DateAndTime and env.C_DateAndTime.GetSecondsUntilWeeklyReset
+
+    env.issecretvalue = function(v) return v == secretSentinel end
+    env.canaccessvalue = function(v) return v ~= secretSentinel end
+    env.UnitName = function() return secretSentinel end
+    env.GetRealmName = function() return secretSentinel end
+    env.GetZoneText = function() return secretSentinel end
+    env.GetRealZoneText = function() return secretSentinel end
+    env.GetSpecializationInfo = function() return 105, secretSentinel, "desc", 136041, "HEALER" end
+    if env.C_DateAndTime then
+        env.C_DateAndTime.GetSecondsUntilWeeklyReset = function() return secretSentinel end
+    end
+
+    local okAll, errAll = pcall(function()
+        for _, m in ipairs(ALL_13_MODULES) do
+            state.currentModule = "SECRET_STATUS:" .. m.addon
+            local regMod = (env.DynamicSuite.modules and (env.DynamicSuite.modules[m.addon] or env.DynamicSuite.modules[m.key])) or env[m.addon]
+            local ok, raw = pcall(regMod.GetStatusText, regMod)
+            assertTrue(ok and type(raw) == "string" and raw ~= "", string.format("%s GetStatusText() failed under secret values: %s", m.addon, tostring(raw)))
+            local segCount = CountPipeSegments(StripWoWFormatting(raw))
+            assertTrue(segCount >= 2, string.format("%s secret-value status fell below 2 segments: %s", m.addon, tostring(raw)))
+        end
+        if env.DynamicSuiteMainFrame and env.DynamicSuiteMainFrame.UpdateStatusBar then
+            env.DynamicSuiteMainFrame.UpdateStatusBar(true)
+        end
+    end)
+
+    env.issecretvalue = savedIsSecret
+    env.canaccessvalue = savedCanAccess
+    env.UnitName = savedUnitName
+    env.GetRealmName = savedGetRealm
+    env.GetZoneText = savedGetZone
+    env.GetRealZoneText = savedGetRealZone
+    env.GetSpecializationInfo = savedGetSpecInfo
+    if env.C_DateAndTime then
+        env.C_DateAndTime.GetSecondsUntilWeeklyReset = savedWeeklyReset
+    end
+
+    assertTrue(okAll, "Secret-value status bar chaos failed: " .. tostring(errAll))
+end)
+
 print(string.format("\nSummary: %d passed, %d failed", passed, failed))
 if failed > 0 then os.exit(1) end

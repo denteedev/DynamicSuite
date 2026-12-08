@@ -27,11 +27,11 @@ ignore:
   - .agents
   - AGENTS.md
   - DESIGN_SYSTEM.md
-  - GEMINI.md
   - README.md
   - TASKS.md
   - Design
   - docs
+  - docs/WORKSPACE_POLICY.md
   - DynamicSuite
   - Marketing
   - Packaging

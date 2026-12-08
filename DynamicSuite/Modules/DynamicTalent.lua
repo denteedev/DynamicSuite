@@ -2278,6 +2278,9 @@ function DynamicTalent:SyncTalentBindsUI(clearStickyBoss)
     if activeEmbeddedRoot and (activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsVisible() or (not activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsShown())) and activeEmbeddedRoot.RefreshActionStrip then
         activeEmbeddedRoot:RefreshActionStrip()
     end
+    if _G.DynamicSuite and type(_G.DynamicSuite.RefreshHeaderStatus) == "function" then
+        pcall(_G.DynamicSuite.RefreshHeaderStatus)
+    end
 end
 
 function DynamicTalent:UpdateTalentLibraryEntry(targetEntry, newName, newGroup, newImportString)
@@ -3508,13 +3511,15 @@ do
                 else
                     f.thumb.tex:SetColorTexture(0.45, 0.52, 0.64, 0.68)
                 end
-                local visH = f._visH or f.scroll:GetHeight() or 0
+                if f.scroll.UpdateScrollChildRect then pcall(f.scroll.UpdateScrollChildRect, f.scroll) end
+                local rawVisH = f.scroll:GetHeight() or 0
+                local visH = (rawVisH > 1) and rawVisH or (f._visH or 0)
                 local totalH = f.scrollChild:GetHeight() or 0
                 local boxW = f.box:GetWidth() or 532
                 local maxS = math.max(0, totalH - visH)
                 f.scroll:ClearAllPoints()
                 f.scroll:SetPoint("TOPLEFT", f.box, "TOPLEFT", 6, -6)
-                if maxS <= 1 or visH <= 1 then
+                if maxS <= 2 or visH <= 1 then
                     f.scroll:SetPoint("BOTTOMRIGHT", f.box, "BOTTOMRIGHT", -6, 6)
                     f.scrollChild:SetWidth(math.max(100, boxW - 12))
                     f.track:Hide()
@@ -3571,11 +3576,40 @@ do
             f.thumb:SetScript("OnMouseDown", function(s, btn)
                 if btn ~= "LeftButton" then return end
                 s.isDragging = true
-                s:SetScript("OnUpdate", f.ScrollFromCursor)
-                f.ScrollFromCursor()
+                local _, rawY = GetCursorPosition()
+                local sc = s:GetEffectiveScale() or 1
+                if sc <= 0 then sc = 1 end
+                local dragStartY = (rawY or 0) / sc
+                local dragStartScroll = f.scroll:GetVerticalScroll() or 0
+                f.UpdateScrollBar()
+                s:SetScript("OnUpdate", function(selfBtn)
+                    if not (IsMouseButtonDown and IsMouseButtonDown("LeftButton")) then
+                        selfBtn.isDragging = false
+                        selfBtn:SetScript("OnUpdate", nil)
+                        f.UpdateScrollBar()
+                        return
+                    end
+                    local visH = f._visH or f.scroll:GetHeight() or 0
+                    local maxS = math.max(0, (f.scrollChild:GetHeight() or 0) - visH)
+                    if maxS <= 1 then return end
+                    local eff = selfBtn:GetEffectiveScale() or 1
+                    if eff <= 0 then eff = 1 end
+                    local _, curRawY = GetCursorPosition()
+                    local dy = dragStartY - ((curRawY or 0) / eff)
+                    local trackH = f.track:GetHeight() or visH
+                    local travel = math.max(1, trackH - (selfBtn:GetHeight() or 20))
+                    f.scroll:SetVerticalScroll(math.max(0, math.min(maxS, dragStartScroll + (dy / travel) * maxS)))
+                    f.UpdateScrollBar()
+                end)
             end)
             f.thumb:SetScript("OnMouseUp", function(s)
                 s.isDragging = false
+                s:SetScript("OnUpdate", nil)
+                f.UpdateScrollBar()
+            end)
+            f.thumb:SetScript("OnHide", function(s)
+                s.isDragging = false
+                s.isHovered = false
                 s:SetScript("OnUpdate", nil)
                 f.UpdateScrollBar()
             end)
@@ -4652,24 +4686,87 @@ function DynamicTalent:ToggleTalentPopover(anchor)
         p.track:SetWidth(4)
         p.track:SetPoint("TOPRIGHT", p, "TOPRIGHT", -5, -10)
         p.track:SetPoint("BOTTOMRIGHT", p, "BOTTOMRIGHT", -5, 40)
+        p.track:EnableMouse(true)
+        if p.track.SetHitRectInsets then p.track:SetHitRectInsets(-5, -5, 0, 0) end
         SetPixelBackdrop(p.track, { 0.043, 0.051, 0.071, 0.90 }, { 0, 0, 0, 0 }, 0)
-        p.thumb = p.track:CreateTexture(nil, "OVERLAY")
-        p.thumb:SetWidth(4)
-        p.thumb:SetPoint("TOP", p.track, "TOP", 0, 0)
+        p.thumbBtn = CreateFrame("Button", nil, p.track)
+        p.thumbBtn:SetWidth(4)
+        p.thumbBtn:SetHeight(24)
+        p.thumbBtn:SetPoint("TOP", p.track, "TOP", 0, 0)
+        p.thumbBtn:EnableMouse(true)
+        if p.thumbBtn.SetHitRectInsets then p.thumbBtn:SetHitRectInsets(-5, -5, 0, 0) end
+        p.thumb = p.thumbBtn:CreateTexture(nil, "OVERLAY")
+        p.thumb:SetAllPoints(p.thumbBtn)
+        p.thumb:SetColorTexture(0.45, 0.52, 0.64, 0.68)
 
         p.UpdateScroll = function()
-            local vh = p.scroll:GetHeight() or 1
-            local th = p.content:GetHeight() or 1
+            local r2, g2, b2 = GetActiveAccentRGB()
+            if p.thumbBtn.isDragging then
+                p.thumb:SetColorTexture(r2, g2, b2, 1.0)
+            elseif p.thumbBtn.isHovered then
+                p.thumb:SetColorTexture(r2, g2, b2, 0.92)
+            else
+                p.thumb:SetColorTexture(0.45, 0.52, 0.64, 0.68)
+            end
+            if p.scroll.UpdateScrollChildRect then pcall(p.scroll.UpdateScrollChildRect, p.scroll) end
+            local vh = p.scroll:GetHeight() or 0
+            local th = p.content:GetHeight() or 0
             local maxS = math.max(0, th - vh)
-            if maxS <= 1 then p.track:Hide(); return end
+            if vh <= 1 or maxS <= 2 then p.track:Hide(); p.thumbBtn:Hide(); p.scroll:SetVerticalScroll(0); return end
             p.track:Show()
+            p.thumbBtn:Show()
             local cur = math.max(0, math.min(maxS, p.scroll:GetVerticalScroll() or 0))
-            local trH = p.track:GetHeight() or 1
+            local rawTrH = p.track:GetHeight() or 0
+            local trH = (rawTrH > 1) and rawTrH or vh
             local tbH = math.max(20, math.floor(trH * (vh / th)))
-            p.thumb:SetHeight(tbH)
-            p.thumb:ClearAllPoints()
-            p.thumb:SetPoint("TOP", p.track, "TOP", 0, -math.floor((cur / maxS) * math.max(1, trH - tbH)))
+            p.thumbBtn:SetHeight(tbH)
+            p.thumbBtn:ClearAllPoints()
+            p.thumbBtn:SetPoint("TOP", p.track, "TOP", 0, -math.floor((cur / maxS) * math.max(1, trH - tbH)))
         end
+        p.thumbBtn:SetScript("OnEnter", function(s) s.isHovered = true; p.UpdateScroll() end)
+        p.thumbBtn:SetScript("OnLeave", function(s) s.isHovered = false; p.UpdateScroll() end)
+        p.thumbBtn:SetScript("OnMouseDown", function(s, btn)
+            if btn ~= "LeftButton" then return end
+            s.isDragging = true
+            local _, rawY = GetCursorPosition()
+            local sc = s:GetEffectiveScale() or 1
+            if sc <= 0 then sc = 1 end
+            local dragStartY = (rawY or 0) / sc
+            local dragStartScroll = p.scroll:GetVerticalScroll() or 0
+            p.UpdateScroll()
+            s:SetScript("OnUpdate", function(selfBtn)
+                if not (IsMouseButtonDown and IsMouseButtonDown("LeftButton")) then
+                    selfBtn.isDragging = false
+                    selfBtn:SetScript("OnUpdate", nil)
+                    p.UpdateScroll()
+                    return
+                end
+                local maxS = math.max(0, (p.content:GetHeight() or 1) - (p.scroll:GetHeight() or 1))
+                if maxS <= 1 then return end
+                local eff = selfBtn:GetEffectiveScale() or 1
+                if eff <= 0 then eff = 1 end
+                local _, curRawY = GetCursorPosition()
+                local dy = dragStartY - ((curRawY or 0) / eff)
+                local trH = p.track:GetHeight() or 1
+                local travel = math.max(1, trH - (selfBtn:GetHeight() or 20))
+                p.scroll:SetVerticalScroll(math.max(0, math.min(maxS, dragStartScroll + (dy / travel) * maxS)))
+                p.UpdateScroll()
+            end)
+        end)
+        p.thumbBtn:SetScript("OnMouseUp", function(s) s.isDragging = false; s:SetScript("OnUpdate", nil); p.UpdateScroll() end)
+        p.thumbBtn:SetScript("OnHide", function(s) s.isDragging = false; s.isHovered = false; s:SetScript("OnUpdate", nil); p.thumb:SetColorTexture(0.45, 0.52, 0.64, 0.68) end)
+        p.track:SetScript("OnMouseDown", function(tr, btn)
+            if btn ~= "LeftButton" then return end
+            local maxS = math.max(0, (p.content:GetHeight() or 1) - (p.scroll:GetHeight() or 1))
+            if maxS <= 1 then return end
+            local tTop, trH = tr:GetTop(), tr:GetHeight() or 1
+            local _, cy = GetCursorPosition()
+            cy = cy / (tr:GetEffectiveScale() or 1)
+            local tbH = p.thumbBtn:GetHeight() or 20
+            local ratio = math.max(0, math.min(1, ((tTop - cy) - (tbH * 0.5)) / math.max(1, trH - tbH)))
+            p.scroll:SetVerticalScroll(ratio * maxS)
+            p.UpdateScroll()
+        end)
         p.scroll:SetScript("OnMouseWheel", function(selfS, delta)
             local maxS = math.max(0, (p.content:GetHeight() or 1) - (selfS:GetHeight() or 1))
             selfS:SetVerticalScroll(math.max(0, math.min(maxS, (selfS:GetVerticalScroll() or 0) - (delta * 32))))
@@ -5367,26 +5464,61 @@ function DynamicTalent:RefreshTalentDock()
         f.thumb:SetAllPoints(f.thumbBtn)
         f.thumb:SetColorTexture(0.45, 0.52, 0.64, 0.68)
         f.UpdateScroll = function()
-            local vh = f.scroll:GetHeight() or 1
-            local th = f.content:GetHeight() or 1
+            if f.scroll.UpdateScrollChildRect then pcall(f.scroll.UpdateScrollChildRect, f.scroll) end
+            local vh = f.scroll:GetHeight() or 0
+            local th = f.content:GetHeight() or 0
             local maxS = math.max(0, th - vh)
             local r2, g2, b2 = GetActiveAccentRGB()
-            if f.thumbBtn.isDragging or (f.thumbBtn.IsMouseOver and f.thumbBtn:IsMouseOver()) then
-                f.thumb:SetColorTexture(r2, g2, b2, 0.95)
+            if f.thumbBtn.isDragging then
+                f.thumb:SetColorTexture(r2, g2, b2, 1.0)
+            elseif f.thumbBtn.isHovered then
+                f.thumb:SetColorTexture(r2, g2, b2, 0.92)
             else
                 f.thumb:SetColorTexture(0.45, 0.52, 0.64, 0.68)
             end
-            if maxS <= 1 then f.track:Hide(); f.scroll:SetVerticalScroll(0); return end
+            if vh <= 1 or maxS <= 2 then f.track:Hide(); f.thumbBtn:Hide(); f.scroll:SetVerticalScroll(0); return end
             f.track:Show()
+            f.thumbBtn:Show()
             local cur = math.max(0, math.min(maxS, f.scroll:GetVerticalScroll() or 0))
-            local trH = f.track:GetHeight() or 1
+            local rawTrH = f.track:GetHeight() or 0
+            local trH = (rawTrH > 1) and rawTrH or vh
             local tbH = math.max(20, math.floor(trH * (vh / th)))
             f.thumbBtn:SetHeight(tbH)
             f.thumbBtn:ClearAllPoints()
             f.thumbBtn:SetPoint("TOP", f.track, "TOP", 0, -math.floor((cur / maxS) * math.max(1, trH - tbH)))
         end
-        f.thumbBtn:SetScript("OnEnter", function() f.UpdateScroll() end)
-        f.thumbBtn:SetScript("OnLeave", function() f.UpdateScroll() end)
+        f.thumbBtn:SetScript("OnEnter", function(s) s.isHovered = true; f.UpdateScroll() end)
+        f.thumbBtn:SetScript("OnLeave", function(s) s.isHovered = false; f.UpdateScroll() end)
+        f.thumbBtn:SetScript("OnMouseDown", function(s, btn)
+            if btn ~= "LeftButton" then return end
+            s.isDragging = true
+            local _, rawY = GetCursorPosition()
+            local sc = s:GetEffectiveScale() or 1
+            if sc <= 0 then sc = 1 end
+            local dragStartY = (rawY or 0) / sc
+            local dragStartScroll = f.scroll:GetVerticalScroll() or 0
+            f.UpdateScroll()
+            s:SetScript("OnUpdate", function(selfBtn)
+                if not (IsMouseButtonDown and IsMouseButtonDown("LeftButton")) then
+                    selfBtn.isDragging = false
+                    selfBtn:SetScript("OnUpdate", nil)
+                    f.UpdateScroll()
+                    return
+                end
+                local maxS = math.max(0, (f.content:GetHeight() or 1) - (f.scroll:GetHeight() or 1))
+                if maxS <= 1 then return end
+                local eff = selfBtn:GetEffectiveScale() or 1
+                if eff <= 0 then eff = 1 end
+                local _, curRawY = GetCursorPosition()
+                local dy = dragStartY - ((curRawY or 0) / eff)
+                local trH = f.track:GetHeight() or 1
+                local travel = math.max(1, trH - (selfBtn:GetHeight() or 20))
+                f.scroll:SetVerticalScroll(math.max(0, math.min(maxS, dragStartScroll + (dy / travel) * maxS)))
+                f.UpdateScroll()
+            end)
+        end)
+        f.thumbBtn:SetScript("OnMouseUp", function(s) s.isDragging = false; s:SetScript("OnUpdate", nil); f.UpdateScroll() end)
+        f.thumbBtn:SetScript("OnHide", function(s) s.isDragging = false; s.isHovered = false; s:SetScript("OnUpdate", nil); f.thumb:SetColorTexture(0.45, 0.52, 0.64, 0.68) end)
         f.track:SetScript("OnMouseDown", function(tr, btn)
             if btn ~= "LeftButton" then return end
             local maxS = math.max(0, (f.content:GetHeight() or 1) - (f.scroll:GetHeight() or 1))
@@ -9295,13 +9427,15 @@ local function PopulateTalentManagerCore(host, isModal)
             else
                 tmDrop.thumb.tex:SetColorTexture(r, g, b, 0.78)
             end
-            local visH = tmDrop._visH or tmDrop.scroll:GetHeight() or 0
+            if tmDrop.scroll.UpdateScrollChildRect then pcall(tmDrop.scroll.UpdateScrollChildRect, tmDrop.scroll) end
+            local rawVisH = tmDrop.scroll:GetHeight() or 0
+            local visH = (rawVisH > 1) and rawVisH or (tmDrop._visH or 0)
             local totalH = tmDrop.content:GetHeight() or 0
             local dropW = tmDrop._dropWidth or tmDrop:GetWidth() or 220
             local maxS = math.max(0, totalH - visH)
             tmDrop.scroll:ClearAllPoints()
             tmDrop.scroll:SetPoint("TOPLEFT", tmDrop, "TOPLEFT", 4, -4)
-            if maxS <= 1 or visH <= 1 then
+            if maxS <= 2 or visH <= 1 then
                 tmDrop.scroll:SetPoint("BOTTOMRIGHT", tmDrop, "BOTTOMRIGHT", -4, 4)
                 tmDrop.content:SetWidth(math.max(40, dropW - 8))
                 tmDrop.track:Hide()
@@ -9354,11 +9488,40 @@ local function PopulateTalentManagerCore(host, isModal)
         tmDrop.thumb:SetScript("OnMouseDown", function(s, btn)
             if btn ~= "LeftButton" then return end
             s.isDragging = true
-            s:SetScript("OnUpdate", tmDrop.ScrollFromCursor)
-            tmDrop.ScrollFromCursor()
+            local _, rawY = GetCursorPosition()
+            local sc = s:GetEffectiveScale() or 1
+            if sc <= 0 then sc = 1 end
+            local dragStartY = (rawY or 0) / sc
+            local dragStartScroll = tmDrop.scroll:GetVerticalScroll() or 0
+            tmDrop.UpdateScrollBar()
+            s:SetScript("OnUpdate", function(selfBtn)
+                if not (IsMouseButtonDown and IsMouseButtonDown("LeftButton")) then
+                    selfBtn.isDragging = false
+                    selfBtn:SetScript("OnUpdate", nil)
+                    tmDrop.UpdateScrollBar()
+                    return
+                end
+                local visH = tmDrop._visH or tmDrop.scroll:GetHeight() or 0
+                local maxS = math.max(0, (tmDrop.content:GetHeight() or 0) - visH)
+                if maxS <= 1 then return end
+                local eff = selfBtn:GetEffectiveScale() or 1
+                if eff <= 0 then eff = 1 end
+                local _, curRawY = GetCursorPosition()
+                local dy = dragStartY - ((curRawY or 0) / eff)
+                local trackH = tmDrop.track:GetHeight() or visH
+                local travel = math.max(1, trackH - (selfBtn:GetHeight() or 22))
+                tmDrop.scroll:SetVerticalScroll(math.max(0, math.min(maxS, dragStartScroll + (dy / travel) * maxS)))
+                tmDrop.UpdateScrollBar()
+            end)
         end)
         tmDrop.thumb:SetScript("OnMouseUp", function(s)
             s.isDragging = false
+            s:SetScript("OnUpdate", nil)
+            tmDrop.UpdateScrollBar()
+        end)
+        tmDrop.thumb:SetScript("OnHide", function(s)
+            s.isDragging = false
+            s.isHovered = false
             s:SetScript("OnUpdate", nil)
             tmDrop.UpdateScrollBar()
         end)
@@ -10557,6 +10720,7 @@ local function PopulateTalentManagerCore(host, isModal)
         else
             listCard.thumb.tex:SetColorTexture(r, g, b, 0.78)
         end
+        if scrollF.UpdateScrollChildRect then pcall(scrollF.UpdateScrollChildRect, scrollF) end
         local visH = scrollF:GetHeight() or 0
         local totalH = scrollChild:GetHeight() or 0
         local rawCardW = listCard:GetWidth()
@@ -10564,7 +10728,7 @@ local function PopulateTalentManagerCore(host, isModal)
         local maxS = math.max(0, totalH - visH)
         scrollF:ClearAllPoints()
         scrollF:SetPoint("TOPLEFT", listCard, "TOPLEFT", 12, -50)
-        if maxS <= 1 or visH <= 1 then
+        if maxS <= 2 or visH <= 1 then
             scrollF:SetPoint("BOTTOMRIGHT", listCard, "BOTTOMRIGHT", -10, 10)
             scrollChild:SetWidth(math.max(100, cardW - 22))
             listCard.track:Hide()
@@ -10621,11 +10785,40 @@ local function PopulateTalentManagerCore(host, isModal)
     listCard.thumb:SetScript("OnMouseDown", function(s, btn)
         if btn ~= "LeftButton" then return end
         s.isDragging = true
-        s:SetScript("OnUpdate", listCard.ScrollFromCursor)
-        listCard.ScrollFromCursor()
+        local _, rawY = GetCursorPosition()
+        local sc = s:GetEffectiveScale() or 1
+        if sc <= 0 then sc = 1 end
+        local dragStartY = (rawY or 0) / sc
+        local dragStartScroll = scrollF:GetVerticalScroll() or 0
+        listCard.UpdateScrollBar()
+        s:SetScript("OnUpdate", function(selfBtn)
+            if not (IsMouseButtonDown and IsMouseButtonDown("LeftButton")) then
+                selfBtn.isDragging = false
+                selfBtn:SetScript("OnUpdate", nil)
+                listCard.UpdateScrollBar()
+                return
+            end
+            local visH = scrollF:GetHeight() or 0
+            local maxS = math.max(0, (listCard.content:GetHeight() or 0) - visH)
+            if maxS <= 1 then return end
+            local eff = selfBtn:GetEffectiveScale() or 1
+            if eff <= 0 then eff = 1 end
+            local _, curRawY = GetCursorPosition()
+            local dy = dragStartY - ((curRawY or 0) / eff)
+            local trackH = listCard.track:GetHeight() or visH
+            local travel = math.max(1, trackH - (selfBtn:GetHeight() or 22))
+            scrollF:SetVerticalScroll(math.max(0, math.min(maxS, dragStartScroll + (dy / travel) * maxS)))
+            listCard.UpdateScrollBar()
+        end)
     end)
     listCard.thumb:SetScript("OnMouseUp", function(s)
         s.isDragging = false
+        s:SetScript("OnUpdate", nil)
+        listCard.UpdateScrollBar()
+    end)
+    listCard.thumb:SetScript("OnHide", function(s)
+        s.isDragging = false
+        s.isHovered = false
         s:SetScript("OnUpdate", nil)
         listCard.UpdateScrollBar()
     end)
@@ -11304,8 +11497,31 @@ function DynamicTalent:EnsureDockBuildDropdown()
     thm:SetScript("OnMouseDown", function(s, btn)
         if btn ~= "LeftButton" then return end
         s.isDragging = true
-        s:SetScript("OnUpdate", ScrollFromCursor)
+        local _, rawY = GetCursorPosition()
+        local effS = s:GetEffectiveScale() or 1
+        if effS <= 0 then effS = 1 end
+        local dragStartY = (rawY or 0) / effS
+        local dragStartScroll = sf:GetVerticalScroll() or 0
         UpdateDropScrollBar()
+        s:SetScript("OnUpdate", function(selfBtn)
+            if not (IsMouseButtonDown and IsMouseButtonDown("LeftButton")) then
+                selfBtn.isDragging = false
+                selfBtn:SetScript("OnUpdate", nil)
+                UpdateDropScrollBar()
+                return
+            end
+            local vh = drop._visH or sf:GetHeight() or 0
+            local maxS = math.max(0, (sc:GetHeight() or 0) - vh)
+            if maxS <= 1 then return end
+            local eff = selfBtn:GetEffectiveScale() or 1
+            if eff <= 0 then eff = 1 end
+            local _, curRawY = GetCursorPosition()
+            local dy = dragStartY - ((curRawY or 0) / eff)
+            local trH = trk:GetHeight() or vh
+            local travel = math.max(1, trH - (selfBtn:GetHeight() or 24))
+            sf:SetVerticalScroll(math.max(0, math.min(maxS, dragStartScroll + (dy / travel) * maxS)))
+            UpdateDropScrollBar()
+        end)
     end)
     thm:SetScript("OnMouseUp", function(s)
         s.isDragging = false
@@ -11316,6 +11532,7 @@ function DynamicTalent:EnsureDockBuildDropdown()
         s.isDragging = false
         s.isHovered = false
         s:SetScript("OnUpdate", nil)
+        UpdateDropScrollBar()
     end)
     trk:SetScript("OnMouseDown", function(s, btn)
         if btn ~= "LeftButton" then return end
@@ -11858,8 +12075,31 @@ function DynamicTalent:EnsureDockTargetDropdown()
     thm:SetScript("OnMouseDown", function(s, btn)
         if btn ~= "LeftButton" then return end
         s.isDragging = true
-        s:SetScript("OnUpdate", ScrollFromCursor)
+        local _, rawY = GetCursorPosition()
+        local effS = s:GetEffectiveScale() or 1
+        if effS <= 0 then effS = 1 end
+        local dragStartY = (rawY or 0) / effS
+        local dragStartScroll = sf:GetVerticalScroll() or 0
         UpdateDropScrollBar()
+        s:SetScript("OnUpdate", function(selfBtn)
+            if not (IsMouseButtonDown and IsMouseButtonDown("LeftButton")) then
+                selfBtn.isDragging = false
+                selfBtn:SetScript("OnUpdate", nil)
+                UpdateDropScrollBar()
+                return
+            end
+            local vh = drop._visH or sf:GetHeight() or 0
+            local maxS = math.max(0, (sc:GetHeight() or 0) - vh)
+            if maxS <= 1 then return end
+            local eff = selfBtn:GetEffectiveScale() or 1
+            if eff <= 0 then eff = 1 end
+            local _, curRawY = GetCursorPosition()
+            local dy = dragStartY - ((curRawY or 0) / eff)
+            local trH = trk:GetHeight() or vh
+            local travel = math.max(1, trH - (selfBtn:GetHeight() or 24))
+            sf:SetVerticalScroll(math.max(0, math.min(maxS, dragStartScroll + (dy / travel) * maxS)))
+            UpdateDropScrollBar()
+        end)
     end)
     thm:SetScript("OnMouseUp", function(s)
         s.isDragging = false
@@ -11870,6 +12110,7 @@ function DynamicTalent:EnsureDockTargetDropdown()
         s.isDragging = false
         s.isHovered = false
         s:SetScript("OnUpdate", nil)
+        UpdateDropScrollBar()
     end)
     trk:SetScript("OnMouseDown", function(s, btn)
         if btn ~= "LeftButton" then return end
@@ -12246,8 +12487,10 @@ function DynamicTalent:BuildDockEditPane(dock)
 
     local function UpdateEditScroll()
         local r2, g2, b2 = GetActiveAccentRGB()
-        if thm.isDragging or (thm.IsMouseOver and thm:IsMouseOver()) then
-            thmTex:SetColorTexture(r2, g2, b2, 0.95)
+        if thm.isDragging then
+            thmTex:SetColorTexture(r2, g2, b2, 1.0)
+        elseif thm.isHovered then
+            thmTex:SetColorTexture(r2, g2, b2, 0.92)
         else
             thmTex:SetColorTexture(0.45, 0.52, 0.64, 0.68)
         end
@@ -12267,8 +12510,38 @@ function DynamicTalent:BuildDockEditPane(dock)
         thm:ClearAllPoints()
         thm:SetPoint("TOP", trk, "TOP", 0, -math.floor((cur / maxS) * math.max(1, trH - tbH)))
     end
-    thm:SetScript("OnEnter", UpdateEditScroll)
-    thm:SetScript("OnLeave", UpdateEditScroll)
+    thm:SetScript("OnEnter", function(s) s.isHovered = true; UpdateEditScroll() end)
+    thm:SetScript("OnLeave", function(s) s.isHovered = false; UpdateEditScroll() end)
+    thm:SetScript("OnMouseDown", function(s, btn)
+        if btn ~= "LeftButton" then return end
+        s.isDragging = true
+        local _, rawY = GetCursorPosition()
+        local effS = s:GetEffectiveScale() or 1
+        if effS <= 0 then effS = 1 end
+        local dragStartY = (rawY or 0) / effS
+        local dragStartScroll = sf:GetVerticalScroll() or 0
+        UpdateEditScroll()
+        s:SetScript("OnUpdate", function(selfBtn)
+            if not (IsMouseButtonDown and IsMouseButtonDown("LeftButton")) then
+                selfBtn.isDragging = false
+                selfBtn:SetScript("OnUpdate", nil)
+                UpdateEditScroll()
+                return
+            end
+            local maxS = math.max(0, (sc:GetHeight() or 540) - (sf:GetHeight() or 320))
+            if maxS <= 1 then return end
+            local eff = selfBtn:GetEffectiveScale() or 1
+            if eff <= 0 then eff = 1 end
+            local _, curRawY = GetCursorPosition()
+            local dy = dragStartY - ((curRawY or 0) / eff)
+            local trH = trk:GetHeight() or (sf:GetHeight() or 320)
+            local travel = math.max(1, trH - (selfBtn:GetHeight() or 22))
+            sf:SetVerticalScroll(math.max(0, math.min(maxS, dragStartScroll + (dy / travel) * maxS)))
+            UpdateEditScroll()
+        end)
+    end)
+    thm:SetScript("OnMouseUp", function(s) s.isDragging = false; s:SetScript("OnUpdate", nil); UpdateEditScroll() end)
+    thm:SetScript("OnHide", function(s) s.isDragging = false; s.isHovered = false; s:SetScript("OnUpdate", nil); UpdateEditScroll() end)
     trk:SetScript("OnMouseDown", function(t, btn)
         if btn ~= "LeftButton" then return end
         local maxS = math.max(0, (sc:GetHeight() or 540) - (sf:GetHeight() or 320))
@@ -14381,10 +14654,11 @@ local function CreateThreeWayScrollPane(parent, topAnchor, topOffset, rightPad, 
         else
             thumb.tex:SetColorTexture(0.45, 0.52, 0.64, 0.68)
         end
+        if sf.UpdateScrollChildRect then pcall(sf.UpdateScrollChildRect, sf) end
         local visH = sf:GetHeight() or 0
         local totalH = sc:GetHeight() or 0
         local maxS = math.max(0, totalH - visH)
-        if maxS <= 1 or visH <= 1 then
+        if maxS <= 2 or visH <= 1 then
             track:Hide()
             thumb:Hide()
             sf:SetVerticalScroll(0)
@@ -14433,11 +14707,40 @@ local function CreateThreeWayScrollPane(parent, topAnchor, topOffset, rightPad, 
     thumb:SetScript("OnMouseDown", function(s, btn)
         if btn ~= "LeftButton" then return end
         s.isDragging = true
-        s:SetScript("OnUpdate", ScrollFromCursor)
-        ScrollFromCursor()
+        local _, rawY = GetCursorPosition()
+        local effS = s:GetEffectiveScale() or 1
+        if effS <= 0 then effS = 1 end
+        local dragStartY = (rawY or 0) / effS
+        local dragStartScroll = sf:GetVerticalScroll() or 0
+        UpdateScrollBar()
+        s:SetScript("OnUpdate", function(selfBtn)
+            if not (IsMouseButtonDown and IsMouseButtonDown("LeftButton")) then
+                selfBtn.isDragging = false
+                selfBtn:SetScript("OnUpdate", nil)
+                UpdateScrollBar()
+                return
+            end
+            local visH = sf:GetHeight() or 0
+            local maxS = math.max(0, (sc:GetHeight() or 0) - visH)
+            if maxS <= 1 then return end
+            local eff = selfBtn:GetEffectiveScale() or 1
+            if eff <= 0 then eff = 1 end
+            local _, curRawY = GetCursorPosition()
+            local dy = dragStartY - ((curRawY or 0) / eff)
+            local trackH = track:GetHeight() or visH
+            local travel = math.max(1, trackH - (selfBtn:GetHeight() or 24))
+            sf:SetVerticalScroll(math.max(0, math.min(maxS, dragStartScroll + (dy / travel) * maxS)))
+            UpdateScrollBar()
+        end)
     end)
     thumb:SetScript("OnMouseUp", function(s)
         s.isDragging = false
+        s:SetScript("OnUpdate", nil)
+        UpdateScrollBar()
+    end)
+    thumb:SetScript("OnHide", function(s)
+        s.isDragging = false
+        s.isHovered = false
         s:SetScript("OnUpdate", nil)
         UpdateScrollBar()
     end)
@@ -14668,6 +14971,9 @@ local function RenderTalentEmbedded(parent)
             db.talentReminderEnabled = (v == true)
             db.talentReminderToastEnabled = (v == true)
             if not v then DynamicTalent:HideTalentReminderToast() end
+            if _G.DynamicSuite and type(_G.DynamicSuite.RefreshHeaderStatus) == "function" then
+                pcall(_G.DynamicSuite.RefreshHeaderStatus)
+            end
         end,
         testToastBtn)
     sy = sy + dyRem
@@ -15203,12 +15509,92 @@ end
 
 function DynamicTalent:GetStatusText()
     local db = EnsureDB()
-    if IsModuleDisabledInSuite("DynamicTalent") or db.enabled == false then
-        return "|cFFF43F5EDisabled|r"
+    local function SafeText(val, fb)
+        if val == nil then return fb end
+        if type(issecretvalue) == "function" then
+            local okS, sec = pcall(issecretvalue, val)
+            if okS and sec then return fb end
+        end
+        if type(canaccessvalue) == "function" then
+            local okA, acc = pcall(canaccessvalue, val)
+            if okA and not acc then return fb end
+        end
+        local okT, s = pcall(tostring, val)
+        return (okT and type(s) == "string" and s ~= "") and s or fb
     end
-    local specID = self:GetActiveSpecID()
-    local lib = (specID and db.talentStringLibrary and db.talentStringLibrary[specID]) or {}
-    return string.format("|cFF10B981%d %s|r", #lib, (#lib == 1 and "Build" or "Builds"))
+    local function TruncateName(str, maxLen)
+        if type(str) ~= "string" or #str <= maxLen then return str end
+        return str:sub(1, math.max(1, maxLen - 2)) .. ".."
+    end
+    local function CountMapBinds(tbl)
+        local n = 0
+        if type(tbl) == "table" then
+            for _, v in pairs(tbl) do
+                if type(v) == "table" then
+                    n = n + 1
+                elseif type(v) == "string" and v ~= "" then
+                    n = n + 1
+                end
+            end
+        end
+        return n
+    end
+
+    local okSpec, specID = pcall(self.GetActiveSpecID, self)
+    if not okSpec then specID = nil end
+    local lib = (specID and type(db.talentStringLibrary) == "table" and db.talentStringLibrary[specID]) or {}
+    local buildCount = #lib
+    local buildSeg = string.format("|cFFFFFFFF%d|r |cFF94A3B8%s|r", buildCount, (buildCount == 1 and "Build" or "Builds"))
+
+    if IsModuleDisabledInSuite("DynamicTalent") or db.enabled == false then
+        return "|cFF94A3B8Active:|r |cFFEF4444Disabled|r |cFF475569|||r " .. buildSeg .. " |cFF475569|||r |cFF94A3B8Alerts:|r |cFFEF4444Off|r"
+    end
+
+    local activeSeg = "|cFF94A3B8Active:|r |cFFFACC15Unsaved|r"
+    local okEntry, activeEntry = pcall(self.GetActiveTalentLibraryEntry, self, specID)
+    if okEntry and type(activeEntry) == "table" then
+        local rawName = SafeText(activeEntry.name, "Build")
+        local grp = SafeText(activeEntry.group, "")
+        local okHero, heroAcr = pcall(self.GetLoadoutHeroAcronym, self, activeEntry)
+        heroAcr = okHero and SafeText(heroAcr, "") or ""
+        local tag = ""
+        if grp ~= "" and heroAcr ~= "" then
+            tag = "[" .. grp .. "-" .. heroAcr .. "] "
+        elseif heroAcr ~= "" then
+            tag = "[" .. heroAcr .. "] "
+        elseif grp ~= "" then
+            tag = "[" .. grp .. "] "
+        end
+        local maxNameLen = math.max(10, 26 - #tag)
+        local dispName = TruncateName(rawName, maxNameLen)
+        if tag ~= "" then
+            activeSeg = string.format("|cFF94A3B8Active:|r |cFF34D399%s|r|cFFFFFFFF%s|r", tag:gsub("%s+$", ""), " " .. dispName)
+        else
+            activeSeg = string.format("|cFF94A3B8Active:|r |cFFFFFFFF%s|r", dispName)
+        end
+    else
+        local okLive, liveStr = pcall(self.GetActiveTalentString, self)
+        if okLive and SafeText(liveStr, "") ~= "" then
+            activeSeg = "|cFF94A3B8Active:|r |cFFFACC15Custom|r"
+        end
+    end
+
+    local thirdSeg
+    if db.talentReminderEnabled == false or db.talentReminderToastEnabled == false then
+        thirdSeg = "|cFF94A3B8Alerts:|r |cFFEF4444Off|r"
+    else
+        local bindCount = 0
+        if specID then
+            bindCount = bindCount
+                + CountMapBinds(db.talentBossMap and db.talentBossMap[specID])
+                + CountMapBinds(db.talentDungeonMap and db.talentDungeonMap[specID])
+                + CountMapBinds(db.talentPvPMap and db.talentPvPMap[specID])
+                + CountMapBinds(db.talentZoneMap and db.talentZoneMap[specID])
+        end
+        thirdSeg = string.format("|cFFFFFFFF%d|r |cFF94A3B8%s|r", bindCount, (bindCount == 1 and "Bind" or "Binds"))
+    end
+
+    return activeSeg .. " |cFF475569|||r " .. buildSeg .. " |cFF475569|||r " .. thirdSeg
 end
 
 function DynamicTalent:Open(subTab)

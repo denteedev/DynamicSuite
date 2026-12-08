@@ -1134,6 +1134,10 @@ function U.MakeEntry(bagID, slotID, info)
     e.craftQuality = cq
     e.craftMaxTiers = cmax
     e.craftAtlas = catlas
+    local cleanName = (e.name or ""):gsub("|A:.-|a", ""):gsub("|T.-|t", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):match("^%s*(.-)%s*$") or ""
+    local lowerClean = cleanName:lower()
+    e.isFleeting = (classID == IC.Consumable or classID == 19) and (lowerClean:find("fleeting", 1, true) ~= nil)
+    e.consumableBaseName = lowerClean:gsub("^fleeting%s+", ""):gsub("%s+", " "):match("^%s*(.-)%s*$") or lowerClean
     if classID == IC.Armor or classID == IC.Weapon then
         if link and C_Item and C_Item.GetDetailedItemLevelInfo then
             local ok, v = pcall(C_Item.GetDetailedItemLevelInfo, link)
@@ -1244,24 +1248,70 @@ end
 -- 3. PRE-COMPUTED VIRTUAL LAYOUT (never calls SortBags on open)
 -- ============================================================================
 
+local function IsConsumableSortEntry(e)
+    return e and (e.classID == IC.Consumable or e.classID == 19) or false
+end
+
+local function IsFleetingSortEntry(e)
+    if not e then return false end
+    if e.isFleeting ~= nil then return e.isFleeting and true or false end
+    if not IsConsumableSortEntry(e) then return false end
+    local nm = type(e.name) == "string" and e.name:lower() or ""
+    return nm:find("fleeting", 1, true) ~= nil
+end
+
+local function GetConsumableSortBaseName(e, lowerName)
+    if e and type(e.consumableBaseName) == "string" and e.consumableBaseName ~= "" then
+        return e.consumableBaseName
+    end
+    local cleaned = (lowerName or ""):gsub("|a:.-|a", ""):gsub("|t.-|t", ""):gsub("^fleeting%s+", ""):gsub("%s+", " "):match("^%s*(.-)%s*$") or (lowerName or "")
+    return cleaned
+end
+
 local function SortObj(a, b)
     local db = DB()
     local anm, bnm = (a.name or ""):lower(), (b.name or ""):lower()
     local aHas, bHas = (anm ~= ""), (bnm ~= "")
+    local aCon, bCon = IsConsumableSortEntry(a), IsConsumableSortEntry(b)
+    local aFl, bFl = IsFleetingSortEntry(a), IsFleetingSortEntry(b)
+    local acq, bcq = tonumber(a.craftQuality) or 0, tonumber(b.craftQuality) or 0
+
     if db and db.sortBy == "NAME" then
         if aHas ~= bHas then return aHas end
+        local aSortNm = aCon and GetConsumableSortBaseName(a, anm) or anm
+        local bSortNm = bCon and GetConsumableSortBaseName(b, bnm) or bnm
+        if aSortNm ~= bSortNm then return aSortNm < bSortNm end
+        if aFl ~= bFl then return aFl end
+        if acq ~= bcq then return acq > bcq end
         if anm ~= bnm then return anm < bnm end
+    else
+        -- Pure per-item tuple ordering guarantees strict weak ordering (transitive, cycle-free)
+        if aCon ~= bCon then return not aCon end
+        if aCon then
+            local ac, bc = a.classID or 0, b.classID or 0
+            if ac ~= bc then return ac < bc end
+            local asc, bsc = a.subClassID or 0, b.subClassID or 0
+            if asc ~= bsc then return asc < bsc end
+            if aFl ~= bFl then return aFl end
+            if acq ~= bcq then return acq > bcq end
+            local aq, bq = a.quality or 0, b.quality or 0
+            if aq ~= bq then return aq > bq end
+            if aHas ~= bHas then return aHas end
+            if anm ~= bnm then return anm < bnm end
+        else
+            local aq, bq = a.quality or 0, b.quality or 0
+            if aq ~= bq then return aq > bq end
+            local ai, bi = a.ilvl or 0, b.ilvl or 0
+            if ai ~= bi then return ai > bi end
+            if aHas ~= bHas then return aHas end
+            if anm ~= bnm then return anm < bnm end
+            local ac, bc = a.classID or 0, b.classID or 0
+            if ac ~= bc then return ac < bc end
+            local asc, bsc = a.subClassID or 0, b.subClassID or 0
+            if asc ~= bsc then return asc < bsc end
+        end
     end
-    local aq, bq = a.quality or 0, b.quality or 0
-    if aq ~= bq then return aq > bq end
-    local ai, bi = a.ilvl or 0, b.ilvl or 0
-    if ai ~= bi then return ai > bi end
-    if aHas ~= bHas then return aHas end
-    if anm ~= bnm then return anm < bnm end
-    local ac, bc = a.classID or 0, b.classID or 0
-    if ac ~= bc then return ac < bc end
-    local asc, bsc = a.subClassID or 0, b.subClassID or 0
-    if asc ~= bsc then return asc < bsc end
+
     local aid, bid = a.itemID or 0, b.itemID or 0
     if aid ~= bid then return aid < bid end
     local an, bn = a.count or 0, b.count or 0
@@ -1272,6 +1322,8 @@ local function SortObj(a, b)
     if aslot ~= bslot then return aslot < bslot end
     return tostring(a.key or a.rkey or "") < tostring(b.key or b.rkey or "")
 end
+DynamicBags._SortObj = SortObj
+DynamicBags._MakeEntry = U.MakeEntry
 
 -- Packs `objs` (each with .cat) into a pixel layout. `freeObjs` = pseudo-items shown as "Free Space".
 -- Returns { placed = { {obj,x,y} }, sections = { {label,count,x,y,w} }, width, height }.
@@ -2465,26 +2517,42 @@ function U.ShowMenu(anchor, entries, minWidth)
         borderOverlay:SetFrameLevel(230)
         borderOverlay:SetBackdrop({ edgeFile = WHITE, edgeSize = 1 })
         m.borderOverlay = borderOverlay
+        sbTrack:Hide()
+        sbThumb:Hide()
 
         local function RefreshMenuThumbColor()
-            if sbThumb.isDragging or sbThumb:IsMouseOver() then
+            if sbThumb.isDragging or sbThumb.isHovered then
                 local r2, g2, b2 = GetAccent()
-                sbThumb:SetBackdropColor(r2, g2, b2, 0.95)
+                sbThumb:SetBackdropColor(r2, g2, b2, sbThumb.isDragging and 1.0 or 0.92)
             else
                 sbThumb:SetBackdropColor(0.38, 0.45, 0.56, 0.85)
             end
         end
 
         local function UpdateMenuThumb()
-            local maxS = max(0, (sc:GetHeight() or 0) - (sf:GetHeight() or 0))
-            if maxS <= 1 then
+            if sf.UpdateScrollChildRect then pcall(sf.UpdateScrollChildRect, sf) end
+            if m._hasScroll == false then
                 sbTrack:Hide()
+                sbThumb:Hide()
+                sf:SetVerticalScroll(0)
+                return
+            end
+            local rawViewH = sf:GetHeight() or 0
+            local viewH = (rawViewH > 1) and rawViewH or (m._expectedViewH or 0)
+            local rawTotalH = sc:GetHeight() or 0
+            local totalH = (rawTotalH > 1) and rawTotalH or (m._expectedTotalH or 0)
+            local maxS = max(0, totalH - viewH)
+            if viewH <= 1 or maxS <= 2 then
+                sbTrack:Hide()
+                sbThumb:Hide()
                 sf:SetVerticalScroll(0)
                 return
             end
             sbTrack:Show()
-            local trackH = max(20, sbTrack:GetHeight() or 180)
-            local ratio = min(1, (sf:GetHeight() or 1) / max(1, sc:GetHeight() or 1))
+            sbThumb:Show()
+            local rawTrackH = sbTrack:GetHeight() or 0
+            local trackH = (rawTrackH > 1) and rawTrackH or max(20, viewH)
+            local ratio = min(1, viewH / max(1, totalH))
             local thumbH = max(24, floor(trackH * ratio))
             sbThumb:SetHeight(thumbH)
             local cur = min(maxS, max(0, sf:GetVerticalScroll() or 0))
@@ -2494,6 +2562,8 @@ function U.ShowMenu(anchor, entries, minWidth)
             RefreshMenuThumbColor()
         end
         m.UpdateMenuThumb = UpdateMenuThumb
+        sf:SetScript("OnShow", UpdateMenuThumb)
+        sf:SetScript("OnSizeChanged", UpdateMenuThumb)
 
         sf:SetScript("OnMouseWheel", function(self, delta)
             local maxS = max(0, (sc:GetHeight() or 0) - (self:GetHeight() or 0))
@@ -2520,8 +2590,8 @@ function U.ShowMenu(anchor, entries, minWidth)
             end
         end)
 
-        sbThumb:SetScript("OnEnter", function() RefreshMenuThumbColor() end)
-        sbThumb:SetScript("OnLeave", function() RefreshMenuThumbColor() end)
+        sbThumb:SetScript("OnEnter", function(self) self.isHovered = true; RefreshMenuThumbColor() end)
+        sbThumb:SetScript("OnLeave", function(self) self.isHovered = false; RefreshMenuThumbColor() end)
         sbThumb:SetScript("OnMouseDown", function(self, button)
             if button ~= "LeftButton" then return end
             self.isDragging = true
@@ -2550,6 +2620,7 @@ function U.ShowMenu(anchor, entries, minWidth)
         end)
         sbThumb:SetScript("OnHide", function(self)
             self.isDragging = false
+            self.isHovered = false
             self:SetScript("OnUpdate", nil)
             RefreshMenuThumbColor()
         end)
@@ -2678,8 +2749,11 @@ function U.ShowMenu(anchor, entries, minWidth)
 
         local totalH = max(rowH, #filtered * rowH)
         local viewH = min(totalH, maxVisH)
-        local hasScroll = (totalH > viewH + 1)
+        local hasScroll = (totalH > viewH + 2)
         local topOff = pad + searchAreaH
+        m._expectedTotalH = totalH
+        m._expectedViewH = viewH
+        m._hasScroll = hasScroll
         m:SetSize(width, topOff + viewH + pad)
         m.scrollFrame:ClearAllPoints()
         m.scrollFrame:SetPoint("TOPLEFT", m, "TOPLEFT", pad, -topOff)
@@ -2689,7 +2763,12 @@ function U.ShowMenu(anchor, entries, minWidth)
         m.sbTrack:ClearAllPoints()
         m.sbTrack:SetPoint("TOPRIGHT", m, "TOPRIGHT", -3, -topOff)
         m.sbTrack:SetPoint("BOTTOMRIGHT", m, "BOTTOMRIGHT", -3, pad)
-        m.UpdateMenuThumb()
+        if not hasScroll then
+            m.sbTrack:Hide()
+            m.sbThumb:Hide()
+        else
+            m.UpdateMenuThumb()
+        end
     end
 
     m.searchBox:SetScript("OnTextChanged", function(sbEdit)
@@ -2718,6 +2797,14 @@ function U.ShowMenu(anchor, entries, minWidth)
     end
     S.menuCatcher:Show()
     m:Show()
+    if m.UpdateMenuThumb then m.UpdateMenuThumb() end
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0, function()
+            if m and m:IsShown() and m.UpdateMenuThumb then
+                m.UpdateMenuThumb()
+            end
+        end)
+    end
 end
 
 -- ---- 4px slate-grey scroll area (Design\GEOMETRY_STANDARD.md) --------------
@@ -2750,9 +2837,9 @@ function U.CreateScrollArea(parent)
     thumb:SetBackdropColor(COL.slate[1], COL.slate[2], COL.slate[3], COL.slate[4])
 
     local function RefreshThumbColor()
-        if thumb.isDragging or thumb:IsMouseOver() then
+        if thumb.isDragging or thumb.isHovered then
             local ar, ag, ab = GetAccent()
-            thumb:SetBackdropColor(ar, ag, ab, 0.95)
+            thumb:SetBackdropColor(ar, ag, ab, thumb.isDragging and 1.0 or 0.92)
         else
             thumb:SetBackdropColor(COL.slate[1], COL.slate[2], COL.slate[3], COL.slate[4])
         end
@@ -2763,15 +2850,21 @@ function U.CreateScrollArea(parent)
     end
 
     local function UpdateThumb()
-        local maxS = MaxScroll()
-        if maxS <= 1 then
+        if scroll.UpdateScrollChildRect then pcall(scroll.UpdateScrollChildRect, scroll) end
+        local viewH = scroll:GetHeight() or 0
+        local contH = content:GetHeight() or 0
+        local maxS = max(0, contH - viewH)
+        if viewH <= 1 or maxS <= 2 then
             track:Hide()
+            thumb:Hide()
             scroll:SetVerticalScroll(0)
             return
         end
         track:Show()
-        local trackH = max(20, track:GetHeight() or 200)
-        local ratio = min(1, (scroll:GetHeight() or 1) / max(1, content:GetHeight() or 1))
+        thumb:Show()
+        local rawTrackH = track:GetHeight() or 0
+        local trackH = (rawTrackH > 1) and rawTrackH or max(20, viewH)
+        local ratio = min(1, viewH / max(1, contH))
         local thumbH = max(28, floor(trackH * ratio))
         thumb:SetHeight(thumbH)
         local cur = min(maxS, max(0, scroll:GetVerticalScroll() or 0))
@@ -2814,8 +2907,8 @@ function U.CreateScrollArea(parent)
         end
     end)
 
-    thumb:SetScript("OnEnter", function() RefreshThumbColor() end)
-    thumb:SetScript("OnLeave", function() RefreshThumbColor() end)
+    thumb:SetScript("OnEnter", function(self) self.isHovered = true; RefreshThumbColor() end)
+    thumb:SetScript("OnLeave", function(self) self.isHovered = false; RefreshThumbColor() end)
     thumb:SetScript("OnMouseDown", function(self, button)
         if button ~= "LeftButton" then return end
         U.CloseMenu()
@@ -2845,6 +2938,7 @@ function U.CreateScrollArea(parent)
     end)
     thumb:SetScript("OnHide", function(self)
         self.isDragging = false
+        self.isHovered = false
         self:SetScript("OnUpdate", nil)
         RefreshThumbColor()
     end)
@@ -5300,6 +5394,9 @@ function U.OnSettingChanged(kind)
         U.RenderCompanionBank()
     end
     if U.RefreshWorkspace then U.RefreshWorkspace() end
+    if _G.DynamicSuite and type(_G.DynamicSuite.RefreshHeaderStatus) == "function" then
+        pcall(_G.DynamicSuite.RefreshHeaderStatus)
+    end
 end
 
 function U.ApplyPreset(key)
@@ -10662,6 +10759,9 @@ function U.BuildPage3(page)
                 U.SetDrawerExpanded("autoRepair", true)
             end
             U.RefreshWorkspace()
+            if _G.DynamicSuite and type(_G.DynamicSuite.RefreshHeaderStatus) == "function" then
+                pcall(_G.DynamicSuite.RefreshHeaderStatus)
+            end
         end,
         subDrawer = {
             drawerKey = "autoRepair",
@@ -10689,6 +10789,9 @@ function U.BuildPage3(page)
             local d = DB()
             d.autoSellGrey = v and true or false
             d.autoSellJunk = d.autoSellGrey
+            if _G.DynamicSuite and type(_G.DynamicSuite.RefreshHeaderStatus) == "function" then
+                pcall(_G.DynamicSuite.RefreshHeaderStatus)
+            end
         end,
     })
     U.AddCard(page, {
@@ -11229,12 +11332,29 @@ end
 
 function DynamicBags:GetStatusText()
     local db = DB()
-    local rf, rt = U.CountSlots()
+    local function SafeInt(val, fb)
+        if val == nil then return fb end
+        if type(issecretvalue) == "function" then
+            local okS, sec = pcall(issecretvalue, val)
+            if okS and sec then return fb end
+        end
+        if type(canaccessvalue) == "function" then
+            local okA, acc = pcall(canaccessvalue, val)
+            if okA and not acc then return fb end
+        end
+        local n = tonumber(val)
+        return n and math.floor(n) or fb
+    end
+    local okSlots, rawFree, rawTotal = pcall(U.CountSlots)
+    local rf = okSlots and SafeInt(rawFree, 0) or 0
+    local rt = okSlots and SafeInt(rawTotal, 0) or 0
+    local freeColor = (rt > 0 and rf <= 0) and "|cFFEF4444" or ((rt > 0 and rf <= 10) and "|cFFFACC15" or "|cFFFFFFFF")
     local p = PRESETS[db.preset]
     local modeText = (db.viewMode == "GRID") and "Single Grid" or (p and p.shortLabel or "Categories")
-    local altCount = #U.GetCharList()
-    return sformat("Free Space: |cFFFFFFFF%d/%d|r   |   View: |cFFFFFFFF%s|r   |   Auto-Repair & Sell: |cFF22C55E%s|r   |   Alts Cached: |cFFFFFFFF%d|r",
-        rf, rt, modeText, (db.autoRepairEnabled ~= false or db.autoSellGrey ~= false) and "ON" or "OFF", altCount)
+    local merchOn = (db.autoRepairEnabled ~= false or db.autoSellGrey ~= false)
+    local merchText = merchOn and "|cFF34D399On|r" or "|cFFEF4444Off|r"
+    return sformat("|cFF94A3B8Free:|r %s%d/%d|r |cFF475569|||r |cFF94A3B8View:|r |cFFFFFFFF%s|r |cFF475569|||r |cFF94A3B8Repair & Sell:|r %s",
+        freeColor, rf, rt, tostring(modeText), merchText)
 end
 
 local function EnsureStandalone()

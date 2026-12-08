@@ -477,8 +477,43 @@ function DynamicDialogue:GetDetailedStatus()
 end
 
 function DynamicDialogue:GetStatusText()
-    local _, shortLabel = self:GetDetailedStatus()
-    return shortLabel
+    local db = EnsureDB()
+    local okDet, state = pcall(self.GetDetailedStatus, self)
+    if not okDet then state = "Paused" end
+    local readerStr
+    if state == "Active" then
+        readerStr = "|cFF34D399Active|r"
+    elseif state == "Yielding" then
+        readerStr = "|cFFFACC15Yielding|r"
+    else
+        readerStr = "|cFFEF4444Off|r"
+    end
+    local qOn = (db.replaceQuests ~= false)
+    local gOn = (db.replaceGossip ~= false)
+    local scopeStr
+    if qOn and gOn then
+        scopeStr = "|cFFFFFFFFQuests & Gossip|r"
+    elseif qOn then
+        scopeStr = "|cFFFFFFFFQuests|r"
+    elseif gOn then
+        scopeStr = "|cFFFFFFFFGossip|r"
+    else
+        scopeStr = "|cFFEF4444Off|r"
+    end
+    local numOn = (db.enableNumberHotkeys ~= false)
+    local spcOn = (db.enableSpaceConfirm ~= false)
+    local hkStr
+    if numOn and spcOn then
+        hkStr = "|cFF34D399On|r"
+    elseif numOn then
+        hkStr = "|cFFFFFFFF1-9 Keys|r"
+    elseif spcOn then
+        hkStr = "|cFFFFFFFFSpace|r"
+    else
+        hkStr = "|cFFEF4444Off|r"
+    end
+    return string.format("|cFF94A3B8Reader:|r %s |cFF475569|||r |cFF94A3B8Scope:|r %s |cFF475569|||r |cFF94A3B8Hotkeys:|r %s",
+        readerStr, scopeStr, hkStr)
 end
 
 -- ============================================================================
@@ -1323,24 +1358,38 @@ local function EnsureReaderFrame()
     thumb:SetWidth(4)
     thumb:SetHeight(40)
     thumb:SetPoint("TOP", track, "TOP", 0, 0)
-    thumb.tex = SolidTex(thumb, "OVERLAY", 3, ar, ag, ab, 0.85)
+    thumb:EnableMouse(true)
+    thumb:EnableMouseWheel(true)
+    if thumb.SetHitRectInsets then thumb:SetHitRectInsets(-5, -5, 0, 0) end
+    if track.SetHitRectInsets then track:SetHitRectInsets(-5, -5, 0, 0) end
+    thumb.tex = SolidTex(thumb, "OVERLAY", 3, 0.38, 0.45, 0.56, 0.85)
     thumb.tex:SetAllPoints()
     f.scrollTrack = track
     f.scrollThumb = thumb
 
+    local function RefreshReaderThumbColor()
+        if thumb.isDragging or thumb.isHovered then
+            local nr, ng, nb = GetAccentColor()
+            thumb.tex:SetColorTexture(nr, ng, nb, thumb.isDragging and 1.0 or 0.92)
+        else
+            thumb.tex:SetColorTexture(0.38, 0.45, 0.56, 0.85)
+        end
+    end
+
     local function UpdateScrollBar()
         if sf.UpdateScrollChildRect then pcall(sf.UpdateScrollChildRect, sf) end
-        local nr, ng, nb = GetAccentColor()
-        thumb.tex:SetColorTexture(nr, ng, nb, 0.85)
+        local visH = sf:GetHeight() or 0
         local maxRange = math.max(0, sf:GetVerticalScrollRange() or 0)
-        if maxRange <= 0.5 then
+        if visH <= 1 or maxRange <= 2 then
             track:Hide()
+            thumb:Hide()
             sf:SetVerticalScroll(0)
             return
         end
         track:Show()
-        local trackH = math.max(1, track:GetHeight() or 200)
-        local visH = math.max(1, sf:GetHeight() or 200)
+        thumb:Show()
+        local rawTrackH = track:GetHeight() or 0
+        local trackH = (rawTrackH > 1) and rawTrackH or visH
         local totalH = visH + maxRange
         local thumbH = math.max(24, math.floor((visH / totalH) * trackH))
         thumb:SetHeight(thumbH)
@@ -1348,17 +1397,85 @@ local function EnsureReaderFrame()
         local ratio = cur / maxRange
         thumb:ClearAllPoints()
         thumb:SetPoint("TOP", track, "TOP", 0, -math.floor(ratio * (trackH - thumbH)))
+        RefreshReaderThumbColor()
     end
     f.UpdateScrollBar = UpdateScrollBar
 
-    sf:SetScript("OnMouseWheel", function(_, delta)
+    thumb:SetScript("OnEnter", function(self)
+        self.isHovered = true
+        RefreshReaderThumbColor()
+    end)
+    thumb:SetScript("OnLeave", function(self)
+        self.isHovered = false
+        RefreshReaderThumbColor()
+    end)
+    thumb:SetScript("OnMouseDown", function(self, button)
+        if button ~= "LeftButton" then return end
+        self.isDragging = true
+        local _, rawY = GetCursorPosition()
+        local sc = self:GetEffectiveScale() or 1
+        if sc <= 0 then sc = 1 end
+        local dragStartY = (rawY or 0) / sc
+        local dragStartScroll = sf:GetVerticalScroll() or 0
+        RefreshReaderThumbColor()
+        self:SetScript("OnUpdate", function(s)
+            if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
+                s.isDragging = false
+                s:SetScript("OnUpdate", nil)
+                RefreshReaderThumbColor()
+                return
+            end
+            local maxRange = math.max(0, sf:GetVerticalScrollRange() or 0)
+            if maxRange <= 0.5 then return end
+            local eff = s:GetEffectiveScale() or 1
+            if eff <= 0 then eff = 1 end
+            local _, curRawY = GetCursorPosition()
+            local dy = dragStartY - ((curRawY or 0) / eff)
+            local trackH = math.max(1, track:GetHeight() or 200)
+            local travel = math.max(1, trackH - (s:GetHeight() or 24))
+            sf:SetVerticalScroll(math.max(0, math.min(maxRange, dragStartScroll + (dy / travel) * maxRange)))
+            UpdateScrollBar()
+        end)
+    end)
+    thumb:SetScript("OnMouseUp", function(self)
+        self.isDragging = false
+        self:SetScript("OnUpdate", nil)
+        RefreshReaderThumbColor()
+    end)
+    thumb:SetScript("OnHide", function(self)
+        self.isDragging = false
+        self.isHovered = false
+        self:SetScript("OnUpdate", nil)
+        RefreshReaderThumbColor()
+    end)
+    track:SetScript("OnMouseDown", function(selfTrack, button)
+        if button ~= "LeftButton" then return end
+        local maxRange = math.max(0, sf:GetVerticalScrollRange() or 0)
+        if maxRange <= 0.5 then return end
+        local top, bottom = selfTrack:GetTop(), selfTrack:GetBottom()
+        if top and bottom and top > bottom then
+            local eff = selfTrack:GetEffectiveScale() or 1
+            if eff <= 0 then eff = 1 end
+            local _, rawY = GetCursorPosition()
+            local cy = (rawY or 0) / eff
+            local th = thumb:GetHeight() or 24
+            local ratio = math.max(0, math.min(1, ((top - cy) - (th * 0.5)) / math.max(1, (top - bottom) - th)))
+            sf:SetVerticalScroll(ratio * maxRange)
+            UpdateScrollBar()
+        end
+    end)
+
+    local function OnReaderWheel(_, delta)
         local maxRange = math.max(0, sf:GetVerticalScrollRange() or 0)
         if maxRange <= 0.5 then return end
         local cur = sf:GetVerticalScroll() or 0
         local nextVal = math.max(0, math.min(maxRange, cur - (delta * 36)))
         sf:SetVerticalScroll(nextVal)
         UpdateScrollBar()
-    end)
+    end
+    sf:SetScript("OnMouseWheel", OnReaderWheel)
+    track:SetScript("OnMouseWheel", OnReaderWheel)
+    thumb:SetScript("OnMouseWheel", OnReaderWheel)
 
     -- Body text inside content
     f.bodyText = content:CreateFontString(nil, "OVERLAY")
@@ -3449,10 +3566,16 @@ local function RenderDialogueEmbedded(parent)
         end
         local viewH = sf:GetHeight() or 0
         local totalH = child:GetHeight() or 0
-        local trackH = track:GetHeight() or 0
-        if viewH <= 1 or trackH <= 1 then return end
+        local rawTrackH = track:GetHeight() or 0
+        if viewH <= 1 then
+            track:Hide()
+            thumb:Hide()
+            sf:SetVerticalScroll(0)
+            return
+        end
+        local trackH = (rawTrackH > 1) and rawTrackH or viewH
         local maxScroll = math.max(0, totalH - viewH)
-        if maxScroll <= 1 then
+        if maxScroll <= 2 then
             track:Hide()
             thumb:Hide()
             sf:SetVerticalScroll(0)
@@ -3504,8 +3627,32 @@ local function RenderDialogueEmbedded(parent)
     thumb:SetScript("OnMouseDown", function(self, button)
         if button == "LeftButton" then
             self.isDragging = true
-            ScrollDialogueFromCursor()
-            self:SetScript("OnUpdate", ScrollDialogueFromCursor)
+            local _, rawY = GetCursorPosition()
+            local sc = self:GetEffectiveScale() or 1
+            if sc <= 0 then sc = 1 end
+            local dragStartY = (rawY or 0) / sc
+            local dragStartScroll = sf:GetVerticalScroll() or 0
+            UpdateScrollBar()
+            self:SetScript("OnUpdate", function(s)
+                if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
+                    s.isDragging = false
+                    s:SetScript("OnUpdate", nil)
+                    UpdateScrollBar()
+                    return
+                end
+                local viewH = sf:GetHeight() or 0
+                local totalH = child:GetHeight() or 0
+                local maxScroll = math.max(0, totalH - viewH)
+                if maxScroll <= 1 then return end
+                local eff = s:GetEffectiveScale() or 1
+                if eff <= 0 then eff = 1 end
+                local _, curRawY = GetCursorPosition()
+                local dy = dragStartY - ((curRawY or 0) / eff)
+                local trackH = track:GetHeight() or viewH
+                local travel = math.max(1, trackH - (s:GetHeight() or 24))
+                sf:SetVerticalScroll(math.max(0, math.min(maxScroll, dragStartScroll + (dy / travel) * maxScroll)))
+                UpdateScrollBar()
+            end)
         end
     end)
     thumb:SetScript("OnMouseUp", function(self, button)
@@ -3519,6 +3666,7 @@ local function RenderDialogueEmbedded(parent)
         self.isDragging = false
         self.isHovered = false
         self:SetScript("OnUpdate", nil)
+        UpdateScrollBar()
     end)
     track:SetScript("OnMouseDown", function(self, button)
         if button == "LeftButton" then
@@ -3593,10 +3741,10 @@ local function RenderDialogueEmbedded(parent)
             function(v) db.replaceGossip = v; if root.RefreshStatus then root.RefreshStatus() end end),
         CreateToggleRow(sec1, -258, "1-9 Number Option Hotkeys", "Press keys 1 through 9 out of combat to pick gossip or quest options immediately.",
             function() return db.enableNumberHotkeys ~= false end,
-            function(v) db.enableNumberHotkeys = v end),
+            function(v) db.enableNumberHotkeys = v; if root.RefreshStatus then root.RefreshStatus() end end),
         CreateToggleRow(sec1, -326, "Space Bar Accept & Complete", "Press Space out of combat to Accept, Continue, or Complete the active quest.",
             function() return db.enableSpaceConfirm ~= false end,
-            function(v) db.enableSpaceConfirm = v end),
+            function(v) db.enableSpaceConfirm = v; if root.RefreshStatus then root.RefreshStatus() end end),
         CreateToggleRow(sec1, -394, "Hold Shift for Default Blizzard Window", "Hold Shift while interacting with an NPC to bypass DynamicDialogue for that interaction.",
             function() return db.shiftBypassNative ~= false end,
             function(v) db.shiftBypassNative = v end),
@@ -3736,6 +3884,9 @@ local function RenderDialogueEmbedded(parent)
             local subNote = (shortLabel == "Paused (Off in Sidebar)") and "Off in Sidebar" or "Reader Disabled"
             statusLbl:SetText("|cFFF87171Paused|r  |cFF94A3B8- " .. subNote .. "|r")
             root.statusTooltipText = detail
+        end
+        if _G.DynamicSuite and type(_G.DynamicSuite.RefreshHeaderStatus) == "function" then
+            pcall(_G.DynamicSuite.RefreshHeaderStatus)
         end
     end
     root.RefreshStatus = RefreshStatus

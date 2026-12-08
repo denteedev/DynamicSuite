@@ -526,7 +526,16 @@ do
     local trailHead = 1
     local trailSpawnAcc = 0
 
-    local activeUpdateFrame = CreateFrame("Frame")
+    if type(DynamicCursor._activeUpdateFrame) == "table" and DynamicCursor._activeUpdateFrame.SetScript then
+        pcall(DynamicCursor._activeUpdateFrame.SetScript, DynamicCursor._activeUpdateFrame, "OnUpdate", nil)
+    end
+    if type(DynamicCursor._evFrame) == "table" and DynamicCursor._evFrame.UnregisterAllEvents then
+        pcall(DynamicCursor._evFrame.UnregisterAllEvents, DynamicCursor._evFrame)
+    end
+
+    local activeUpdateFrame = DynamicCursor._activeUpdateFrame or CreateFrame("Frame")
+    activeUpdateFrame:SetScript("OnUpdate", nil)
+    DynamicCursor._activeUpdateFrame = activeUpdateFrame
     local isMouseLooking = false
     local isGroundTargeting = false
     local lastCX, lastCY = 0, 0
@@ -548,7 +557,139 @@ do
     local cachedDB = nil
     local cachedModuleDisabled = false
     local cachedActivityAllowed = true
+    local cachedCursorYielding = false
     local lastRingX, lastRingY = nil, nil
+
+    local function SafeIsAddOnLoaded(name)
+        if not name or name == "" then return false end
+        if _G.C_AddOns and type(_G.C_AddOns.IsAddOnLoaded) == "function" then
+            local ok, loaded = pcall(_G.C_AddOns.IsAddOnLoaded, name)
+            if ok and not _IsSecret(loaded) and loaded == true then return true end
+        elseif type(_G.IsAddOnLoaded) == "function" then
+            local ok, loaded = pcall(_G.IsAddOnLoaded, name)
+            if ok and not _IsSecret(loaded) and loaded == true then return true end
+        end
+        return false
+    end
+
+    local function IsConflictPrioritisedInSuite(otherAddon)
+        if not otherAddon then return false end
+        local g = _G.DynamicSuiteDB and type(_G.DynamicSuiteDB.global) == "table" and _G.DynamicSuiteDB.global or nil
+        if type(g) ~= "table" then return false end
+        local cKey = tostring(otherAddon) .. "_DynamicCursor"
+        local gm = (type(g.granularModes) == "table" and g.granularModes[cKey])
+            or (type(g.acknowledgedConflicts) == "table" and g.acknowledgedConflicts[cKey])
+        return (gm == "PRIORITISE_DYNAMIC" or gm == "USE_DYNAMIC" or gm == "PREFER_DYNAMIC")
+    end
+
+    local function InspectLocalEllesmereCursor()
+        if _G.DynamicSuite and type(_G.DynamicSuite.InspectEllesmereCursorConflict) == "function" then
+            local ok, act, _, feat = pcall(_G.DynamicSuite.InspectEllesmereCursorConflict, "EllesmereUIQoL")
+            if ok and act == true then
+                return true, feat or "Cursor Circle / Ring"
+            end
+            return false, nil
+        end
+        local ok, act = pcall(function()
+            local function CheckTbl(t)
+                if type(t) ~= "table" then return false end
+                for _, k in ipairs({ "cursorCircle", "cursorCircleEnabled", "cursorRing", "cursorRingEnabled", "cursorEnabled", "cursor" }) do
+                    local v = t[k]
+                    if not _IsSecret(v) then
+                        if v == true then return true end
+                        if type(v) == "table" and (v.enabled == true or v.enable == true or v.show == true) then
+                            return true
+                        end
+                    end
+                end
+                return false
+            end
+            local edb = _G.EllesmereUIDB
+            if type(edb) == "table" then
+                if CheckTbl(edb) or CheckTbl(edb.profile) then return true end
+                if type(edb.profiles) == "table" then
+                    local pName = edb.activeProfile or "Default"
+                    if CheckTbl(edb.profiles[pName]) then return true end
+                end
+            end
+            local qdb = _G.EllesmereUIQoLDB
+            if type(qdb) == "table" then
+                if CheckTbl(qdb) or CheckTbl(qdb.profile) then return true end
+                if type(qdb.profiles) == "table" and CheckTbl(qdb.profiles["Default"]) then return true end
+            end
+            return false
+        end)
+        if ok and act == true then
+            return true, "Cursor Circle / Ring"
+        end
+        return false, nil
+    end
+
+    function DynamicCursor:GetYieldInfo()
+        local hardAddons = {
+            { addon = "EllesmereUICursor",   label = "EllesmereUI Cursor" },
+            { addon = "EllesmereUI_Cursor",  label = "EllesmereUI Cursor" },
+            { addon = "CursorRing",          label = "CursorRing" },
+            { addon = "UltimateMouseCursor", label = "UltimateMouseCursor" },
+            { addon = "CursorTrail",         label = "CursorTrail" },
+            { addon = "SparkPoint",          label = "SparkPoint" },
+        }
+        for _, h in ipairs(hardAddons) do
+            if SafeIsAddOnLoaded(h.addon) and not IsConflictPrioritisedInSuite(h.addon) then
+                return true, h.label, "Cursor Circle / Ring", h.addon
+            end
+        end
+        local euiAddons = {
+            { addon = "EllesmereUIQoL",  label = "EllesmereUI Quality of Life" },
+            { addon = "EllesmereUI_QoL", label = "EllesmereUI Quality of Life" },
+            { addon = "EllesmereUI",     label = "EllesmereUI" },
+        }
+        for _, e in ipairs(euiAddons) do
+            if SafeIsAddOnLoaded(e.addon) and not IsConflictPrioritisedInSuite(e.addon) then
+                local cActive, cFeat = InspectLocalEllesmereCursor()
+                if cActive then
+                    return true, e.label, cFeat or "Cursor Circle / Ring", e.addon
+                end
+            end
+        end
+        if _G.DynamicSuite and type(_G.DynamicSuite.ProbeBlizzardFrameConflict) == "function" then
+            local ok, conflicted, ownerLabel, reason = pcall(_G.DynamicSuite.ProbeBlizzardFrameConflict, _G.DynamicSuite, "CURSOR")
+            if ok and conflicted == true then
+                return true, ownerLabel or "External Addon", reason or "Cursor Circle / Ring", nil
+            end
+        end
+        return false, nil, nil, nil
+    end
+
+    function DynamicCursor:IsYielding()
+        local yielding = self:GetYieldInfo()
+        return yielding == true
+    end
+
+    local function HideRingVisuals()
+        pulseRemaining = 0
+        instantFlashEnd = 0
+        isCastingNow = false
+        isChannelingNow = false
+        isGroundTargeting = false
+        ringSizeScale = 1.0
+        lastRingX, lastRingY = nil, nil
+        if ringRoot then
+            ringRoot:Hide()
+            if ringRoot.contrastOuter then ringRoot.contrastOuter:Hide() end
+            if ringRoot.contrastInner then ringRoot.contrastInner:Hide() end
+        end
+        if ringTex then ringTex:Hide() end
+        if ghostTex then ghostTex:Hide() end
+        if pulseTex then pulseTex:Hide() end
+        if ringDotBg then ringDotBg:Hide() end
+        if ringDotTex then ringDotTex:Hide() end
+        if gcdCooldown then gcdCooldown:Hide() end
+        if gcdContrastFrame then gcdContrastFrame:Hide() end
+        if castCooldown then castCooldown:Hide() end
+        if castContrastFrame then castContrastFrame:Hide() end
+        if castIconFrame then castIconFrame:Hide() end
+    end
 
     local function RefreshCachedModuleDisabled()
         cachedModuleDisabled = IsModuleDisabledInSuite("DynamicCursor") and true or false
@@ -634,9 +775,50 @@ do
         return false
     end
 
+    local function DisablePixelSnap(tex)
+        if not tex then return end
+        if tex.SetSnapToPixelGrid then tex:SetSnapToPixelGrid(false) end
+        if tex.SetTexelSnappingBias then tex:SetTexelSnappingBias(0) end
+    end
+
     local function EnsureRingFrames()
         if ringRoot then return end
-        ringRoot = CreateFrame("Frame", "DynamicCursorRingFrame", UIParent)
+        local existing = DynamicCursor._ringRoot or _G.DynamicCursorRingFrame
+        if existing and existing._dsRingInitialized then
+            ringRoot = existing
+            ringTex = existing._ringTex
+            ghostTex = existing._ghostTex
+            pulseTex = existing._pulseTex
+            ringDotBg = existing._ringDotBg
+            ringDotTex = existing._ringDotTex
+            gcdCooldown = existing._gcdCooldown
+            gcdContrastFrame = existing._gcdContrastFrame
+            castCooldown = existing._castCooldown
+            castContrastFrame = existing._castContrastFrame
+            castIconFrame = existing._castIconFrame
+            castIconTex = existing._castIconTex
+            ringRoot:SetScale(1)
+            if ringTex then
+                ringTex:ClearAllPoints()
+                ringTex:SetAllPoints(ringRoot)
+                DisablePixelSnap(ringTex)
+            end
+            if ghostTex then
+                ghostTex:ClearAllPoints()
+                ghostTex:SetAllPoints(ringRoot)
+                DisablePixelSnap(ghostTex)
+            end
+            DisablePixelSnap(pulseTex)
+            DisablePixelSnap(ringDotBg)
+            DisablePixelSnap(ringDotTex)
+            DisablePixelSnap(ringRoot.contrastOuter)
+            DisablePixelSnap(ringRoot.contrastInner)
+            DynamicCursor._ringRoot = ringRoot
+            return
+        end
+        ringRoot = existing or CreateFrame("Frame", "DynamicCursorRingFrame", UIParent)
+        DynamicCursor._ringRoot = ringRoot
+        ringRoot:SetScale(1)
         ringRoot:SetPoint("CENTER", UIParent, "BOTTOMLEFT", 0, 0)
         ringRoot:SetSize(80, 80)
         ringRoot:EnableMouse(false)
@@ -646,32 +828,41 @@ do
 
         ringRoot.contrastOuter = ringRoot:CreateTexture(nil, "BACKGROUND", nil, 1)
         ringRoot.contrastOuter:SetVertexColor(0.01, 0.01, 0.02, 0.92)
+        DisablePixelSnap(ringRoot.contrastOuter)
         ringRoot.contrastOuter:Hide()
 
         ringRoot.contrastInner = ringRoot:CreateTexture(nil, "BACKGROUND", nil, 1)
         ringRoot.contrastInner:SetVertexColor(0.01, 0.01, 0.02, 0.92)
+        DisablePixelSnap(ringRoot.contrastInner)
         ringRoot.contrastInner:Hide()
 
         ringTex = ringRoot:CreateTexture(nil, "ARTWORK")
-        ringTex:SetAllPoints()
+        ringTex:ClearAllPoints()
+        ringTex:SetAllPoints(ringRoot)
+        DisablePixelSnap(ringTex)
 
         ghostTex = ringRoot:CreateTexture(nil, "BACKGROUND")
-        ghostTex:SetAllPoints()
+        ghostTex:ClearAllPoints()
+        ghostTex:SetAllPoints(ringRoot)
+        DisablePixelSnap(ghostTex)
         ghostTex:Hide()
 
         pulseTex = ringRoot:CreateTexture(nil, "OVERLAY")
         pulseTex:SetPoint("CENTER")
+        DisablePixelSnap(pulseTex)
         pulseTex:Hide()
 
         ringDotBg = ringRoot:CreateTexture(nil, "ARTWORK", nil, 6)
         ringDotBg:SetTexture(DOT_TEX)
         ringDotBg:SetVertexColor(0, 0, 0, 0.95)
         ringDotBg:SetPoint("CENTER")
+        DisablePixelSnap(ringDotBg)
         ringDotBg:Hide()
 
         ringDotTex = ringRoot:CreateTexture(nil, "OVERLAY", nil, 1)
         ringDotTex:SetTexture(DOT_TEX)
         ringDotTex:SetPoint("CENTER")
+        DisablePixelSnap(ringDotTex)
         ringDotTex:Hide()
 
         gcdCooldown = CreateFrame("Cooldown", nil, ringRoot, "CooldownFrameTemplate")
@@ -693,8 +884,10 @@ do
         gcdContrastFrame:Hide()
         gcdContrastFrame.outerTex = gcdContrastFrame:CreateTexture(nil, "BACKGROUND", nil, 1)
         gcdContrastFrame.outerTex:SetVertexColor(0.01, 0.01, 0.02, 0.88)
+        DisablePixelSnap(gcdContrastFrame.outerTex)
         gcdContrastFrame.innerTex = gcdContrastFrame:CreateTexture(nil, "BACKGROUND", nil, 1)
         gcdContrastFrame.innerTex:SetVertexColor(0.01, 0.01, 0.02, 0.88)
+        DisablePixelSnap(gcdContrastFrame.innerTex)
 
         gcdCooldown:HookScript("OnShow", function()
             if gcdContrastFrame then gcdContrastFrame:SetShown(ringContrastActive) end
@@ -726,8 +919,10 @@ do
         castContrastFrame:Hide()
         castContrastFrame.outerTex = castContrastFrame:CreateTexture(nil, "BACKGROUND", nil, 1)
         castContrastFrame.outerTex:SetVertexColor(0.01, 0.01, 0.02, 0.88)
+        DisablePixelSnap(castContrastFrame.outerTex)
         castContrastFrame.innerTex = castContrastFrame:CreateTexture(nil, "BACKGROUND", nil, 1)
         castContrastFrame.innerTex:SetVertexColor(0.01, 0.01, 0.02, 0.88)
+        DisablePixelSnap(castContrastFrame.innerTex)
 
         castCooldown:HookScript("OnShow", function()
             if castContrastFrame then castContrastFrame:SetShown(ringContrastActive) end
@@ -762,6 +957,22 @@ do
         castIconTex:SetPoint("TOPLEFT", castIconFrame, "TOPLEFT", 1, -1)
         castIconTex:SetPoint("BOTTOMRIGHT", castIconFrame, "BOTTOMRIGHT", -1, 1)
         castIconTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+
+        ringRoot._ringTex = ringTex
+        ringRoot._ghostTex = ghostTex
+        ringRoot._pulseTex = pulseTex
+        ringRoot._ringDotBg = ringDotBg
+        ringRoot._ringDotTex = ringDotTex
+        ringRoot._gcdCooldown = gcdCooldown
+        ringRoot._gcdContrastFrame = gcdContrastFrame
+        ringRoot._castCooldown = castCooldown
+        ringRoot._castContrastFrame = castContrastFrame
+        ringRoot._castIconFrame = castIconFrame
+        ringRoot._castIconTex = castIconTex
+        ringRoot._dsRingInitialized = true
+    end
+    DynamicCursor.GetRingFrame = function()
+        return ringRoot or DynamicCursor._ringRoot or _G.DynamicCursorRingFrame
     end
 
     local function EnsureLocatorFrames()
@@ -977,6 +1188,10 @@ do
 
     local function UpdateRingAppearance(db)
         if not ringRoot then return end
+        if not db.ringEnabled or cachedModuleDisabled or cachedCursorYielding then
+            HideRingVisuals()
+            return
+        end
         local aoeActive = (db.groundTargetHighlight ~= false) and isGroundTargeting
         if not aoeActive or db.groundTargetSizeBoost == false then
             ringSizeScale = 1.0
@@ -984,8 +1199,17 @@ do
         local baseRad = tonumber(db.ringRadius) or 24
         local radius = baseRad * ringSizeScale
         local diam = radius * 2
+        ringRoot:SetScale(1)
         ringRoot:SetSize(diam, diam)
         ringRoot:SetFrameStrata(db.ringStrata or "TOOLTIP")
+        if ringTex then
+            ringTex:ClearAllPoints()
+            ringTex:SetAllPoints(ringRoot)
+        end
+        if ghostTex then
+            ghostTex:ClearAllPoints()
+            ghostTex:SetAllPoints(ringRoot)
+        end
 
         local texPath = GetRingTexture(db.ringStyle or "SOLID", db.ringThickness or 3)
         ringTex:SetTexture(texPath)
@@ -1034,6 +1258,13 @@ do
         ringTex:SetVertexColor(r, g, b, 1)
         local ghostAlpha = math.max(0.10, math.min(1.00, tonumber(db.ringMouseLookOpacity) or 0.35))
         ghostTex:SetVertexColor(r, g, b, ghostAlpha)
+        if isMouseLooking then
+            ringTex:Hide()
+            if db.ringKeepMouseLook then ghostTex:Show() else ghostTex:Hide() end
+        else
+            ghostTex:Hide()
+            ringTex:Show()
+        end
         local pr, pg, pb = ResolveColorMode(db.ringClickPulseColorMode or "MATCH_RING", db.ringClickPulseCustomHex, false, r, g, b)
         pulseTex:SetVertexColor(pr, pg, pb, 0.90)
         ringRoot:SetAlpha(baseRingAlpha * idleFadeMult)
@@ -1291,13 +1522,17 @@ do
         cachedDB = db
         local now = (GetTime and GetTime()) or 0
         local dt = math.max(0.004, math.min(0.10, tonumber(elapsed) or 0.016))
-        local effScale = (UIParent and UIParent.GetEffectiveScale and UIParent:GetEffectiveScale()) or 1
+        local effScale = (ringRoot and ringRoot.GetEffectiveScale and ringRoot:GetEffectiveScale())
+            or (UIParent and UIParent.GetEffectiveScale and UIParent:GetEffectiveScale()) or 1
         if effScale <= 0 then effScale = 1 end
         local rawX, rawY = 0, 0
         if type(_G.GetCursorPosition) == "function" then
             rawX, rawY = _G.GetCursorPosition()
         end
-        local cx, cy = rawX / effScale, rawY / effScale
+        local parentLeft = (UIParent and UIParent.GetLeft and UIParent:GetLeft()) or 0
+        local parentBottom = (UIParent and UIParent.GetBottom and UIParent:GetBottom()) or 0
+        local cx = (rawX / effScale) - parentLeft
+        local cy = (rawY / effScale) - parentBottom
         local dx, dy = cx - lastCX, cy - lastCY
         local moved = (dx ~= 0 or dy ~= 0)
         if moved then
@@ -1347,9 +1582,9 @@ do
         end
         lastCX, lastCY = cx, cy
 
-        -- Main Cursor Ring (uses event-cached activity state & CURRENT_SPELL_CAST_CHANGED ground targeting)
+        -- Main Cursor Ring (uses event-cached activity & yield state & CURRENT_SPELL_CAST_CHANGED ground targeting)
         local allowed = cachedActivityAllowed
-        if db.ringEnabled and allowed and ringRoot then
+        if db.ringEnabled and allowed and (not cachedModuleDisabled) and (not cachedCursorYielding) and ringRoot then
             local aoeActive = (db.groundTargetHighlight ~= false) and isGroundTargeting
             if aoeActive and db.groundTargetSizeBoost ~= false then
                 if ringSizeScale < 1.20 then
@@ -1438,7 +1673,7 @@ do
                 end
             end
         elseif ringRoot and ringRoot:IsShown() then
-            ringRoot:Hide()
+            HideRingVisuals()
         end
 
         -- Find My Cursor / Modifier Locator / Ping After Mouse-Look
@@ -1586,7 +1821,8 @@ do
         local disabled = RefreshCachedModuleDisabled()
         if disabled then
             cachedActivityAllowed = false
-            if ringRoot then ringRoot:Hide() end
+            cachedCursorYielding = false
+            HideRingVisuals()
             if locatorRoot then locatorRoot:Hide() end
             if crosshairRoot then crosshairRoot:Hide() end
             ClearTrailNodes()
@@ -1594,7 +1830,8 @@ do
             return
         end
 
-        if db.ringEnabled then
+        cachedCursorYielding = (DynamicCursor:IsYielding() == true)
+        if db.ringEnabled and not cachedCursorYielding then
             EnsureRingFrames()
             UpdateRingAppearance(db)
             if not db.gcdEnabled and gcdCooldown then gcdCooldown:Hide() end
@@ -1605,8 +1842,8 @@ do
                 instantFlashEnd = 0
                 castIconFrame:Hide()
             end
-        elseif ringRoot and ringRoot:IsShown() then
-            ringRoot:Hide()
+        else
+            HideRingVisuals()
         end
 
         if db.trailEnabled then
@@ -1622,13 +1859,13 @@ do
 
         local now = (GetTime and GetTime()) or 0
         local allowed = RefreshActivityAllowed(db)
-        local needsUpdate = (db.ringEnabled == true) or (db.trailEnabled == true) or (db.shakeToFind == true)
+        local needsUpdate = ((db.ringEnabled == true) and (not cachedCursorYielding)) or (db.trailEnabled == true) or (db.shakeToFind == true)
             or ((db.locatorModifier or "OFF") ~= "OFF") or (now < mouseLookPingEnd) or (now < shakeBurstEnd)
         if needsUpdate and allowed then
             activeUpdateFrame:SetScript("OnUpdate", OnCursorUpdate)
         else
             activeUpdateFrame:SetScript("OnUpdate", nil)
-            if ringRoot then ringRoot:Hide() end
+            HideRingVisuals()
             if locatorRoot then locatorRoot:Hide() end
             ClearTrailNodes()
         end
@@ -1655,6 +1892,7 @@ do
     end
 
     local evFrame = CreateFrame("Frame")
+    DynamicCursor._evFrame = evFrame
     SafeRegisterEvent(evFrame, "PLAYER_LOGIN")
     SafeRegisterEvent(evFrame, "PLAYER_ENTERING_WORLD")
     SafeRegisterEvent(evFrame, "ZONE_CHANGED_NEW_AREA")
@@ -1682,6 +1920,8 @@ do
     SafeRegisterEvent(evFrame, "UNIT_SPELLCAST_EMPOWER_START")
     SafeRegisterEvent(evFrame, "UNIT_SPELLCAST_EMPOWER_STOP")
     SafeRegisterEvent(evFrame, "CURRENT_SPELL_CAST_CHANGED")
+    SafeRegisterEvent(evFrame, "UI_SCALE_CHANGED")
+    SafeRegisterEvent(evFrame, "DISPLAY_SIZE_CHANGED")
 
     evFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3)
         if event == "PLAYER_LOGIN" then
@@ -1804,6 +2044,10 @@ do
             end
             if ringRoot then UpdateRingAppearance(db) end
             UpdateCrosshairVisuals(db)
+        elseif event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" then
+            lastRingX, lastRingY = nil, nil
+            if ringRoot then ringRoot:SetScale(1) end
+            SyncAllEngines()
         elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA"
             or event == "PET_BATTLE_OPENING_START" or event == "PET_BATTLE_CLOSE"
             or event == "UNIT_ENTERED_VEHICLE" or event == "UNIT_EXITED_VEHICLE"
@@ -1933,10 +2177,11 @@ DynamicCursor.ResetModuleDefaults = ResetCursorModuleDefaults
 -- ============================================================================
 local function GetStatusText()
     local db = EnsureDB()
-    local r = db.ringEnabled and "On" or "Off"
-    local c = db.crosshairEnabled and "On" or "Off"
-    local t = db.trailEnabled and "On" or "Off"
-    return string.format("Ring: %s | Crosshair: %s | Trail: %s", r, c, t)
+    local okY, yielding = pcall(DynamicCursor.IsYielding, DynamicCursor)
+    local r = db.ringEnabled and ((okY and yielding) and "|cFFFACC15Yielding|r" or "|cFF34D399On|r") or "|cFFEF4444Off|r"
+    local c = db.crosshairEnabled and "|cFF34D399On|r" or "|cFFEF4444Off|r"
+    local t = db.trailEnabled and "|cFF34D399On|r" or "|cFFEF4444Off|r"
+    return string.format("|cFF94A3B8Ring:|r %s |cFF475569|||r |cFF94A3B8Crosshair:|r %s |cFF475569|||r |cFF94A3B8Trail:|r %s", r, c, t)
 end
 
 do
@@ -2003,6 +2248,7 @@ do
         thumb:SetColorTexture(0.88, 0.91, 0.96, 1)
 
         local hit = CreateFrame("Button", nil, wrap)
+        wrap._hit = hit
         hit:SetPoint("TOPLEFT", trackBorder, "TOPLEFT", 0, 10)
         hit:SetPoint("BOTTOMRIGHT", trackBorder, "BOTTOMRIGHT", 0, -10)
         hit:EnableMouseWheel(true)
@@ -2849,10 +3095,16 @@ do
             if sf.UpdateScrollChildRect then pcall(sf.UpdateScrollChildRect, sf) end
             local viewH = sf:GetHeight() or 0
             local totalH = content:GetHeight() or 0
-            local trackH = track:GetHeight() or 0
-            if viewH <= 1 or trackH <= 1 then return end
+            local rawTrackH = track:GetHeight() or 0
+            if viewH <= 1 then
+                track:Hide()
+                thumb:Hide()
+                sf:SetVerticalScroll(0)
+                return
+            end
+            local trackH = (rawTrackH > 1) and rawTrackH or viewH
             local maxS = math.max(0, totalH - viewH)
-            if maxS <= 1 then
+            if maxS <= 2 then
                 track:Hide()
                 thumb:Hide()
                 sf:SetVerticalScroll(0)
@@ -2925,9 +3177,30 @@ do
             if b == "LeftButton" then
                 CloseCursorPopups()
                 selfBtn.isDragging = true
+                local _, rawY = GetCursorPosition()
+                local sc = selfBtn:GetEffectiveScale() or 1
+                if sc <= 0 then sc = 1 end
+                local dragStartY = (rawY or 0) / sc
+                local dragStartScroll = sf:GetVerticalScroll() or 0
                 SyncThumbColor()
-                ScrollFromCursor()
-                selfBtn:SetScript("OnUpdate", ScrollFromCursor)
+                selfBtn:SetScript("OnUpdate", function(s)
+                    if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
+                        s.isDragging = false
+                        s:SetScript("OnUpdate", nil)
+                        SyncThumbColor()
+                        return
+                    end
+                    local maxS = math.max(0, (content:GetHeight() or 0) - (sf:GetHeight() or 0))
+                    if maxS <= 0 then return end
+                    local eff = s:GetEffectiveScale() or 1
+                    if eff <= 0 then eff = 1 end
+                    local _, curRawY = GetCursorPosition()
+                    local dy = dragStartY - ((curRawY or 0) / eff)
+                    local trackH = track:GetHeight() or (sf:GetHeight() or 200)
+                    local travel = math.max(1, trackH - (s:GetHeight() or 24))
+                    sf:SetVerticalScroll(math.max(0, math.min(maxS, dragStartScroll + (dy / travel) * maxS)))
+                    UpdateScrollBar()
+                end)
             end
         end)
         thumb:SetScript("OnMouseUp", function(selfBtn, b)
@@ -3005,21 +3278,31 @@ do
             r.visibleFn = visibleFn
             local p = CreateSegmentedPills(r, 156, { { value = false, label = "Off" }, { value = true, label = "Enabled" } }, getFn, function(v)
                 setFn(v); SyncAllEngines(); DynamicCursor:RefreshWorkspaceUI()
+                if _G.DynamicSuite and type(_G.DynamicSuite.RefreshHeaderStatus) == "function" then
+                    pcall(_G.DynamicSuite.RefreshHeaderStatus)
+                end
             end)
             r:BindRight(p)
             sec.rows[#sec.rows + 1] = r
             refreshables[#refreshables + 1] = p
         end
-        local function AddSlider(sec, title, desc, minV, maxV, stepV, fmtFn, getFn, setFn, visibleFn)
+        DynamicCursor._workspaceSliders = {}
+        local function AddSlider(sec, title, desc, minV, maxV, stepV, fmtFn, getFn, setFn, visibleFn, enableWorldPeek)
             local r = MakeRow(sec, title, desc, 256)
             r.visibleFn = visibleFn
             local s = CreateTrue4pxSlider(r, 256, minV, maxV, stepV, fmtFn, getFn, function(v)
                 setFn(v); SyncAllEngines()
             end)
-            s.worldPeekLabel = title
+            if enableWorldPeek == true then
+                s.worldPeekLabel = title
+            end
+            s._sliderTitle = title
+            s._isCrosshairSlider = (enableWorldPeek == true)
+            DynamicCursor._workspaceSliders[#DynamicCursor._workspaceSliders + 1] = s
             r:BindRight(s)
             sec.rows[#sec.rows + 1] = r
             refreshables[#refreshables + 1] = s
+            return s
         end
         local function AddPills(sec, title, desc, w, opts, getFn, setFn, visibleFn)
             local r = MakeRow(sec, title, desc, w)
@@ -3499,30 +3782,30 @@ do
         end
         AddSlider(grpCross, "Crosshair / Bracket Span", "Overall crosshair or bracket span in pixels (8 to 64 px).", 8, 64, 2,
             function(v) return string.format("%d px", v) end,
-            function() return EnsureDB().crosshairSize or 24 end, function(v) EnsureDB().crosshairSize = v end, IsCrosshairLinesOn)
+            function() return EnsureDB().crosshairSize or 24 end, function(v) EnsureDB().crosshairSize = v end, IsCrosshairLinesOn, true)
         AddSlider(grpCross, "Line Thickness", "Crosshair and bracket line thickness (1 to 6 px).", 1, 6, 1,
             function(v) return string.format("%d px", v) end,
-            function() return EnsureDB().crosshairThickness or 2 end, function(v) EnsureDB().crosshairThickness = v end, IsCrosshairLinesOn)
+            function() return EnsureDB().crosshairThickness or 2 end, function(v) EnsureDB().crosshairThickness = v end, IsCrosshairLinesOn, true)
         AddSlider(grpCross, "Centre Gap", "Inner gap around the centre point for the 4-arm crosshair (0 to 20 px).", 0, 20, 1,
             function(v) return string.format("%d px", v) end,
-            function() return EnsureDB().crosshairGap or 6 end, function(v) EnsureDB().crosshairGap = v end, IsCrosshairCrossOn)
+            function() return EnsureDB().crosshairGap or 6 end, function(v) EnsureDB().crosshairGap = v end, IsCrosshairCrossOn, true)
         AddSlider(grpCross, "Circle Radius", "Radius of the character crosshair circle in pixels (8 to 64 px).", 8, 64, 2,
             function(v) return string.format("%d px", v) end,
-            function() return EnsureDB().crosshairCircleRadius or 24 end, function(v) EnsureDB().crosshairCircleRadius = v end, IsCrosshairCircleOn)
+            function() return EnsureDB().crosshairCircleRadius or 24 end, function(v) EnsureDB().crosshairCircleRadius = v end, IsCrosshairCircleOn, true)
         AddSlider(grpCross, "Circle Thickness", "Line thickness for the character crosshair circle (1 to 5).", 1, 5, 1,
             function(v) return string.format("%d / 5", v) end,
-            function() return EnsureDB().crosshairCircleThickness or 2 end, function(v) EnsureDB().crosshairCircleThickness = v end, IsCrosshairCircleOn)
+            function() return EnsureDB().crosshairCircleThickness or 2 end, function(v) EnsureDB().crosshairCircleThickness = v end, IsCrosshairCircleOn, true)
         AddSlider(grpCross, "Centre Dot Size", "Size of the character crosshair centre dot in pixels (2 to 8 px).", 2, 8, 1,
             function(v) return string.format("%d px", v) end,
-            function() return EnsureDB().crosshairDotSize or 4 end, function(v) EnsureDB().crosshairDotSize = v end, IsCrosshairDotOn)
+            function() return EnsureDB().crosshairDotSize or 4 end, function(v) EnsureDB().crosshairDotSize = v end, IsCrosshairDotOn, true)
         AddToggle(grpCross, "High-Contrast Outline", "Adds a crisp dark outline behind active crosshair lines, brackets, circle, and centre dot.",
             function() return EnsureDB().crosshairOutline ~= false end, function(v) EnsureDB().crosshairOutline = v end)
         AddSlider(grpCross, "Horizontal Offset (X)", "Nudge crosshair left or right from screen centre (-100 to +100 px).", -100, 100, 2,
             function(v) return string.format("%d px", v) end,
-            function() return EnsureDB().crosshairOffsetX or 0 end, function(v) EnsureDB().crosshairOffsetX = v end)
+            function() return EnsureDB().crosshairOffsetX or 0 end, function(v) EnsureDB().crosshairOffsetX = v end, nil, true)
         AddSlider(grpCross, "Vertical Offset (Y)", "Nudge crosshair up or down from screen centre (-100 to +100 px).", -100, 100, 2,
             function(v) return string.format("%d px", v) end,
-            function() return EnsureDB().crosshairOffsetY or 0 end, function(v) EnsureDB().crosshairOffsetY = v end)
+            function() return EnsureDB().crosshairOffsetY or 0 end, function(v) EnsureDB().crosshairOffsetY = v end, nil, true)
         AddDropdown(grpCross, "Crosshair Visibility", "Choose when the character crosshair appears.", 220, {
             { value = "ALWAYS",              label = "Always" },
             { value = "COMBAT_ONLY",         label = "In Combat Only" },
@@ -3531,10 +3814,10 @@ do
         }, function() return EnsureDB().crosshairVisibility or "ALWAYS" end, function(v) EnsureDB().crosshairVisibility = v end)
         AddSlider(grpCross, "Crosshair Out-of-Combat Opacity", "Crosshair transparency out of combat.", 0.05, 1.00, 0.05,
             function(v) return string.format("%d%%", math.floor(v * 100 + 0.5)) end,
-            function() return EnsureDB().crosshairOpacityOOC or 0.45 end, function(v) EnsureDB().crosshairOpacityOOC = v end)
+            function() return EnsureDB().crosshairOpacityOOC or 0.45 end, function(v) EnsureDB().crosshairOpacityOOC = v end, nil, true)
         AddSlider(grpCross, "Crosshair In-Combat Opacity", "Crosshair transparency during combat.", 0.05, 1.00, 0.05,
             function(v) return string.format("%d%%", math.floor(v * 100 + 0.5)) end,
-            function() return EnsureDB().crosshairOpacityCombat or 0.90 end, function(v) EnsureDB().crosshairOpacityCombat = v end)
+            function() return EnsureDB().crosshairOpacityCombat or 0.90 end, function(v) EnsureDB().crosshairOpacityCombat = v end, nil, true)
         AddColorModeDropdown(grpCross, "Crosshair Colour Mode", "Follow your Suite Accent, Class Colour, High-Vis Green, or click the swatch for a custom colour.", 210, {
             { value = "ACCENT",         label = "Suite Accent" },
             { value = "CLASS",          label = "Class Colour" },
@@ -3982,6 +4265,9 @@ if _G.DynamicSuite then
         Reset = ResetCursorModuleDefaults,
         OpenWorkspace = function() return DynamicCursor.OpenWorkspace() end,
         GetStatusText = GetStatusText,
+        GetYieldInfo = function() return DynamicCursor:GetYieldInfo() end,
+        IsYielding = function() return DynamicCursor:IsYielding() end,
+        GetRingFrame = function() return DynamicCursor.GetRingFrame() end,
         OnDisableInSuite = function()
             if DynamicCursor.SyncAllEngines then DynamicCursor.SyncAllEngines() else SyncAllEngines() end
         end,

@@ -7365,16 +7365,27 @@ end
 
 local function GetGroupStatusText()
     local db = EnsureDB()
-    local inviteLabels = {
-        FRIENDS_AND_GUILD = "Friends & Guild",
-        FRIENDS_ONLY      = "Friends Only",
-        GUILD_ONLY        = "Guild Only",
-        OFF               = "Manual",
-    }
-    local invText = inviteLabels[db.incomingInviteMode or "FRIENDS_AND_GUILD"] or "Friends & Guild"
     local activeReg, totalReg = DynamicGroup:GetActiveRegionCount()
-    local roleText = db.autoSelectRole and "ON" or "OFF"
-    return string.format("* Auto-Invite: %s | LFG Regions: %d/%d Active | Auto-Role: %s", invText, activeReg, totalReg, roleText)
+    local activeKeys = {}
+    for _, rk in ipairs(REGION_ORDER) do
+        if type(db.enabledRegions) ~= "table" or db.enabledRegions[rk] ~= false then
+            activeKeys[#activeKeys + 1] = rk
+        end
+    end
+    local regStr
+    if activeReg <= 0 then
+        regStr = "|cFFEF4444None|r"
+    elseif activeReg >= totalReg then
+        regStr = string.format("|cFFFFFFFFAll %d|r", totalReg)
+    elseif activeReg <= 3 then
+        regStr = "|cFFFFFFFF" .. table.concat(activeKeys, "/") .. "|r"
+    else
+        regStr = string.format("|cFFFFFFFF%d/%d|r", activeReg, totalReg)
+    end
+    local quickStr = (db.oneClickSignUp ~= false) and "|cFF34D399On|r" or "|cFFEF4444Off|r"
+    local toastStr = (db.showGroupTeleportToast ~= false) and "|cFF34D399On|r" or "|cFFEF4444Off|r"
+    return string.format("|cFF94A3B8Regions:|r %s |cFF475569|||r |cFF94A3B8Quick Sign-Up:|r %s |cFF475569|||r |cFF94A3B8Teleport Toast:|r %s",
+        regStr, quickStr, toastStr)
 end
 
 function DynamicGroup:GetStatusText()
@@ -7416,24 +7427,30 @@ local function CreateObsidianScrollArea(parent)
     thumb:SetBackdropColor(0.38, 0.45, 0.56, 0.85)
 
     local function RefreshThumbColor()
-        if thumb.isDragging or thumb:IsMouseOver() then
+        if thumb.isDragging or thumb.isHovered then
             local ar, ag, ab = GetSuiteAccent()
-            thumb:SetBackdropColor(ar, ag, ab, 0.95)
+            thumb:SetBackdropColor(ar, ag, ab, thumb.isDragging and 1.0 or 0.92)
         else
             thumb:SetBackdropColor(0.38, 0.45, 0.56, 0.85)
         end
     end
 
     local function UpdateThumb()
-        local maxScroll = math.max(0, (content:GetHeight() or 0) - (scrollFrame:GetHeight() or 0))
-        if maxScroll <= 1 then
+        if scrollFrame.UpdateScrollChildRect then pcall(scrollFrame.UpdateScrollChildRect, scrollFrame) end
+        local viewH = scrollFrame:GetHeight() or 0
+        local totalH = content:GetHeight() or 0
+        local maxScroll = math.max(0, totalH - viewH)
+        if viewH <= 1 or maxScroll <= 2 then
             track:Hide()
+            thumb:Hide()
             scrollFrame:SetVerticalScroll(0)
             return
         end
         track:Show()
-        local trackH = math.max(20, track:GetHeight() or 200)
-        local ratio = math.min(1, (scrollFrame:GetHeight() or 1) / math.max(1, content:GetHeight() or 1))
+        thumb:Show()
+        local rawTrackH = track:GetHeight() or 0
+        local trackH = (rawTrackH > 1) and rawTrackH or math.max(20, viewH)
+        local ratio = math.min(1, viewH / math.max(1, totalH))
         local thumbH = math.max(28, math.floor(trackH * ratio))
         thumb:SetHeight(thumbH)
 
@@ -7474,8 +7491,8 @@ local function CreateObsidianScrollArea(parent)
         end
     end)
 
-    thumb:SetScript("OnEnter", function() RefreshThumbColor() end)
-    thumb:SetScript("OnLeave", function() RefreshThumbColor() end)
+    thumb:SetScript("OnEnter", function(self) self.isHovered = true; RefreshThumbColor() end)
+    thumb:SetScript("OnLeave", function(self) self.isHovered = false; RefreshThumbColor() end)
     thumb:SetScript("OnMouseDown", function(self, button)
         if button ~= "LeftButton" then return end
         CloseActiveDropdown()
@@ -7507,6 +7524,7 @@ local function CreateObsidianScrollArea(parent)
     end)
     thumb:SetScript("OnHide", function(self)
         self.isDragging = false
+        self.isHovered = false
         self:SetScript("OnUpdate", nil)
         RefreshThumbColor()
     end)
@@ -9070,6 +9088,9 @@ local function RenderGroupEmbedded(arg1, arg2)
             EnsureDB().showGroupTeleportToast = val and true or false
             if not val then
                 DynamicGroup:HideTeleportToast()
+            end
+            if _G.DynamicSuite and type(_G.DynamicSuite.RefreshHeaderStatus) == "function" then
+                pcall(_G.DynamicSuite.RefreshHeaderStatus)
             end
         end
     )

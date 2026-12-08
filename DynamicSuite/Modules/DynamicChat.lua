@@ -10848,16 +10848,14 @@ end
 
 local function GetChatStatusText()
     local db = EnsureDB()
-    local cmdLabel = "/ww"
-    local wwStr  = db.enableTargetWhisper and "ON" or "OFF"
-    local extLoaded, extKey = DynamicChat:IsExternalChatEngineLoaded()
-    if extLoaded then
-        local extName = extKey or "External UI"
-        return string.format("* %s Whisper: %s  |  Chat Skin: Managed by %s", cmdLabel, wwStr, extName)
-    end
-    local skinStr = (db.enableSleekChatSkin ~= false) and "Smoked Glass" or "Blizzard"
-    local histStr = (db.preserveChatHistory ~= false and db.enableGPUBufferCap ~= false) and ("Saved (" .. tostring(tonumber(db.maxChatLines) or 250) .. " Lines)") or "Off"
-    return string.format("* %s Whisper: %s  |  Chat Skin: %s  |  Chat History: %s", cmdLabel, wwStr, skinStr, histStr)
+    local tagsStr = (db.shortChannelNames == true) and "|cFF34D399Compact|r" or "|cFFFFFFFFDefault|r"
+    local mentionsStr = (db.enableMentionAlerts ~= false) and "|cFF34D399On|r" or "|cFFEF4444Off|r"
+    local maxLines = math.max(50, math.floor(tonumber(db.maxChatLines) or 250))
+    local histStr = (db.preserveChatHistory ~= false and db.enableGPUBufferCap ~= false)
+        and string.format("|cFFFFFFFF%d Lines|r", maxLines)
+        or "|cFFEF4444Off|r"
+    return string.format("|cFF94A3B8Tags:|r %s |cFF475569|||r |cFF94A3B8Mentions:|r %s |cFF475569|||r |cFF94A3B8History:|r %s",
+        tagsStr, mentionsStr, histStr)
 end
 
 function DynamicChat:GetStatusText()
@@ -10944,15 +10942,21 @@ local function CreateObsidianScrollArea(parent)
     end
 
     local function UpdateThumb()
-        local maxScroll = math.max(0, (content:GetHeight() or 0) - (scrollFrame:GetHeight() or 0))
-        if maxScroll <= 1 then
+        if scrollFrame.UpdateScrollChildRect then pcall(scrollFrame.UpdateScrollChildRect, scrollFrame) end
+        local viewH = scrollFrame:GetHeight() or 0
+        local totalH = content:GetHeight() or 0
+        local maxScroll = math.max(0, totalH - viewH)
+        if viewH <= 1 or maxScroll <= 2 then
             track:Hide()
+            thumb:Hide()
             scrollFrame:SetVerticalScroll(0)
             return
         end
         track:Show()
-        local trackH = math.max(20, track:GetHeight() or 200)
-        local ratio = math.min(1, (scrollFrame:GetHeight() or 1) / math.max(1, content:GetHeight() or 1))
+        thumb:Show()
+        local rawTrackH = track:GetHeight() or 0
+        local trackH = (rawTrackH > 1) and rawTrackH or math.max(20, viewH)
+        local ratio = math.min(1, viewH / math.max(1, totalH))
         local thumbH = math.max(28, math.floor(trackH * ratio))
         thumb:SetHeight(thumbH)
 
@@ -11736,16 +11740,21 @@ local function EnsureSoundDropdownPopover()
     end
 
     local function UpdateMenuThumb()
-        local maxScroll = math.max(0, (content:GetHeight() or 0) - (sf:GetHeight() or 0))
-        if maxScroll <= 1 then
+        if sf.UpdateScrollChildRect then pcall(sf.UpdateScrollChildRect, sf) end
+        local viewH = sf:GetHeight() or 0
+        local totalH = content:GetHeight() or 0
+        local maxScroll = math.max(0, totalH - viewH)
+        if viewH <= 1 or maxScroll <= 2 then
             track:Hide()
+            thumb:Hide()
             sf:SetVerticalScroll(0)
             return
         end
         track:Show()
         thumb:Show()
-        local trackH = math.max(20, track:GetHeight() or 180)
-        local ratio = math.min(1, (sf:GetHeight() or 1) / math.max(1, content:GetHeight() or 1))
+        local rawTrackH = track:GetHeight() or 0
+        local trackH = (rawTrackH > 1) and rawTrackH or math.max(20, viewH)
+        local ratio = math.min(1, viewH / math.max(1, totalH))
         local thumbH = math.max(24, math.floor(trackH * ratio))
         thumb:SetHeight(thumbH)
 
@@ -12701,18 +12710,21 @@ do
             end
 
             m.UpdateMenuThumb = function()
-                local maxScroll = math.max(0, (sc:GetHeight() or 0) - (sf:GetHeight() or 1))
-                if maxScroll <= 1 then
+                if sf.UpdateScrollChildRect then pcall(sf.UpdateScrollChildRect, sf) end
+                local viewH = sf:GetHeight() or 0
+                local totalH = sc:GetHeight() or 0
+                local maxScroll = math.max(0, totalH - viewH)
+                if viewH <= 1 or maxScroll <= 2 then
                     track:Hide()
+                    thumb:Hide()
                     sf:SetVerticalScroll(0)
                     return
                 end
                 track:Show()
                 thumb:Show()
-                local trackH = math.max(20, track:GetHeight() or 200)
-                local viewH = math.max(1, sf:GetHeight() or 200)
-                local totalH = math.max(1, sc:GetHeight() or viewH)
-                local ratio = math.min(1, viewH / totalH)
+                local rawTrackH = track:GetHeight() or 0
+                local trackH = (rawTrackH > 1) and rawTrackH or math.max(20, viewH)
+                local ratio = math.min(1, viewH / math.max(1, totalH))
                 local thumbH = math.max(24, math.floor(trackH * ratio))
                 thumb:SetHeight(thumbH)
 
@@ -12990,6 +13002,13 @@ do
 
         m:Show()
         m.UpdateMenuThumb()
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0, function()
+                if m and m:IsShown() and m.UpdateMenuThumb then
+                    m.UpdateMenuThumb()
+                end
+            end)
+        end
         activeDropdownMenu = m
         if ownerBtn.chevron then
             ownerBtn.chevron:SetTexture(ICON_CHEVRON_UP)
@@ -14001,6 +14020,7 @@ local function RenderChatEmbedded(arg1, arg2)
             end)
         end
         chatEditHudBtn:SetPoint("TOPRIGHT", sec2_skin, "TOPRIGHT", -14, -7)
+        DynamicChat._chatEditHudBtn = chatEditHudBtn
         if sec2_skin.hdr then
             if sec2_skin.hdr.title then
                 sec2_skin.hdr.title:SetPoint("RIGHT", chatEditHudBtn, "LEFT", -10, 0)

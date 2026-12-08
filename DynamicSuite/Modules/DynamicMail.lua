@@ -2565,24 +2565,27 @@ local function EnsureSendPickerPanel()
     thumbTex:SetColorTexture(0.45, 0.52, 0.64, 0.75)
 
     local function UpdatePickerScroll()
-        local viewH = scroll:GetHeight() or 1
-        local contH = child:GetHeight() or 1
+        if scroll.UpdateScrollChildRect then pcall(scroll.UpdateScrollChildRect, scroll) end
+        local viewH = scroll:GetHeight() or 0
+        local contH = child:GetHeight() or 0
         local maxS = math.max(0, contH - viewH)
         local curS = math.max(0, math.min(maxS, scroll:GetVerticalScroll() or 0))
         local _, a = GetTheme()
-        if thumb.isDragging or thumb:IsMouseOver() then
-            thumbTex:SetColorTexture(a.r, a.g, a.b, 0.95)
+        if thumb.isDragging or thumb.isHovered then
+            thumbTex:SetColorTexture(a.r, a.g, a.b, thumb.isDragging and 1.0 or 0.92)
         else
             thumbTex:SetColorTexture(0.45, 0.52, 0.64, 0.75)
         end
-        if maxS <= 0 then
+        if viewH <= 1 or maxS <= 2 then
             track:Hide()
             thumb:Hide()
+            scroll:SetVerticalScroll(0)
             return
         end
         track:Show()
         thumb:Show()
-        local trackH = math.max(20, track:GetHeight() or 100)
+        local rawTrackH = track:GetHeight() or 0
+        local trackH = (rawTrackH > 1) and rawTrackH or math.max(20, viewH)
         local thumbH = math.max(24, math.min(trackH, math.floor(trackH * (viewH / contH))))
         thumb:SetHeight(thumbH)
         local travel = math.max(1, trackH - thumbH)
@@ -2626,8 +2629,8 @@ local function EnsureSendPickerPanel()
         scroll:SetVerticalScroll(math.max(0, math.min(maxS, (self.startScroll or 0) + (dy / travel) * maxS)))
         UpdatePickerScroll()
     end
-    thumb:SetScript("OnEnter", function() UpdatePickerScroll() end)
-    thumb:SetScript("OnLeave", function() UpdatePickerScroll() end)
+    thumb:SetScript("OnEnter", function(self) self.isHovered = true; UpdatePickerScroll() end)
+    thumb:SetScript("OnLeave", function(self) self.isHovered = false; UpdatePickerScroll() end)
     thumb:SetScript("OnMouseDown", function(self, button)
         if button ~= "LeftButton" then return end
         self.isDragging = true
@@ -2644,7 +2647,9 @@ local function EnsureSendPickerPanel()
     end)
     thumb:SetScript("OnHide", function(self)
         self.isDragging = false
+        self.isHovered = false
         self:SetScript("OnUpdate", nil)
+        UpdatePickerScroll()
     end)
 
     panel.rowPool = {}
@@ -2874,15 +2879,20 @@ end
 
 function DynamicMail:GetStatusText()
     local db = EnsureDB()
-    local sum = GetInboxSummary()
     local altsCount = 0
     for _ in pairs(db.knownChars or {}) do altsCount = altsCount + 1 end
-    if _G.MailFrame and _G.MailFrame:IsShown() then
-        return string.format("Mailbox Open: |cFFFFFFFF%d|r mails   |   Reserve: |cFFFFFFFF%d|r bag slots   |   Tracked Alts: |cFF22C55E%d|r",
-            sum.numItems, db.keepFreeBagSlots or 1, altsCount)
+    local okY, yielding = pcall(IsYieldingToExternalMailAddon)
+    local toolbarStr
+    if okY and yielding then
+        toolbarStr = "|cFFFACC15Yielding|r"
+    elseif IsModuleDisabledInSuite("DynamicMail") or db.enabled == false or db.mailboxBarEnabled == false then
+        toolbarStr = "|cFFEF4444Off|r"
+    else
+        toolbarStr = "|cFF34D399On|r"
     end
-    return string.format("Reserve: |cFFFFFFFF%d slot(s)|r   |   Alt Attach: |cFF22C55E%s|r   |   Total Looted: %s",
-        db.keepFreeBagSlots or 1, db.altClickAttach and "ON" or "OFF", FormatCopper(db.stats and db.stats.totalCopperLooted or 0))
+    local recStr = (db.deleteEmptyBlizzardNotices ~= false) and "|cFF34D399Auto|r" or "|cFFFFFFFFManual|r"
+    return string.format("|cFF94A3B8Toolbar:|r %s |cFF475569|||r |cFF94A3B8Recovery Notices:|r %s |cFF475569|||r |cFF94A3B8Alts:|r |cFFFFFFFF%d|r",
+        toolbarStr, recStr, altsCount)
 end
 
 local function CreateStyledButton(parent, label, width, height, isPrimary, onClick)
@@ -3527,20 +3537,24 @@ local function RenderMailEmbedded(parent)
     thumbTex:SetColorTexture(0.45, 0.52, 0.64, 0.75)
 
     local function UpdateScrollbar()
-        local viewH = scrollFrame:GetHeight() or 1
-        local contH = scrollContent:GetHeight() or 1
+        if scrollFrame.UpdateScrollChildRect then pcall(scrollFrame.UpdateScrollChildRect, scrollFrame) end
+        local viewH = scrollFrame:GetHeight() or 0
+        local contH = scrollContent:GetHeight() or 0
         local maxS = math.max(0, contH - viewH)
         local curS = math.max(0, math.min(maxS, scrollFrame:GetVerticalScroll() or 0))
         local _, a = GetTheme()
-        thumbTex:SetColorTexture((thumb.isDragging or thumb:IsMouseOver()) and a.r or 0.45, (thumb.isDragging or thumb:IsMouseOver()) and a.g or 0.52, (thumb.isDragging or thumb:IsMouseOver()) and a.b or 0.64, (thumb.isDragging or thumb:IsMouseOver()) and 0.95 or 0.75)
-        if maxS <= 0 then
+        local isLit = (thumb.isDragging or thumb.isHovered) and true or false
+        thumbTex:SetColorTexture(isLit and a.r or 0.45, isLit and a.g or 0.52, isLit and a.b or 0.64, thumb.isDragging and 1.0 or (isLit and 0.92 or 0.75))
+        if viewH <= 1 or maxS <= 2 then
             track:Hide()
             thumb:Hide()
+            scrollFrame:SetVerticalScroll(0)
             return
         end
         track:Show()
         thumb:Show()
-        local trackH = math.max(20, track:GetHeight() or 200)
+        local rawTrackH = track:GetHeight() or 0
+        local trackH = (rawTrackH > 1) and rawTrackH or math.max(20, viewH)
         local thumbH = math.max(28, math.min(trackH, math.floor(trackH * (viewH / contH))))
         thumb:SetHeight(thumbH)
         local travel = math.max(1, trackH - thumbH)
@@ -3573,8 +3587,8 @@ local function RenderMailEmbedded(parent)
         scrollFrame:SetVerticalScroll(math.max(0, math.min(maxS, (self.startScroll or 0) + (((self.startY or cy) - cy) / travel) * maxS)))
         UpdateScrollbar()
     end
-    thumb:SetScript("OnEnter", UpdateScrollbar)
-    thumb:SetScript("OnLeave", UpdateScrollbar)
+    thumb:SetScript("OnEnter", function(self) self.isHovered = true; UpdateScrollbar() end)
+    thumb:SetScript("OnLeave", function(self) self.isHovered = false; UpdateScrollbar() end)
     thumb:SetScript("OnMouseDown", function(self, btn)
         if btn ~= "LeftButton" then return end
         self.isDragging = true
@@ -3585,7 +3599,7 @@ local function RenderMailEmbedded(parent)
         self:SetScript("OnUpdate", OnThumbUpdate)
     end)
     thumb:SetScript("OnMouseUp", function(self) self.isDragging = false; self:SetScript("OnUpdate", nil); UpdateScrollbar() end)
-    thumb:SetScript("OnHide", function(self) self.isDragging = false; self:SetScript("OnUpdate", nil) end)
+    thumb:SetScript("OnHide", function(self) self.isDragging = false; self.isHovered = false; self:SetScript("OnUpdate", nil); thumbTex:SetColorTexture(0.45, 0.52, 0.64, 0.75) end)
     scrollFrame:SetScript("OnSizeChanged", function(_, w)
         if w and w > 80 then scrollContent:SetWidth(w) end
         UpdateScrollbar()
@@ -3754,7 +3768,7 @@ local function RenderMailEmbedded(parent)
             local _, dy8b = CreateSegmentedSwitchCard(sec2, sy2, "Clear Empty Blizzard Recovery Notices",
                 "Allow Clear Empty and Open All to remove empty zero-gold, zero-item Blizzard, Postmaster, and Lost Currency notices even while unread, without touching unread player letters or general lore mail.",
                 function() return db.deleteEmptyBlizzardNotices ~= false end,
-                function(v) db.deleteEmptyBlizzardNotices = v end, false, nil, 76)
+                function(v) db.deleteEmptyBlizzardNotices = v; RefreshHostTelemetry() end, false, nil, 76)
             sy2 = sy2 + dy8b
 
             local _, dy9 = CreateSegmentedSwitchCard(sec2, sy2, "Shift-Click Inbox Row to Quick-Loot",

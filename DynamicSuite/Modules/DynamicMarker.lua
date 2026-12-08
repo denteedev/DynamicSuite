@@ -2130,6 +2130,8 @@ function DM:CreateDropdown(parent, width, options, getter, setter, onBeforeOpen)
             sbThumb.bg:SetAllPoints(sbThumb)
             sbThumb.bg:SetColorTexture(0.45, 0.52, 0.64, 0.68)
             activeDropdownMenu.sbThumb = sbThumb
+            sbTrack:Hide()
+            sbThumb:Hide()
 
             local borderOverlay = CreateFrame("Frame", nil, activeDropdownMenu, "BackdropTemplate")
             borderOverlay:SetAllPoints(activeDropdownMenu)
@@ -2138,16 +2140,29 @@ function DM:CreateDropdown(parent, width, options, getter, setter, onBeforeOpen)
 
             local function RefreshMenuThumbColor()
                 local r2, g2, b2 = DM:GetAccentColor()
-                if sbThumb.isDragging or (sbThumb.IsMouseOver and sbThumb:IsMouseOver()) then
-                    sbThumb.bg:SetColorTexture(r2, g2, b2, sbThumb.isDragging and 1.0 or 0.95)
+                if sbThumb.isDragging or sbThumb.isHovered then
+                    sbThumb.bg:SetColorTexture(r2, g2, b2, sbThumb.isDragging and 1.0 or 0.92)
                 else
                     sbThumb.bg:SetColorTexture(0.45, 0.52, 0.64, 0.68)
                 end
             end
 
             local function UpdateMenuThumb()
-                local maxScroll = math.max(0, (sc:GetHeight() or 0) - (sf:GetHeight() or 0))
-                if maxScroll <= 1 then
+                if sf.UpdateScrollChildRect then
+                    pcall(sf.UpdateScrollChildRect, sf)
+                end
+                if activeDropdownMenu._hasScroll == false then
+                    sbTrack:Hide()
+                    sbThumb:Hide()
+                    sf:SetVerticalScroll(0)
+                    return
+                end
+                local rawViewH = sf:GetHeight() or 0
+                local viewH = (rawViewH > 1) and rawViewH or (activeDropdownMenu._expectedViewH or 0)
+                local rawTotalH = sc:GetHeight() or 0
+                local totalH = (rawTotalH > 1) and rawTotalH or (activeDropdownMenu._expectedTotalH or 0)
+                local maxScroll = math.max(0, totalH - viewH)
+                if viewH <= 1 or maxScroll <= 2 then
                     sbTrack:Hide()
                     sbThumb:Hide()
                     sf:SetVerticalScroll(0)
@@ -2155,8 +2170,9 @@ function DM:CreateDropdown(parent, width, options, getter, setter, onBeforeOpen)
                 end
                 sbTrack:Show()
                 sbThumb:Show()
-                local trackH = math.max(20, sbTrack:GetHeight() or 180)
-                local ratio = math.min(1, (sf:GetHeight() or 1) / math.max(1, sc:GetHeight() or 1))
+                local rawTrackH = sbTrack:GetHeight() or 0
+                local trackH = (rawTrackH > 1) and rawTrackH or math.max(20, viewH)
+                local ratio = math.min(1, viewH / math.max(1, totalH))
                 local thumbH = math.max(24, math.floor(trackH * ratio))
                 sbThumb:SetSize(4, thumbH)
                 local cur = math.min(maxScroll, math.max(0, sf:GetVerticalScroll() or 0))
@@ -2167,9 +2183,17 @@ function DM:CreateDropdown(parent, width, options, getter, setter, onBeforeOpen)
             end
             activeDropdownMenu.UpdateMenuThumb = UpdateMenuThumb
 
+            sf:SetScript("OnShow", UpdateMenuThumb)
+            sf:SetScript("OnSizeChanged", UpdateMenuThumb)
             sf:SetScript("OnMouseWheel", function(sFrame, delta)
-                local maxScroll = math.max(0, sc:GetHeight() - sFrame:GetHeight())
-                local nextVal = math.max(0, math.min(maxScroll, sFrame:GetVerticalScroll() - (delta * 26)))
+                if activeDropdownMenu._hasScroll == false then return end
+                local rawViewH = sFrame:GetHeight() or 0
+                local viewH = (rawViewH > 1) and rawViewH or (activeDropdownMenu._expectedViewH or 0)
+                local rawTotalH = sc:GetHeight() or 0
+                local totalH = (rawTotalH > 1) and rawTotalH or (activeDropdownMenu._expectedTotalH or 0)
+                local maxScroll = math.max(0, totalH - viewH)
+                if maxScroll <= 2 then return end
+                local nextVal = math.max(0, math.min(maxScroll, (sFrame:GetVerticalScroll() or 0) - (delta * 26)))
                 sFrame:SetVerticalScroll(nextVal)
                 UpdateMenuThumb()
             end)
@@ -2192,8 +2216,8 @@ function DM:CreateDropdown(parent, width, options, getter, setter, onBeforeOpen)
                 end
             end)
 
-            sbThumb:SetScript("OnEnter", function() RefreshMenuThumbColor() end)
-            sbThumb:SetScript("OnLeave", function() RefreshMenuThumbColor() end)
+            sbThumb:SetScript("OnEnter", function(s) s.isHovered = true; RefreshMenuThumbColor() end)
+            sbThumb:SetScript("OnLeave", function(s) s.isHovered = false; RefreshMenuThumbColor() end)
             sbThumb:SetScript("OnMouseDown", function(selfThumb, button)
                 if button ~= "LeftButton" then return end
                 selfThumb.isDragging = true
@@ -2222,6 +2246,7 @@ function DM:CreateDropdown(parent, width, options, getter, setter, onBeforeOpen)
             end)
             sbThumb:SetScript("OnHide", function(selfThumb)
                 selfThumb.isDragging = false
+                selfThumb.isHovered = false
                 selfThumb:SetScript("OnUpdate", nil)
                 RefreshMenuThumbColor()
             end)
@@ -2423,9 +2448,12 @@ function DM:CreateDropdown(parent, width, options, getter, setter, onBeforeOpen)
 
             local totalH = math.max(26, yOff)
             local viewH = math.min(totalH, maxVisibleH)
-            local hasScroll = (totalH > viewH + 1)
+            local hasScroll = (totalH > viewH + 2)
             local menuWidth = math.max(s:GetWidth(), math.ceil(maxOptionWidth + 52), 250)
             local menuHeight = searchAreaH + viewH + 6
+            activeDropdownMenu._expectedTotalH = totalH
+            activeDropdownMenu._expectedViewH = viewH
+            activeDropdownMenu._hasScroll = hasScroll
             activeDropdownMenu:SetSize(menuWidth, menuHeight)
 
             local topScrollOffset = 3 + searchAreaH
@@ -2438,7 +2466,10 @@ function DM:CreateDropdown(parent, width, options, getter, setter, onBeforeOpen)
             activeDropdownMenu.sbTrack:ClearAllPoints()
             activeDropdownMenu.sbTrack:SetPoint("TOPRIGHT", activeDropdownMenu, "TOPRIGHT", -3, -topScrollOffset)
             activeDropdownMenu.sbTrack:SetPoint("BOTTOMRIGHT", activeDropdownMenu, "BOTTOMRIGHT", -3, 3)
-            if activeDropdownMenu.UpdateMenuThumb then
+            if not hasScroll then
+                activeDropdownMenu.sbTrack:Hide()
+                activeDropdownMenu.sbThumb:Hide()
+            elseif activeDropdownMenu.UpdateMenuThumb then
                 activeDropdownMenu.UpdateMenuThumb()
             end
         end
@@ -2466,6 +2497,16 @@ function DM:CreateDropdown(parent, width, options, getter, setter, onBeforeOpen)
         activeDropdownMenu:ClearAllPoints()
         activeDropdownMenu:SetPoint("TOPRIGHT", s, "BOTTOMRIGHT", 0, -2)
         activeDropdownMenu:Show()
+        if activeDropdownMenu.UpdateMenuThumb then
+            activeDropdownMenu.UpdateMenuThumb()
+        end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0, function()
+                if activeDropdownMenu and activeDropdownMenu:IsShown() and activeDropdownMenu.UpdateMenuThumb then
+                    activeDropdownMenu.UpdateMenuThumb()
+                end
+            end)
+        end
     end)
 
     dd:RefreshValue()
@@ -3054,6 +3095,20 @@ function DM:CreateSliderControl(parent, minVal, maxVal, stepVal, getter, setter,
     local updating = false
     local isDragging = false
     local lastCommittedValue = nil
+    local pendingDragValue = nil
+
+    local function CommitPendingDrag()
+        if holder.commitOnRelease and pendingDragValue ~= nil then
+            local valToCommit = pendingDragValue
+            pendingDragValue = nil
+            if valToCommit ~= lastCommittedValue then
+                lastCommittedValue = valToCommit
+                setter(valToCommit)
+            end
+        else
+            pendingDragValue = nil
+        end
+    end
 
     local function SnapValue(v)
         v = math.max(minVal, math.min(maxVal, v))
@@ -3086,7 +3141,9 @@ function DM:CreateSliderControl(parent, minVal, maxVal, stepVal, getter, setter,
         local fStr = formatFn and formatFn(stepped) or string.format("%d%%", math.floor(stepped * 100 + 0.5))
         valText:SetText(fStr)
         UpdateFillAndThumb(value)
-        if stepped ~= lastCommittedValue then
+        if isDragging and holder.commitOnRelease then
+            pendingDragValue = stepped
+        elseif stepped ~= lastCommittedValue then
             lastCommittedValue = stepped
             setter(stepped)
         end
@@ -3127,6 +3184,7 @@ function DM:CreateSliderControl(parent, minVal, maxVal, stepVal, getter, setter,
         if isDragging and IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
             isDragging = false
             slider:SetScript("OnUpdate", nil)
+            CommitPendingDrag()
             EndHolderPeek()
             holder:RefreshValue()
             return
@@ -3143,6 +3201,7 @@ function DM:CreateSliderControl(parent, minVal, maxVal, stepVal, getter, setter,
     slider:SetScript("OnMouseDown", function(self, button)
         if button == "LeftButton" then
             isDragging = true
+            pendingDragValue = nil
             BeginHolderPeek()
             UpdateSliderFromCursor()
             self:SetScript("OnUpdate", UpdateSliderFromCursor)
@@ -3151,11 +3210,13 @@ function DM:CreateSliderControl(parent, minVal, maxVal, stepVal, getter, setter,
     slider:SetScript("OnMouseUp", function(self)
         isDragging = false
         self:SetScript("OnUpdate", nil)
+        CommitPendingDrag()
         EndHolderPeek()
         holder:RefreshValue()
     end)
     slider:SetScript("OnHide", function(self)
         isDragging = false
+        pendingDragValue = nil
         self:SetScript("OnUpdate", nil)
         EndHolderPeek()
     end)
@@ -3242,8 +3303,8 @@ function DM:CreateObsidianScrollPage(parent, topAnchor, contentHeight)
 
     local function RefreshPageThumbColor()
         local ar, ag, ab = DM:GetAccentColor()
-        if thumb.isDragging or (thumb.IsMouseOver and thumb:IsMouseOver()) then
-            thumb.bg:SetColorTexture(ar, ag, ab, thumb.isDragging and 1.0 or 0.95)
+        if thumb.isDragging or thumb.isHovered then
+            thumb.bg:SetColorTexture(ar, ag, ab, thumb.isDragging and 1.0 or 0.92)
         else
             thumb.bg:SetColorTexture(0.45, 0.52, 0.64, 0.68)
         end
@@ -3279,10 +3340,12 @@ function DM:CreateObsidianScrollPage(parent, topAnchor, contentHeight)
 
         if maxScroll > 2 and viewH > 40 then
             track:Show()
+            thumb:Show()
             local cur = math.min(maxScroll, math.max(0, sf:GetVerticalScroll() or 0))
             sf:SetVerticalScroll(cur)
 
-            local trackH = track:GetHeight() or viewH
+            local rawTrackH = track:GetHeight() or 0
+            local trackH = (rawTrackH > 1) and rawTrackH or viewH
             local thumbH = math.max(28, math.floor(trackH * (viewH / totalH)))
             thumb:SetHeight(thumbH)
             local travel = math.max(1, trackH - thumbH)
@@ -3292,6 +3355,7 @@ function DM:CreateObsidianScrollPage(parent, topAnchor, contentHeight)
             RefreshPageThumbColor()
         else
             track:Hide()
+            thumb:Hide()
             sf:SetVerticalScroll(0)
         end
     end
@@ -3327,8 +3391,8 @@ function DM:CreateObsidianScrollPage(parent, topAnchor, contentHeight)
         end
     end)
 
-    thumb:SetScript("OnEnter", function() RefreshPageThumbColor() end)
-    thumb:SetScript("OnLeave", function() RefreshPageThumbColor() end)
+    thumb:SetScript("OnEnter", function(s) s.isHovered = true; RefreshPageThumbColor() end)
+    thumb:SetScript("OnLeave", function(s) s.isHovered = false; RefreshPageThumbColor() end)
     thumb:SetScript("OnMouseDown", function(s, btn)
         if btn ~= "LeftButton" then return end
         DM:CloseDropdownMenu()
@@ -3367,6 +3431,7 @@ function DM:CreateObsidianScrollPage(parent, topAnchor, contentHeight)
     end)
     thumb:SetScript("OnHide", function(s)
         s.isDragging = false
+        s.isHovered = false
         s:SetScript("OnUpdate", nil)
         RefreshPageThumbColor()
     end)
@@ -4626,18 +4691,32 @@ function DM:FormatKeyShort(keyStr)
 end
 
 function DM:GetStatusText(isCompact)
-    if not self.db then return "|cFF22C55E*|r DynamicMarker Ready" end
-    local iconInfo = RAID_ICONS[self.db.focusIcon or 8] or RAID_ICONS[8]
-    local cyc = self:FormatKeyShort((self.db.flareCycleKey ~= nil) and self.db.flareCycleKey or "")
-    local clr = self:FormatKeyShort((self.db.flareClearKey ~= nil) and self.db.flareClearKey or "")
-    if isCompact then
-        local chatShort = (self.db.chatAnnounce == "MUTED") and "Off" or "On"
-        return string.format("|cFF22C55E*|r %s %s | Flares: %s/%s | Chat: %s",
-            iconInfo.emoji, iconInfo.name, cyc, clr, chatShort)
+    local function SafeText(val, fb)
+        if val == nil then return fb end
+        if type(issecretvalue) == "function" then
+            local okS, sec = pcall(issecretvalue, val)
+            if okS and sec then return fb end
+        end
+        if type(canaccessvalue) == "function" then
+            local okA, acc = pcall(canaccessvalue, val)
+            if okA and not acc then return fb end
+        end
+        local okT, s = pcall(tostring, val)
+        return (okT and type(s) == "string" and s ~= "") and s or fb
     end
-    local chatState = (self.db.chatAnnounce == "MUTED") and "Off" or "Enabled"
-    return string.format("|cFF22C55E*|r Focus Icon: %s %s | World Flares: %s Cycle - %s Clear | Chat: %s",
-        iconInfo.emoji, iconInfo.name, cyc, clr, chatState)
+    if not self.db then
+        return "|cFF94A3B8Focus:|r |cFFFFFFFFSkull|r |cFF475569|||r |cFF94A3B8Flares:|r |cFFFFFFFFUnbound/Unbound|r |cFF475569|||r |cFF94A3B8Chat:|r |cFF34D399On|r"
+    end
+    local iconInfo = RAID_ICONS[self.db.focusIcon or 8] or RAID_ICONS[8]
+    local iconTex = SafeText(iconInfo and iconInfo.emoji, "")
+    local iconName = SafeText(iconInfo and iconInfo.name, "Skull")
+    local cyc = SafeText(self:FormatKeyShort((self.db.flareCycleKey ~= nil) and self.db.flareCycleKey or ""), "Unbound")
+    local clr = SafeText(self:FormatKeyShort((self.db.flareClearKey ~= nil) and self.db.flareClearKey or ""), "Unbound")
+    local chatOn = (self.db.chatAnnounce ~= "MUTED")
+    local chatStr = chatOn and "|cFF34D399On|r" or "|cFFEF4444Off|r"
+    local focusVal = (iconTex ~= "") and (iconTex .. " |cFFFFFFFF" .. iconName .. "|r") or ("|cFFFFFFFF" .. iconName .. "|r")
+    return string.format("|cFF94A3B8Focus:|r %s |cFF475569|||r |cFF94A3B8Flares:|r |cFFFFFFFF%s/%s|r |cFF475569|||r |cFF94A3B8Chat:|r %s",
+        focusVal, cyc, clr, chatStr)
 end
 
 function DM:GetSubTab2Title()
@@ -7343,18 +7422,27 @@ function DM:EnsureEditModeInspector()
             DM:SetEditMode(false)
         end)
 
-        local backBtn = DM:CreateButton(mHdr, "Back to Suite", 84, 22, function()
+        local backBtn = DM:CreateButton(mHdr, "Back to Settings", 98, 22, function()
+            local returnKey = ResolveHUDKeyAliases(DM.selectedHUDKey or "TargetBar")
             DM:SetEditMode(false)
             local sf = DM:EnsureStandaloneShell()
             if sf and sf.Show then
                 sf:Show()
                 if sf.Raise then sf:Raise() end
             end
+            local tabIdx = (returnKey == "FlareBar") and 2 or 1
+            if DM.SelectSubTab then
+                DM:SelectSubTab(tabIdx, false)
+            end
+            local targetSec = (returnKey == "FlareBar") and DM._p2HudSection or DM._p1HudSection
+            if targetSec and DM.PulseHighlightCard then
+                DM:PulseHighlightCard(targetSec)
+            end
         end, true)
-        TightenLabel(backBtn, 3, 84)
+        TightenLabel(backBtn, 3, 98)
         backBtn:SetPoint("RIGHT", closeBtn, "LEFT", -4, 0)
-        backBtn.tooltipTitle = "Return to DynamicMarker"
-        backBtn.tooltipText = "Exits HUD Edit Mode and reopens the main DynamicMarker window."
+        backBtn.tooltipTitle = "Return to Focus Icons settings"
+        backBtn.tooltipText = "Exits HUD Edit Mode, opens this HUD's settings section, and highlights it."
         insp.backBtn = backBtn
 
         local resetConfirmPending = false
@@ -8034,8 +8122,12 @@ function DM:RefreshEditModeInspector()
     if insp.mLogo then
         self:ApplyBackdrop(insp.mLogo, COLORS.BgVoid, { r = ar, g = ag, b = ab, a = 0.85 }, 1)
     end
-    if insp.backBtn and insp.backBtn.RefreshStyle then
-        insp.backBtn:RefreshStyle(false)
+    if insp.backBtn then
+        if insp.backBtn.RefreshStyle then
+            insp.backBtn:RefreshStyle(false)
+        end
+        insp.backBtn.tooltipTitle = (key == "FlareBar") and "Return to World Flares settings" or "Return to Focus Icons settings"
+        insp.backBtn.tooltipText = "Exits HUD Edit Mode, opens this HUD's settings section, and highlights it."
     end
 
     local isShown = self:IsBarNormallyShown(key)
@@ -8238,6 +8330,9 @@ end
 
 function DM:SetEditMode(enabled, opts)
     self:CloseDropdownMenu()
+    if enabled and self.HideTopBarPreview then
+        self:HideTopBarPreview()
+    end
     local inCombat = (InCombatLockdown and InCombatLockdown()) or (opts and opts.fromCombat == true)
     if enabled and inCombat then
         print("|cFF38BDF8DynamicMarker|r: HUD Edit Mode cannot be activated during combat.")
@@ -8677,7 +8772,12 @@ function DM:BuildWorkspace(parentContainer)
             ws.ScheduleActivePageReflow()
         end
     end)
-    ws:SetScript("OnHide", function() self:CloseDropdownMenu(); self:RefreshTargetBar(); self:RefreshFlareBar() end)
+    ws:SetScript("OnHide", function()
+        self:CloseDropdownMenu()
+        if self.HideTopBarPreview then self:HideTopBarPreview() end
+        self:RefreshTargetBar()
+        self:RefreshFlareBar()
+    end)
     self.workspaceFrame = ws
     self.refreshables = {}
     self.hudEditToggleButtons = {}
@@ -8777,6 +8877,13 @@ function DM:BuildWorkspace(parentContainer)
     local function SelectSubTab(idx)
         idx = (idx == 2 or idx == 3) and idx or 1
         self:CloseDropdownMenu()
+        if self.HideTopBarPreview then
+            if (self.db and self.db.activeSubTab ~= idx)
+                or (idx ~= 1 and self._topPreviewKind == "TARGET")
+                or (idx ~= 2 and self._topPreviewKind == "FLARE") then
+                self:HideTopBarPreview()
+            end
+        end
         self.db.activeSubTab = idx
         local ar, ag, ab = self:GetAccentColor()
         for i, tBtn in ipairs(ws.subTabBtns) do
@@ -8906,12 +9013,14 @@ function DM:BuildWorkspace(parentContainer)
     local p1Sec2 = self:CreateSectionBox(p1, nil, 356)
     p1Sec2:SetPoint("TOPLEFT", p1Sec1, "BOTTOMLEFT", 0, -14)
     p1Sec2:SetPoint("TOPRIGHT", p1Sec1, "BOTTOMRIGHT", 0, -14)
+    self._p1HudSection = p1Sec2
     local p1Hdr2 = self:CreateSectionHeader(p1Sec2, -10, "ON-SCREEN FOCUS ICON BAR HUD", "Choose when the Focus Icon bar appears by zone or group, plus size and look.")
     local p1HudBtn = self:CreateEditHudButton(p1Hdr2, function()
         self:ToggleHudEditMode("TargetBar")
     end)
     if self.isEditMode and p1HudBtn.SetLabel then p1HudBtn:SetLabel("Lock HUD") end
     p1HudBtn:SetPoint("RIGHT", p1Hdr2, "RIGHT", 0, 2)
+    self._p1HudBtn = p1HudBtn
 
     local p1PrevBtn = self:CreateButton(p1Hdr2, "Preview Bar Above Window", 168, 22, function()
         DM:ToggleTopBarPreview("TARGET")
@@ -9142,57 +9251,78 @@ function DM:BuildWorkspace(parentContainer)
     slTargetAlpha:SetPoint("RIGHT", r6, "RIGHT", -14, 0)
     r6:BindControl(slTargetAlpha)
 
-    local r4SubZones = self:CreateSpaciousRow(r4, -314, 54,
+    local r4SubZones = self:CreateSpaciousRow(r4, -314, 92,
         "Auto-Hide Focus Icons by Zone",
         "Keep Focus Icons shown only in ticked places (Raids unticked keeps boss screens clean).", true)
     local zoneChecks = {}
+    local ReflowZoneChecks
     do
         local zoneDefs = {
-            { key = "DELVES",     label = "Delves" },
-            { key = "PVP",        label = "PvP" },
-            { key = "RAIDS",      label = "Raids" },
-            { key = "DUNGEONS",   label = "Dungeons" },
-            { key = "OPEN_WORLD", label = "Open World" },
+            { key = "OPEN_WORLD", label = "Open World", w = 104 },
+            { key = "DUNGEONS",   label = "Dungeons",   w = 92 },
+            { key = "RAIDS",      label = "Raids",      w = 72 },
+            { key = "PVP",        label = "PvP",        w = 62 },
+            { key = "DELVES",     label = "Delves",     w = 76 },
         }
         if r4SubZones.Title then
             r4SubZones.Title:ClearAllPoints()
-            r4SubZones.Title:SetPoint("TOPLEFT", r4SubZones, "TOPLEFT", 28, -9)
-            r4SubZones.Title:SetPoint("RIGHT", r4SubZones, "RIGHT", -358, 0)
+            r4SubZones.Title:SetPoint("TOPLEFT", r4SubZones, "TOPLEFT", 22, -9)
+            r4SubZones.Title:SetPoint("RIGHT", r4SubZones, "RIGHT", -14, 0)
+            r4SubZones.Title:SetWordWrap(false)
         end
         if r4SubZones.Desc then
             r4SubZones.Desc:ClearAllPoints()
-            r4SubZones.Desc:SetPoint("TOPLEFT", r4SubZones.Title, "BOTTOMLEFT", 0, -2)
-            r4SubZones.Desc:SetPoint("RIGHT", r4SubZones, "RIGHT", -358, 0)
+            r4SubZones.Desc:SetPoint("TOPLEFT", r4SubZones.Title, "BOTTOMLEFT", 0, -3)
+            r4SubZones.Desc:SetPoint("RIGHT", r4SubZones, "RIGHT", -14, 0)
+            r4SubZones.Desc:SetWordWrap(true)
+            if r4SubZones.Desc.SetMaxLines then r4SubZones.Desc:SetMaxLines(2) end
         end
-        local anchorPrev = nil
+        ReflowZoneChecks = function()
+            local rowW = r4SubZones:GetWidth() or 540
+            if rowW < 240 then rowW = 540 end
+            local leftPad = 22
+            local rightPad = 14
+            local gap = 6
+            local avail = math.max(360, rowW - leftPad - rightPad - (gap * (#zoneChecks - 1)))
+            local sumW = 0
+            for _, zDef in ipairs(zoneDefs) do sumW = sumW + zDef.w end
+            local zx = leftPad
+            for i, zb in ipairs(zoneChecks) do
+                zb:ClearAllPoints()
+                zb:SetHeight(26)
+                if i == #zoneChecks then
+                    local lastW = math.max(60, rowW - rightPad - zx)
+                    zb:SetWidth(lastW)
+                    zb:SetPoint("BOTTOMLEFT", r4SubZones, "BOTTOMLEFT", zx, 10)
+                    zb:SetPoint("BOTTOMRIGHT", r4SubZones, "BOTTOMRIGHT", -rightPad, 10)
+                else
+                    local bw = math.max(54, math.floor((avail * zoneDefs[i].w) / sumW))
+                    zb:SetWidth(bw)
+                    zb:SetPoint("BOTTOMLEFT", r4SubZones, "BOTTOMLEFT", zx, 10)
+                    zx = zx + bw + gap
+                end
+            end
+        end
         for i, zDef in ipairs(zoneDefs) do
             local zb = CreateFrame("Button", nil, r4SubZones, "BackdropTemplate")
-            zb:SetHeight(24)
-            local lbl = zb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-            self:StyleFont(lbl, 10.5, "", COLORS.TextPrimary)
-            lbl:SetText(zDef.label)
-            local lw = (lbl.GetUnboundedStringWidth and lbl:GetUnboundedStringWidth()) or (#zDef.label * 6.5)
-            local bw = math.max(54, math.ceil(lw + 26))
-            zb:SetWidth(bw)
-            if i == 1 then
-                zb:SetPoint("RIGHT", r4SubZones, "RIGHT", -14, 0)
-            else
-                zb:SetPoint("RIGHT", anchorPrev, "LEFT", -4, 0)
-            end
-            anchorPrev = zb
+            zb:SetSize(zDef.w, 26)
             zb.zoneKey = zDef.key
             local box = CreateFrame("Frame", nil, zb, "BackdropTemplate")
             box:SetSize(12, 12)
-            box:SetPoint("LEFT", zb, "LEFT", 6, 0)
+            box:SetPoint("LEFT", zb, "LEFT", 7, 0)
             local pip = box:CreateTexture(nil, "OVERLAY")
             pip:SetSize(6, 6)
             pip:SetPoint("CENTER", box, "CENTER", 0, 0)
             zb.box = box
             zb.pip = pip
+            local lbl = zb:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+            self:StyleFont(lbl, 10.5, "", COLORS.TextPrimary)
+            lbl:SetText(zDef.label)
             lbl:ClearAllPoints()
             lbl:SetPoint("LEFT", box, "RIGHT", 5, 0)
             lbl:SetPoint("RIGHT", zb, "RIGHT", -5, 0)
             lbl:SetJustifyH("LEFT")
+            lbl:SetWordWrap(false)
             zb.lbl = lbl
             zb:SetScript("OnClick", function()
                 self.db.targetBarZones = type(self.db.targetBarZones) == "table" and self.db.targetBarZones or { OPEN_WORLD = true, DUNGEONS = true, RAIDS = false, PVP = true, DELVES = true }
@@ -9230,7 +9360,14 @@ function DM:BuildWorkspace(parentContainer)
             end
             zoneChecks[i] = zb
         end
-        r4SubZones:BindControl(zoneChecks[1])
+        r4SubZones.zoneChecks = zoneChecks
+        r4SubZones.ReflowZoneChecks = ReflowZoneChecks
+        r4SubZones:SetScript("OnSizeChanged", ReflowZoneChecks)
+        ReflowZoneChecks()
+        self.r4SubZones = r4SubZones
+        self.r4FocusBarRow = r4
+        self.p1Sec2 = p1Sec2
+        ws.r4SubZones = r4SubZones
     end
 
     table.insert(self.refreshables, function()
@@ -9257,6 +9394,7 @@ function DM:BuildWorkspace(parentContainer)
         pillsTargetBorder:RefreshValue()
         slTargetScale:RefreshValue()
         slTargetAlpha:RefreshValue()
+        if ReflowZoneChecks then ReflowZoneChecks() end
         for _, zb in ipairs(zoneChecks) do
             if zb.RefreshState then zb:RefreshState() end
         end
@@ -9292,7 +9430,7 @@ function DM:BuildWorkspace(parentContainer)
             sr:SetShown(showTargetDrawer)
             if showTargetDrawer then
                 sr:SetVerticalOffset(yCursor)
-                yCursor = yCursor - 58
+                yCursor = yCursor - ((sr:GetHeight() or 54) + 4)
             end
             if sr.SubAccentBar then sr.SubAccentBar:SetColorTexture(ar, ag, ab, 0.85) end
             if sr.SubPip then sr.SubPip:SetColorTexture(ar, ag, ab, 0.95) end
@@ -9302,7 +9440,7 @@ function DM:BuildWorkspace(parentContainer)
 
         local r4H = 58
         if showTargetDrawer then
-            r4H = 376
+            r4H = math.abs(yCursor) + 4
         elseif targetBarOn then
             r4H = 84
         end
@@ -9357,12 +9495,14 @@ function DM:BuildWorkspace(parentContainer)
     local p2Sec2 = self:CreateSectionBox(p2, nil, 356)
     p2Sec2:SetPoint("TOPLEFT", p2Sec1, "BOTTOMLEFT", 0, -14)
     p2Sec2:SetPoint("TOPRIGHT", p2Sec1, "BOTTOMRIGHT", 0, -14)
+    self._p2HudSection = p2Sec2
     local p2Hdr2 = self:CreateSectionHeader(p2Sec2, -10, "ON-SCREEN WORLD FLARE BAR HUD", "Visibility, layout, border, scale, and opacity for the World Flare Bar.")
     local p2HudBtn = self:CreateEditHudButton(p2Hdr2, function()
         self:ToggleHudEditMode("FlareBar")
     end)
     if self.isEditMode and p2HudBtn.SetLabel then p2HudBtn:SetLabel("Lock HUD") end
     p2HudBtn:SetPoint("RIGHT", p2Hdr2, "RIGHT", 0, 2)
+    self._p2HudBtn = p2HudBtn
 
     local p2PrevBtn = self:CreateButton(p2Hdr2, "Preview Flares Above Window", 180, 22, function()
         DM:ToggleTopBarPreview("FLARE")
@@ -11016,9 +11156,11 @@ function DM:ShowStudioModal(mode)
                 if self.db then self.db.standaloneWindowScale = val end
                 if self.shellFrame then self.shellFrame:SetScale(val) end
             end)
+        winScaleSl.commitOnRelease = true
         winScaleSl:SetWidth(220)
         winScaleSl:SetPoint("TOPLEFT", scaleLblM, "BOTTOMLEFT", 0, -4)
         winScaleSl:SetFrameLevel(303)
+        m._standaloneWindowScaleSlider = winScaleSl
         table.insert(m.Body._modeWidgets, winScaleSl)
 
         local studioResetBtn
@@ -11109,7 +11251,7 @@ function DM:ShowStudioModal(mode)
 
         local pScroll = CreateFrame("ScrollFrame", nil, m.Body)
         pScroll:SetPoint("TOPLEFT", m.Body, "TOPLEFT", 0, 0)
-        pScroll:SetPoint("BOTTOMRIGHT", m.Body, "BOTTOMRIGHT", -10, 0)
+        pScroll:SetPoint("BOTTOMRIGHT", m.Body, "BOTTOMRIGHT", -12, 0)
         if pScroll.SetClipsChildren then pScroll:SetClipsChildren(true) end
         pScroll:EnableMouseWheel(true)
         table.insert(m.Body._modeWidgets, pScroll)
@@ -11117,11 +11259,125 @@ function DM:ShowStudioModal(mode)
         local pChild = CreateFrame("Frame", nil, pScroll)
         pChild:SetSize(512, 620)
         pScroll:SetScrollChild(pChild)
-        pScroll:SetScript("OnMouseWheel", function(s, delta)
-            local maxS = math.max(0, (pChild:GetHeight() or 620) - (s:GetHeight() or 380))
-            local cur = s:GetVerticalScroll() or 0
-            s:SetVerticalScroll(math.max(0, math.min(maxS, cur - (delta * 36))))
+
+        local pTrack = CreateFrame("Frame", nil, m.Body)
+        pTrack:SetWidth(4)
+        pTrack:SetPoint("TOPRIGHT", m.Body, "TOPRIGHT", -2, -2)
+        pTrack:SetPoint("BOTTOMRIGHT", m.Body, "BOTTOMRIGHT", -2, 2)
+        pTrack:EnableMouse(true)
+        pTrack:EnableMouseWheel(true)
+        if pTrack.SetHitRectInsets then pTrack:SetHitRectInsets(-5, -5, 0, 0) end
+        pTrack.bg = pTrack:CreateTexture(nil, "BACKGROUND")
+        pTrack.bg:SetAllPoints()
+        pTrack.bg:SetColorTexture(0.035, 0.039, 0.051, 0.90)
+        table.insert(m.Body._modeWidgets, pTrack)
+
+        local pThumb = CreateFrame("Button", nil, pTrack)
+        pThumb:SetWidth(4)
+        pThumb:SetHeight(48)
+        pThumb:SetPoint("TOP", pTrack, "TOP", 0, 0)
+        pThumb:EnableMouse(true)
+        pThumb:EnableMouseWheel(true)
+        if pThumb.SetHitRectInsets then pThumb:SetHitRectInsets(-5, -5, 0, 0) end
+        pThumb.bg = pThumb:CreateTexture(nil, "OVERLAY")
+        pThumb.bg:SetAllPoints()
+        pThumb.bg:SetColorTexture(0.45, 0.52, 0.64, 0.68)
+        m.Body._profilesScroll = pScroll
+        m.Body._profilesThumb = pThumb
+
+        local function RefreshProfilesThumbColor()
+            local ar, ag, ab = self:GetAccentColor()
+            if pThumb.isDragging or pThumb.isHovered then
+                pThumb.bg:SetColorTexture(ar, ag, ab, pThumb.isDragging and 1.0 or 0.92)
+            else
+                pThumb.bg:SetColorTexture(0.45, 0.52, 0.64, 0.68)
+            end
+        end
+
+        local function UpdateProfilesScroll()
+            if pScroll.UpdateScrollChildRect then pcall(pScroll.UpdateScrollChildRect, pScroll) end
+            local viewH = pScroll:GetHeight() or 0
+            local contentH = pChild:GetHeight() or 0
+            local maxS = math.max(0, contentH - viewH)
+            if viewH <= 1 or maxS <= 2 then
+                pTrack:Hide()
+                pThumb:Hide()
+                pScroll:SetVerticalScroll(0)
+                return
+            end
+            pTrack:Show()
+            pThumb:Show()
+            local cur = math.max(0, math.min(maxS, pScroll:GetVerticalScroll() or 0))
+            pScroll:SetVerticalScroll(cur)
+            local rawTrackH = pTrack:GetHeight() or 0
+            local trackH = (rawTrackH > 1) and rawTrackH or viewH
+            local thumbH = math.max(26, math.floor(trackH * (viewH / contentH)))
+            pThumb:SetHeight(thumbH)
+            local travel = math.max(1, trackH - thumbH)
+            pThumb:ClearAllPoints()
+            pThumb:SetPoint("TOP", pTrack, "TOP", 0, -(cur / maxS) * travel)
+            RefreshProfilesThumbColor()
+        end
+
+        local function OnProfilesWheel(_, delta)
+            local maxS = math.max(0, (pChild:GetHeight() or 620) - (pScroll:GetHeight() or 380))
+            local cur = pScroll:GetVerticalScroll() or 0
+            pScroll:SetVerticalScroll(math.max(0, math.min(maxS, cur - (delta * 36))))
+            UpdateProfilesScroll()
+        end
+        pScroll:SetScript("OnMouseWheel", OnProfilesWheel)
+        pTrack:SetScript("OnMouseWheel", OnProfilesWheel)
+        pThumb:SetScript("OnMouseWheel", OnProfilesWheel)
+        pScroll:SetScript("OnSizeChanged", UpdateProfilesScroll)
+        pTrack:SetScript("OnMouseDown", function(selfTrack, btn)
+            if btn ~= "LeftButton" then return end
+            local maxS = math.max(0, (pChild:GetHeight() or 620) - (pScroll:GetHeight() or 380))
+            if maxS <= 0 then return end
+            local top, bottom = selfTrack:GetTop(), selfTrack:GetBottom()
+            if top and bottom and top > bottom then
+                local eff = selfTrack:GetEffectiveScale() or 1
+                if eff <= 0 then eff = 1 end
+                local _, rawY = GetCursorPosition()
+                local cy = (rawY or 0) / eff
+                local th = pThumb:GetHeight() or 26
+                local ratio = math.max(0, math.min(1, ((top - cy) - (th * 0.5)) / math.max(1, (top - bottom) - th)))
+                pScroll:SetVerticalScroll(ratio * maxS)
+                UpdateProfilesScroll()
+            end
         end)
+        pThumb:SetScript("OnEnter", function(s) s.isHovered = true; RefreshProfilesThumbColor() end)
+        pThumb:SetScript("OnLeave", function(s) s.isHovered = false; RefreshProfilesThumbColor() end)
+        pThumb:SetScript("OnMouseDown", function(s, btn)
+            if btn ~= "LeftButton" then return end
+            s.isDragging = true
+            local _, rawY = GetCursorPosition()
+            local effS = s:GetEffectiveScale() or 1
+            if effS <= 0 then effS = 1 end
+            local dragStartY = (rawY or 0) / effS
+            local dragStartScroll = pScroll:GetVerticalScroll() or 0
+            RefreshProfilesThumbColor()
+            s:SetScript("OnUpdate", function(selfBtn)
+                if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
+                    selfBtn.isDragging = false
+                    selfBtn:SetScript("OnUpdate", nil)
+                    RefreshProfilesThumbColor()
+                    return
+                end
+                local maxS = math.max(0, (pChild:GetHeight() or 620) - (pScroll:GetHeight() or 380))
+                if maxS <= 0 then return end
+                local eff = selfBtn:GetEffectiveScale() or 1
+                if eff <= 0 then eff = 1 end
+                local _, curRawY = GetCursorPosition()
+                local dy = dragStartY - ((curRawY or 0) / eff)
+                local trackH = pTrack:GetHeight() or (pScroll:GetHeight() or 380)
+                local travel = math.max(1, trackH - (selfBtn:GetHeight() or 26))
+                pScroll:SetVerticalScroll(math.max(0, math.min(maxS, dragStartScroll + (dy / travel) * maxS)))
+                UpdateProfilesScroll()
+            end)
+        end)
+        pThumb:SetScript("OnMouseUp", function(s) s.isDragging = false; s:SetScript("OnUpdate", nil); RefreshProfilesThumbColor() end)
+        pThumb:SetScript("OnHide", function(s) s.isDragging = false; s.isHovered = false; s:SetScript("OnUpdate", nil); RefreshProfilesThumbColor() end)
+        UpdateProfilesScroll()
 
         local expHud = true
         local expTheme = true
@@ -11638,15 +11894,22 @@ function DM:ShowStudioModal(mode)
 
             local function RefreshClThumbColor()
                 local ar, ag, ab = self:GetAccentColor()
-                if thumb.isDragging or (thumb.IsMouseOver and thumb:IsMouseOver()) then
-                    thumb.bg:SetColorTexture(ar, ag, ab, thumb.isDragging and 1.0 or 0.95)
+                if thumb.isDragging or thumb.isHovered then
+                    thumb.bg:SetColorTexture(ar, ag, ab, thumb.isDragging and 1.0 or 0.92)
                 else
                     thumb.bg:SetColorTexture(0.45, 0.52, 0.64, 0.68)
                 end
             end
 
             local function UpdateClScroll()
-                local viewH = math.max(100, sf:GetHeight() or 300)
+                if sf.UpdateScrollChildRect then pcall(sf.UpdateScrollChildRect, sf) end
+                local viewH = sf:GetHeight() or 0
+                if viewH <= 1 then
+                    track:Hide()
+                    thumb:Hide()
+                    sf:SetVerticalScroll(0)
+                    return
+                end
                 local viewW = math.max(200, sf:GetWidth() or 512)
                 child:SetWidth(viewW)
                 txt:SetWidth(math.max(180, viewW - 8))
@@ -11655,9 +11918,11 @@ function DM:ShowStudioModal(mode)
                 local maxScroll = math.max(0, contentH - viewH)
                 if maxScroll > 2 then
                     track:Show()
+                    thumb:Show()
                     local cur = math.min(maxScroll, math.max(0, sf:GetVerticalScroll() or 0))
                     sf:SetVerticalScroll(cur)
-                    local trackH = track:GetHeight() or viewH
+                    local rawTrackH = track:GetHeight() or 0
+                    local trackH = (rawTrackH > 1) and rawTrackH or viewH
                     local thumbH = math.max(26, math.floor(trackH * (viewH / contentH)))
                     thumb:SetHeight(thumbH)
                     local travel = math.max(1, trackH - thumbH)
@@ -11666,6 +11931,7 @@ function DM:ShowStudioModal(mode)
                     RefreshClThumbColor()
                 else
                     track:Hide()
+                    thumb:Hide()
                     sf:SetVerticalScroll(0)
                 end
             end
@@ -11698,8 +11964,8 @@ function DM:ShowStudioModal(mode)
                 end
             end)
 
-            thumb:SetScript("OnEnter", function() RefreshClThumbColor() end)
-            thumb:SetScript("OnLeave", function() RefreshClThumbColor() end)
+            thumb:SetScript("OnEnter", function(s) s.isHovered = true; RefreshClThumbColor() end)
+            thumb:SetScript("OnLeave", function(s) s.isHovered = false; RefreshClThumbColor() end)
             thumb:SetScript("OnMouseDown", function(s, btn)
                 if btn ~= "LeftButton" then return end
                 s.isDragging = true
@@ -11734,6 +12000,7 @@ function DM:ShowStudioModal(mode)
             end)
             thumb:SetScript("OnHide", function(s)
                 s.isDragging = false
+                s.isHovered = false
                 s:SetScript("OnUpdate", nil)
                 RefreshClThumbColor()
             end)
@@ -12032,6 +12299,79 @@ function DM:ResetDefaults()
     end
 end
 
+function DM:PulseHighlightCard(cardFrame)
+    if not cardFrame then return end
+    if not self._highlightFrame then
+        local hl = CreateFrame("Frame", "DynamicMarkerHighlightPulseFrame", UIParent)
+        hl:SetFrameStrata("DIALOG")
+        hl.glowBg = hl:CreateTexture(nil, "BACKGROUND")
+        hl.glowBg:SetAllPoints()
+        hl.borders = {}
+        local bTop = hl:CreateTexture(nil, "OVERLAY")
+        bTop:SetPoint("TOPLEFT", hl, "TOPLEFT", 0, 0)
+        bTop:SetPoint("TOPRIGHT", hl, "TOPRIGHT", 0, 0)
+        bTop:SetHeight(2)
+        local bBot = hl:CreateTexture(nil, "OVERLAY")
+        bBot:SetPoint("BOTTOMLEFT", hl, "BOTTOMLEFT", 0, 0)
+        bBot:SetPoint("BOTTOMRIGHT", hl, "BOTTOMRIGHT", 0, 0)
+        bBot:SetHeight(2)
+        local bLeft = hl:CreateTexture(nil, "OVERLAY")
+        bLeft:SetPoint("TOPLEFT", hl, "TOPLEFT", 0, -2)
+        bLeft:SetPoint("BOTTOMLEFT", hl, "BOTTOMLEFT", 0, 2)
+        bLeft:SetWidth(2)
+        local bRight = hl:CreateTexture(nil, "OVERLAY")
+        bRight:SetPoint("TOPRIGHT", hl, "TOPRIGHT", 0, -2)
+        bRight:SetPoint("BOTTOMRIGHT", hl, "BOTTOMRIGHT", 0, 2)
+        bRight:SetWidth(2)
+        hl.borders = { bTop, bBot, bLeft, bRight }
+        hl:SetScript("OnHide", function(s)
+            s:SetScript("OnUpdate", nil)
+            s._elapsed = 0
+        end)
+        self._highlightFrame = hl
+    end
+    local hl = self._highlightFrame
+    hl._targetCard = cardFrame
+    hl._elapsed = 0
+    self._lastHighlightedCard = cardFrame
+    hl:SetParent(cardFrame)
+    hl:ClearAllPoints()
+    hl:SetPoint("TOPLEFT", cardFrame, "TOPLEFT", -2, 2)
+    hl:SetPoint("BOTTOMRIGHT", cardFrame, "BOTTOMRIGHT", 2, -2)
+    hl:SetFrameLevel((cardFrame:GetFrameLevel() or 10) + 12)
+    local ar, ag, ab = self:GetAccentColor()
+    hl.glowBg:SetColorTexture(ar, ag, ab, 0.20)
+    for _, b in ipairs(hl.borders) do
+        b:SetColorTexture(ar, ag, ab, 1.0)
+    end
+    hl:SetScript("OnUpdate", function(s, dt)
+        s._elapsed = (s._elapsed or 0) + (dt or 0.016)
+        local t = s._elapsed
+        if t >= 2.25 or not s._targetCard or not s._targetCard:IsVisible() then
+            s:SetScript("OnUpdate", nil)
+            s:Hide()
+            return
+        end
+        local cr, cg, cb = DM:GetAccentColor()
+        local bA, fA
+        if t < 0.70 then
+            local wave = 0.75 + 0.25 * math.sin((t / 0.70) * math.pi * 2.0)
+            bA = wave
+            fA = 0.20 * wave
+        else
+            local rem = math.max(0, 1.0 - ((t - 0.70) / 1.55))
+            local ease = rem * rem
+            bA = ease
+            fA = 0.16 * ease
+        end
+        s.glowBg:SetColorTexture(cr, cg, cb, fA)
+        for _, b in ipairs(s.borders) do
+            b:SetColorTexture(cr, cg, cb, bA)
+        end
+    end)
+    hl:Show()
+end
+
 function DM:HideTopBarPreview()
     self._topPreviewKind = nil
     local sui = _G.DynamicSuite and _G.DynamicSuite.UI
@@ -12040,6 +12380,12 @@ function DM:HideTopBarPreview()
     end
     if self._standalonePreviewFrame then
         self._standalonePreviewFrame:Hide()
+    end
+    if self._p1PrevBtn and self._p1PrevBtn.SetLabel then
+        self._p1PrevBtn:SetLabel("Preview Bar Above Window")
+    end
+    if self._p2PrevBtn and self._p2PrevBtn.SetLabel then
+        self._p2PrevBtn:SetLabel("Preview Flares Above Window")
     end
 end
 
@@ -12051,24 +12397,69 @@ function DM:ToggleTopBarPreview(barKind)
     self:ShowTopBarPreview(barKind, self._topPreviewSimZone)
 end
 
+local ZONE_SIM_LABELS = {
+    OPEN_WORLD = "Open World",
+    DUNGEONS   = "Dungeons",
+    RAIDS      = "Raids",
+    PVP        = "PvP",
+    DELVES     = "Delves",
+}
+
+local ZONE_SIM_PILLS = {
+    { key = "OPEN_WORLD", label = "World",    w = 54 },
+    { key = "DUNGEONS",   label = "Dungeons", w = 74 },
+    { key = "RAIDS",      label = "Raids",    w = 52 },
+    { key = "PVP",        label = "PvP",      w = 44 },
+    { key = "DELVES",     label = "Delves",   w = 58 },
+}
+
 function DM:ShowTopBarPreview(barKind, simZoneKey)
+    if InCombatLockdown and InCombatLockdown() then
+        self:HideTopBarPreview()
+        return
+    end
+    local suiReg = _G.DynamicSuite and _G.DynamicSuite.UI
+    if suiReg and type(suiReg.RegisterLivePreviewCloser) == "function" then
+        suiReg.RegisterLivePreviewCloser("DynamicMarkerTopPreview", function()
+            if DM._topPreviewKind ~= nil then
+                DM:HideTopBarPreview()
+            end
+        end)
+    end
     self._topPreviewKind = barKind or "TARGET"
     local isFlare = (self._topPreviewKind == "FLARE")
     local curZone = simZoneKey or self:GetCurrentZoneCategory()
     self._topPreviewSimZone = curZone
+    local curZoneDisplay = ZONE_SIM_LABELS[curZone] or curZone:gsub("_", " ")
     local ar, ag, ab = self:GetAccentColor()
     local allowed = isFlare and true or self:IsTargetBarZoneAllowed(curZone)
+    local orientation = isFlare
+        and ((self.db and (self.db.flareBarOrientation or self.db.flareOrientation)) or "HORIZONTAL")
+        or ((self.db and (self.db.targetBarOrientation or self.db.orientation)) or "HORIZONTAL")
+    local isVert = (orientation == "VERTICAL")
+    local borderStyle = isFlare
+        and ((self.db and self.db.flareBarBorderStyle) or "ACCENT")
+        or ((self.db and self.db.targetBarBorderStyle) or "ACCENT")
+    local shownExpected = 0
+    for i = 1, 8 do
+        local id = isFlare and ((self.db and self.db.flareOrder and self.db.flareOrder[i]) or i)
+            or ((self.db and self.db.iconOrder and self.db.iconOrder[i]) or i)
+        local en = (not isFlare) or (not self.db or not self.db.flareEnabled or self.db.flareEnabled[id])
+        if en then shownExpected = shownExpected + 1 end
+    end
+    local hostH = isVert and math.max(120, (math.max(1, shownExpected) * 24) + 52) or 70
 
     local function PopulatePreview(host)
         if not host then return end
+        DM._lastPreviewHost = host
         host._dmWidgets = host._dmWidgets or {}
         for _, w in ipairs(host._dmWidgets) do
             if w and w.Hide then w:Hide() end
         end
 
         local titleText = isFlare
-            and "World Flares Live Preview (1:1 Scale)"
-            or string.format("Focus Icons Live Preview (%s)", curZone:gsub("_", " "))
+            and string.format("World Flares Live Preview (%s | %s)", isVert and "Vertical" or "Horizontal", borderStyle)
+            or string.format("Focus Icons Live Preview (%s | %s)", curZoneDisplay, isVert and "Vertical" or "Horizontal")
         if not host.titleFS then
             host.titleFS = host:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
             host.titleFS:SetPoint("TOPLEFT", host, "TOPLEFT", 12, -8)
@@ -12103,9 +12494,24 @@ function DM:ShowTopBarPreview(barKind, simZoneKey)
         local barAlpha = isFlare and (DM.db and DM.db.flareBarOpacity or 0.95) or (DM.db and DM.db.targetBarOpacity or 0.95)
         bh:SetScale(math.max(0.65, math.min(1.25, barScale)))
         bh:SetAlpha(allowed and barAlpha or 0.30)
-        DM:ApplyBackdrop(bh, { r = 0.03, g = 0.04, b = 0.06, a = 0.94 }, { r = ar, g = ag, b = ab, a = 0.75 }, 1)
+
+        local surf = GetStandaloneSurfaceColors(DM)
+        local bhBg = { r = surf.panel.r, g = surf.panel.g, b = surf.panel.b, a = 0.94 }
+        local bhBorder, cellBorder
+        if borderStyle == "NONE" then
+            bhBorder = { r = 0, g = 0, b = 0, a = 0 }
+            cellBorder = { r = 0.14, g = 0.17, b = 0.22, a = 0.40 }
+        elseif borderStyle == "DARK" or borderStyle == "SUBTLE" then
+            bhBorder = COLORS.BorderStrong
+            cellBorder = COLORS.BorderSubtle
+        else
+            bhBorder = { r = ar, g = ag, b = ab, a = 0.80 }
+            cellBorder = { r = ar, g = ag, b = ab, a = 0.35 }
+        end
+        DM:ApplyBackdrop(bh, bhBg, bhBorder, 1)
 
         local shownCount = 0
+        local renderedOrder = {}
         for i = 1, 8 do
             local cell = bh.cells[i]
             local id = isFlare and ((DM.db and DM.db.flareOrder and DM.db.flareOrder[i]) or i)
@@ -12114,19 +12520,33 @@ function DM:ShowTopBarPreview(barKind, simZoneKey)
             local enabled = (not isFlare) or (not DM.db or not DM.db.flareEnabled or DM.db.flareEnabled[id])
             if enabled then
                 shownCount = shownCount + 1
+                renderedOrder[shownCount] = id
+                cell.icon:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcons")
                 cell.icon:SetTexCoord(unpack(rInfo.coords))
                 cell:ClearAllPoints()
-                cell:SetPoint("LEFT", bh, "LEFT", 6 + ((shownCount - 1) * 24), 0)
-                DM:ApplyBackdrop(cell, COLORS.BgElevated, { r = ar, g = ag, b = ab, a = 0.35 }, 1)
+                if isVert then
+                    cell:SetPoint("TOP", bh, "TOP", 0, -(6 + ((shownCount - 1) * 24)))
+                else
+                    cell:SetPoint("LEFT", bh, "LEFT", 6 + ((shownCount - 1) * 24), 0)
+                end
+                DM:ApplyBackdrop(cell, COLORS.BgElevated, cellBorder, 1)
                 cell:Show()
             else
                 cell:Hide()
             end
         end
-        bh:SetSize(math.max(40, (math.max(1, shownCount) * 24) + 10), 30)
+        if isVert then
+            bh:SetSize(30, math.max(40, (math.max(1, shownCount) * 24) + 10))
+        else
+            bh:SetSize(math.max(40, (math.max(1, shownCount) * 24) + 10), 30)
+        end
         bh:ClearAllPoints()
         bh:SetPoint("BOTTOMLEFT", host, "BOTTOMLEFT", 12, 8)
         bh:Show()
+        host._orientation = orientation
+        host._borderStyle = borderStyle
+        host._renderedOrder = renderedOrder
+        host._barKind = DM._topPreviewKind
 
         if not host.statusFS then
             host.statusFS = host:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
@@ -12135,18 +12555,27 @@ function DM:ShowTopBarPreview(barKind, simZoneKey)
         host.statusFS:SetPoint("RIGHT", host, "RIGHT", -12, -12)
         if not isFlare then
             DM:StyleFont(host.statusFS, 10, "", allowed and COLORS.Green or COLORS.Amber)
-            host.statusFS:SetText(allowed and ("Shown in " .. curZone:gsub("_", " ")) or ("Hidden in " .. curZone:gsub("_", " ") .. " (Zone Filter)"))
-            local zList = { "OPEN_WORLD", "DUNGEONS", "RAIDS", "PVP", "DELVES" }
+            host.statusFS:SetText(allowed and ("Shown in " .. curZoneDisplay) or ("Hidden in " .. curZoneDisplay .. " (Zone Filter)"))
             host.simBtns = host.simBtns or {}
             local xPrev = nil
-            for idx, zk in ipairs(zList) do
+            for idx, zDef in ipairs(ZONE_SIM_PILLS) do
+                local zk = zDef.key
                 local sb = host.simBtns[idx]
                 if not sb then
-                    sb = DM:CreateButton(host, zk == "OPEN_WORLD" and "World" or zk:sub(1, 1) .. zk:sub(2):lower(), 62, 18, function()
+                    sb = DM:CreateButton(host, zDef.label, zDef.w, 18, function()
                         DM:ShowTopBarPreview("TARGET", zk)
                     end, curZone == zk)
+                    sb.minWidth = zDef.w
                     host.simBtns[idx] = sb
                 end
+                if sb.Text then
+                    sb.Text:SetText(zDef.label)
+                    local strW = (sb.Text.GetUnboundedStringWidth and sb.Text:GetUnboundedStringWidth()) or (sb.Text.GetStringWidth and sb.Text:GetStringWidth()) or 0
+                    sb:SetWidth(math.max(zDef.w, math.ceil(strW + 18)))
+                else
+                    sb:SetWidth(zDef.w)
+                end
+                sb.zoneKey = zk
                 sb.isAccent = (curZone == zk)
                 if sb.RefreshStyle then sb.RefreshStyle(false) end
                 sb:ClearAllPoints()
@@ -12168,11 +12597,28 @@ function DM:ShowTopBarPreview(barKind, simZoneKey)
         host.statusFS:Show()
     end
 
+    if self._p1PrevBtn and self._p1PrevBtn.SetLabel then
+        self._p1PrevBtn:SetLabel((not isFlare) and "Hide Bar Preview" or "Preview Bar Above Window")
+    end
+    if self._p2PrevBtn and self._p2PrevBtn.SetLabel then
+        self._p2PrevBtn:SetLabel(isFlare and "Hide Flares Preview" or "Preview Flares Above Window")
+    end
+
     local sui = _G.DynamicSuite and _G.DynamicSuite.UI
     if sui and sui.AttachTopLivePreview and not (self.shellFrame and self.shellFrame:IsShown()) then
         sui.AttachTopLivePreview("DynamicMarkerTopPreview", {
             title = isFlare and "World Flares 1:1 Preview" or "Focus Icons 1:1 Preview",
-            height = 70,
+            width = (not isFlare) and 660 or nil,
+            height = hostH,
+            onRestore = function()
+                DM._topPreviewKind = nil
+                if DM._p1PrevBtn and DM._p1PrevBtn.SetLabel then
+                    DM._p1PrevBtn:SetLabel("Preview Bar Above Window")
+                end
+                if DM._p2PrevBtn and DM._p2PrevBtn.SetLabel then
+                    DM._p2PrevBtn:SetLabel("Preview Flares Above Window")
+                end
+            end,
             build = function(body)
                 PopulatePreview(body)
             end,
@@ -12183,16 +12629,17 @@ function DM:ShowTopBarPreview(barKind, simZoneKey)
     local hostAnchor = (self.shellFrame and self.shellFrame:IsShown() and self.shellFrame) or UIParent
     if not self._standalonePreviewFrame then
         local sp = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
-        sp:SetHeight(72)
+        sp:SetHeight(hostH)
         sp:SetFrameStrata("DIALOG")
         sp:SetFrameLevel(260)
         sp:SetClampedToScreen(true)
         self._standalonePreviewFrame = sp
     end
     local sp = self._standalonePreviewFrame
+    sp:SetHeight(hostH)
     sp:ClearAllPoints()
     if hostAnchor == UIParent then
-        sp:SetSize(560, 72)
+        sp:SetSize(560, hostH)
         sp:SetPoint("TOP", UIParent, "TOP", 0, -24)
     else
         sp:SetWidth(math.max(480, (hostAnchor:GetWidth() or 680) - 24))
@@ -12271,6 +12718,7 @@ function DM:EnsureStandaloneShell()
     function f:Minimize()
         DM:CloseDropdownMenu()
         DM:CloseStudioModal()
+        DM:HideTopBarPreview()
         self:Hide()
     end
     f:HookScript("OnShow", function(s)
@@ -14330,6 +14778,7 @@ evtFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
         DM:AbortActiveKeybindCaptures()
         DM:RefreshOpenProfilesModal()
         DM:CloseDropdownMenu()
+        if DM.HideTopBarPreview then DM:HideTopBarPreview() end
         HideSnapGuides()
         if DM.targetBar then
             if DM.targetBar._dmDirectDragActive and DM.targetBar._dmEndDirectDrag then

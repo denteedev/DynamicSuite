@@ -355,11 +355,11 @@ local CONFLICT_REGISTRY = addonTable.CONFLICT_REGISTRY or {
     },
     DynamicCursor = {
         "CursorTrail", "UltimateMouseCursor", "CursorRing", "SparkPoint", "Crosshairs", "EllesmereUICursor", "EllesmereUI_Cursor",
-        addons = { "CursorTrail", "UltimateMouseCursor", "CursorRing", "SparkPoint", "Crosshairs", "EllesmereUICursor", "EllesmereUI_Cursor", "EllesmereUIQoL", "EllesmereUI_QoL" },
+        addons = { "CursorTrail", "UltimateMouseCursor", "CursorRing", "SparkPoint", "Crosshairs", "EllesmereUICursor", "EllesmereUI_Cursor", "EllesmereUIQoL", "EllesmereUI_QoL", "EllesmereUI" },
         conflicts = { "CursorTrail", "UltimateMouseCursor", "CursorRing", "SparkPoint", "Crosshairs", "EllesmereUICursor", "EllesmereUI_Cursor" },
         hardConflicts = { "CursorTrail", "UltimateMouseCursor", "CursorRing", "SparkPoint", "Crosshairs", "EllesmereUICursor", "EllesmereUI_Cursor" },
-        partialConflicts = { "EllesmereUIQoL", "EllesmereUI_QoL" },
-        softConflicts = { "EllesmereUIQoL", "EllesmereUI_QoL" },
+        partialConflicts = { "EllesmereUIQoL", "EllesmereUI_QoL", "EllesmereUI" },
+        softConflicts = { "EllesmereUIQoL", "EllesmereUI_QoL", "EllesmereUI" },
         category = "Cursor Ring, Crosshair & Trail",
     },
     DynamicZoom = {
@@ -4439,6 +4439,7 @@ local SUITE_MODIFIED_CVARS = {
     "farclip", "RAIDfarclip", "horizonClip",
     "graphicsViewDistance", "RAIDgraphicsViewDistance",
     "SpellQueueWindow", "Sound_EnableErrorSpeech",
+    "RAIDsettingsEnabled", "MSAAQuality", "ffxAntiAliasingMode", "ResampleAlwaysSharpen",
     -- DynamicZoom
     "cameraDistanceMaxZoomFactor", "cameraIndirectVisibility", "cameraIndirectOffset",
     "cameraWaterCollision", "CameraKeepCharacterCentered", "CameraReduceUnexpectedMovement",
@@ -4450,7 +4451,7 @@ local SUITE_MODIFIED_CVARS = {
     -- DynamicChat
     "chatClassColorOverride", "showTimestamps",
     -- DynamicBags
-    "autoLootDefault",
+    "autoLootDefault", "combinedBags",
     -- DynamicCursor
     "cursorSizePreferred",
 }
@@ -4482,10 +4483,14 @@ local function SnapshotAllSuiteCVars()
 end
 addonTable.SnapshotAllSuiteCVars = SnapshotAllSuiteCVars
 
-local function RestoreBlizzardDefaults(disableSuiteAddons)
+local function RestoreBlizzardDefaults(disableSuiteAddons, skipReload)
     if type(_G.InCombatLockdown) == "function" and _G.InCombatLockdown() then
         print(string.format("%s: Cannot restore Blizzard defaults or change addon states during combat. Please leave combat and try again.", ADDON_TITLE))
         return false, "COMBAT"
+    end
+
+    if DynamicSuite and type(DynamicSuite.CreateProfileBackup) == "function" then
+        pcall(DynamicSuite.CreateProfileBackup, "Pre-Reset")
     end
 
     local g = EnsureSuiteGlobal()
@@ -4513,20 +4518,29 @@ local function RestoreBlizzardDefaults(disableSuiteAddons)
         end
     end
 
-    if C_CVar and type(C_CVar.SetCVar) == "function" then
+    local setCVarFn = (C_CVar and type(C_CVar.SetCVar) == "function" and C_CVar.SetCVar)
+        or (type(_G.SetCVar) == "function" and _G.SetCVar) or nil
+    local getCVarDefFn = (C_CVar and type(C_CVar.GetCVarDefault) == "function" and C_CVar.GetCVarDefault)
+        or (type(_G.GetCVarDefault) == "function" and _G.GetCVarDefault) or nil
+    local restoredCount = 0
+
+    if setCVarFn then
         for _, cvarName in ipairs(cvarQueue) do
             local targetVal = snaps[cvarName]
             if targetVal == nil then
                 targetVal = fpsBaselines[cvarName]
             end
-            if targetVal == nil and type(C_CVar.GetCVarDefault) == "function" then
-                local okDef, defVal = pcall(C_CVar.GetCVarDefault, cvarName)
-                if okDef and defVal ~= nil then
+            if targetVal == nil and getCVarDefFn then
+                local okDef, defVal = pcall(getCVarDefFn, cvarName)
+                if okDef and defVal ~= nil and not (issecretvalue and issecretvalue(defVal)) then
                     targetVal = defVal
                 end
             end
-            if targetVal ~= nil then
-                pcall(C_CVar.SetCVar, cvarName, tostring(targetVal))
+            if targetVal ~= nil and not (issecretvalue and issecretvalue(targetVal)) then
+                local okSet = pcall(setCVarFn, cvarName, tostring(targetVal))
+                if okSet then
+                    restoredCount = restoredCount + 1
+                end
             end
         end
     end
@@ -4589,11 +4603,11 @@ local function RestoreBlizzardDefaults(disableSuiteAddons)
         end
     end
 
-    print(string.format("%s: Restored Blizzard defaults (game settings, chat windows, and bar positions). Reloading UI...", ADDON_TITLE))
-    if type(_G.ReloadUI) == "function" then
+    print(string.format("%s: Restored Blizzard defaults (%d CVars, chat windows, Desktop Windows, and bar positions).%s", ADDON_TITLE, restoredCount, (not skipReload) and " Reloading UI..." or ""))
+    if not skipReload and type(_G.ReloadUI) == "function" then
         _G.ReloadUI()
     end
-    return true
+    return true, restoredCount
 end
 addonTable.RestoreBlizzardDefaults = RestoreBlizzardDefaults
 DynamicSuite.RestoreBlizzardDefaults = RestoreBlizzardDefaults
@@ -4748,6 +4762,140 @@ end
 addonTable.ResolveEllesmereProfile = ResolveEllesmereProfile
 DynamicSuite.ResolveEllesmereProfile = ResolveEllesmereProfile
 
+-- Secret-safe, read-only EllesmereUI Cursor Circle / Ring / Crosshair / Trail inspector
+local function InspectEllesmereCursorFeatures(subFolder)
+    local ok, isActive, tier, featStr = pcall(function()
+        local function SafeVal(v)
+            if v == nil then return nil end
+            if type(_G.issecretvalue) == "function" then
+                local okS, isS = pcall(_G.issecretvalue, v)
+                if not okS or isS == true then return nil end
+            end
+            if type(_G.canaccessvalue) == "function" then
+                local okC, canC = pcall(_G.canaccessvalue, v)
+                if not okC or canC == false then return nil end
+            end
+            return v
+        end
+
+        local function IsEnabledValue(v)
+            v = SafeVal(v)
+            if v == true then return true end
+            if type(v) == "table" then
+                if SafeVal(v.enabled) == true or SafeVal(v.enable) == true or SafeVal(v.show) == true
+                    or SafeVal(v.circleEnabled) == true or SafeVal(v.ringEnabled) == true then
+                    return true
+                end
+            end
+            return false
+        end
+
+        local function PushUnique(list, seen, label)
+            if not seen[label] then
+                seen[label] = true
+                list[#list + 1] = label
+            end
+        end
+
+        local features = {}
+        local seen = {}
+
+        -- 1. Live read-only EUI API / frame state (never mutates EUI)
+        local eui = SafeVal(_G.EllesmereUI)
+        if type(eui) == "table" then
+            if type(eui.IsCursorCircleEnabled) == "function" then
+                local okF, resF = pcall(eui.IsCursorCircleEnabled)
+                if okF and SafeVal(resF) == true then
+                    PushUnique(features, seen, "Cursor Circle / Ring")
+                end
+            end
+            if SafeVal(eui.cursorCircleEnabled) == true or SafeVal(eui.cursorRingEnabled) == true then
+                PushUnique(features, seen, "Cursor Circle / Ring")
+            end
+            for _, fKey in ipairs({ "CursorCircle", "cursorCircle", "CursorRing", "cursorRing" }) do
+                local fr = SafeVal(eui[fKey])
+                if type(fr) == "table" and type(fr.IsShown) == "function" then
+                    local okSh, sh = pcall(fr.IsShown, fr)
+                    if okSh and SafeVal(sh) == true then
+                        PushUnique(features, seen, "Cursor Circle / Ring")
+                    end
+                end
+            end
+        end
+        for _, gName in ipairs({ "EllesmereUICursorCircle", "EllesmereUICursorRing", "EllesmereUICursorFrame" }) do
+            local gf = SafeVal(_G[gName])
+            if type(gf) == "table" and type(gf.IsShown) == "function" then
+                local okSh, sh = pcall(gf.IsShown, gf)
+                if okSh and SafeVal(sh) == true then
+                    PushUnique(features, seen, "Cursor Circle / Ring")
+                end
+            end
+        end
+
+        -- 2. SavedVariables tables (EllesmereUIDB, EllesmereUIQoLDB, EllesmereUICursorDB)
+        local edb, subProf, rootProf, profName = ResolveEllesmereProfile(subFolder or "EllesmereUIQoL")
+        local candidates = {}
+        local function AddCandidate(tbl)
+            tbl = SafeVal(tbl)
+            if type(tbl) ~= "table" then return end
+            candidates[#candidates + 1] = tbl
+            if type(SafeVal(tbl.qol)) == "table" then candidates[#candidates + 1] = tbl.qol end
+            if type(SafeVal(tbl.profile)) == "table" then candidates[#candidates + 1] = tbl.profile end
+            if type(SafeVal(tbl.profiles)) == "table" then
+                local p = tbl.profiles[profName] or tbl.profiles["Default"]
+                if type(SafeVal(p)) == "table" then candidates[#candidates + 1] = p end
+            end
+        end
+        AddCandidate(edb)
+        AddCandidate(subProf)
+        AddCandidate(rootProf)
+        AddCandidate(_G.EllesmereUIQoLDB)
+        AddCandidate(_G.EllesmereUI_QoLDB)
+        AddCandidate(_G.EllesmereUICursorDB)
+        AddCandidate(_G.EllesmereUI_CursorDB)
+
+        for _, tbl in ipairs(candidates) do
+            if IsEnabledValue(tbl.cursorCircle)
+                or IsEnabledValue(tbl.cursorCircleEnabled)
+                or IsEnabledValue(tbl.cursorRing)
+                or IsEnabledValue(tbl.cursorRingEnabled)
+                or IsEnabledValue(tbl.cursorEnabled)
+                or IsEnabledValue(tbl.showCursorCircle)
+                or IsEnabledValue(tbl.showCursorRing)
+                or IsEnabledValue(tbl.cursor) then
+                PushUnique(features, seen, "Cursor Circle / Ring")
+            end
+            if IsEnabledValue(tbl.crosshair)
+                or IsEnabledValue(tbl.crosshairEnabled)
+                or IsEnabledValue(tbl.showCrosshair) then
+                PushUnique(features, seen, "Character Crosshair")
+            end
+            if IsEnabledValue(tbl.trail)
+                or IsEnabledValue(tbl.cursorTrail)
+                or IsEnabledValue(tbl.trailEnabled) then
+                PushUnique(features, seen, "Cursor Trail")
+            end
+            if IsEnabledValue(tbl.gcd) or SafeVal(tbl.cursorGCD) == true or SafeVal(tbl.gcdRing) == true then
+                PushUnique(features, seen, "Cursor GCD Ring")
+            end
+            if IsEnabledValue(tbl.castCircle) or IsEnabledValue(tbl.castRing) or SafeVal(tbl.cursorCastRing) == true then
+                PushUnique(features, seen, "Cursor Cast Ring")
+            end
+        end
+
+        if #features > 0 then
+            return true, "SOFT", table.concat(features, ", ")
+        end
+        return false, nil, nil
+    end)
+    if ok and isActive == true then
+        return true, tier or "SOFT", featStr
+    end
+    return false, nil, nil
+end
+addonTable.InspectEllesmereCursorConflict = InspectEllesmereCursorFeatures
+DynamicSuite.InspectEllesmereCursorConflict = InspectEllesmereCursorFeatures
+
 -- Smart Sub-Module Detection for ElvUI, Leatrix_Plus, and EllesmereUI (wrapped in pcall for zero Lua errors)
 local function InspectSmartSubModuleConflict(dynamicModule, otherAddon)
     if IsExternalAddonFrozen(otherAddon) then
@@ -4882,6 +5030,20 @@ local function InspectSmartSubModuleConflict(dynamicModule, otherAddon)
                     return true, "HARD", "bag/bank frame replacement"
                 end
                 return false
+            elseif shortKey == "cursor" or dynamicModule == "DynamicCursor" then
+                if (IsEllesmereSubAddonInstalled("EllesmereUICursor", "EllesmereUI_Cursor")
+                        and not IsExternalAddonFrozen("EllesmereUICursor")
+                        and not IsExternalAddonFrozen("EllesmereUI_Cursor"))
+                    or (IsEllesmereSubAddonInstalled("EllesmereUIQoL", "EllesmereUI_QoL")
+                        and not IsExternalAddonFrozen("EllesmereUIQoL")
+                        and not IsExternalAddonFrozen("EllesmereUI_QoL")) then
+                    return false
+                end
+                local cActive, cTier, cFeat = InspectEllesmereCursorFeatures("EllesmereUI")
+                if cActive then
+                    return true, cTier or "SOFT", cFeat or "Cursor Circle / Ring"
+                end
+                return false
             end
             return false
         end)
@@ -4949,21 +5111,16 @@ local function InspectSmartSubModuleConflict(dynamicModule, otherAddon)
                     table.insert(features, "Max Camera Zoom")
                 end
             elseif shortKey == "cursor" or dynamicModule == "DynamicCursor" then
-                if GetFlag("cursorCircle", false) or GetFlag("cursorEnabled", false) or (type(edb.cursor) == "table" and edb.cursor.enabled == true) then
-                    table.insert(features, "Cursor Ring")
+                if IsEllesmereSubAddonInstalled("EllesmereUICursor", "EllesmereUI_Cursor")
+                    and not IsExternalAddonFrozen("EllesmereUICursor")
+                    and not IsExternalAddonFrozen("EllesmereUI_Cursor") then
+                    return false
                 end
-                if GetFlag("crosshair", false) or GetFlag("crosshairEnabled", false) or (type(edb.crosshair) == "table" and edb.crosshair.enabled == true) then
-                    table.insert(features, "Character Crosshair")
+                local cActive, cTier, cFeat = InspectEllesmereCursorFeatures(otherAddon)
+                if cActive then
+                    return true, cTier or "SOFT", cFeat or "Cursor Circle / Ring"
                 end
-                if GetFlag("trail", false) or GetFlag("cursorTrail", false) then
-                    table.insert(features, "Cursor Trail")
-                end
-                if type(edb.gcd) == "table" and edb.gcd.enabled == true then
-                    table.insert(features, "Cursor GCD Ring")
-                end
-                if type(edb.castCircle) == "table" and edb.castCircle.enabled == true then
-                    table.insert(features, "Cursor Cast Ring")
-                end
+                return false
             end
             if #features > 0 then
                 return true, "SOFT", table.concat(features, ", ")
@@ -5207,6 +5364,31 @@ function DynamicSuite:ProbeBlizzardFrameConflict(domain)
         for _, name in ipairs({ "TalentLoadoutManager", "TalentLoadoutsEx", "BtWLoadouts", "ImprovedTalentLoadouts" }) do
             if SafeIsAddOnLoaded(name) then
                 return true, FRIENDLY_CONFLICT_NAMES[name] or name, "External talent loadout manager loaded"
+            end
+        end
+        return false, nil, nil
+    elseif d == "CURSOR" then
+        local g = EnsureSuiteGlobal()
+        local gModes = (type(g) == "table" and type(g.granularModes) == "table") and g.granularModes or nil
+        local gAcks  = (type(g) == "table" and type(g.acknowledgedConflicts) == "table") and g.acknowledgedConflicts or nil
+        local function IsCursorPrioritisedOver(otherAddon)
+            local cKey = tostring(otherAddon) .. "_DynamicCursor"
+            local gm = (gModes and gModes[cKey]) or (gAcks and gAcks[cKey])
+            return (gm == "PRIORITISE_DYNAMIC" or gm == "USE_DYNAMIC" or gm == "PREFER_DYNAMIC")
+        end
+        for _, name in ipairs({ "EllesmereUICursor", "EllesmereUI_Cursor", "CursorRing", "UltimateMouseCursor", "CursorTrail", "SparkPoint" }) do
+            if not IsExternalAddonFrozen(name) and SafeIsAddOnLoaded(name) and not IsCursorPrioritisedOver(name) then
+                local friendly = FRIENDLY_CONFLICT_NAMES[name] or name
+                return true, friendly, "Cursor Circle / Ring"
+            end
+        end
+        for _, name in ipairs({ "EllesmereUIQoL", "EllesmereUI_QoL", "EllesmereUI" }) do
+            if not IsExternalAddonFrozen(name) and SafeIsAddOnLoaded(name) and not IsCursorPrioritisedOver(name) then
+                local cActive, _, cFeat = InspectEllesmereCursorFeatures(name)
+                if cActive then
+                    local friendly = FRIENDLY_CONFLICT_NAMES[name] or name
+                    return true, friendly, cFeat or "Cursor Circle / Ring"
+                end
             end
         end
         return false, nil, nil
@@ -5951,6 +6133,20 @@ function DynamicSuite:GetFeatureAutoYield(moduleName, featureKey)
                 end
             end
         end
+    elseif fKey == "CURSOR_RING" and canonMod == "DynamicCursor" then
+        for _, other in ipairs({ "EllesmereUICursor", "EllesmereUI_Cursor", "CursorRing", "UltimateMouseCursor", "CursorTrail", "SparkPoint" }) do
+            if not IsExternalAddonFrozen(other) and SafeIsAddOnLoaded(other) and not IsOverridden(other) then
+                return true, other, FRIENDLY_CONFLICT_NAMES[other] or other, "Cursor Circle / Ring"
+            end
+        end
+        for _, other in ipairs({ "EllesmereUIQoL", "EllesmereUI_QoL", "EllesmereUI" }) do
+            if not IsExternalAddonFrozen(other) and SafeIsAddOnLoaded(other) and not IsOverridden(other) then
+                local cActive, _, cFeat = InspectEllesmereCursorFeatures(other)
+                if cActive then
+                    return true, other, FRIENDLY_CONFLICT_NAMES[other] or other, cFeat or "Cursor Circle / Ring"
+                end
+            end
+        end
     end
 
     return false, nil, nil
@@ -6089,6 +6285,40 @@ function addonTable.PrintEllesmereConflictBreakdown()
     end
 end
 DynamicSuite.PrintEllesmereConflictBreakdown = addonTable.PrintEllesmereConflictBreakdown
+
+local function OpenEllesmereUISettings()
+    local opened = false
+    local eui = _G.EllesmereUI
+    if type(eui) == "table" then
+        for _, fnName in ipairs({ "ToggleOptions", "OpenOptions", "ShowOptions", "ToggleConfig", "OpenConfig" }) do
+            if type(eui[fnName]) == "function" then
+                local ok = pcall(eui[fnName], eui)
+                if ok then
+                    opened = true
+                    break
+                end
+            end
+        end
+    end
+    if not opened and type(_G.SlashCmdList) == "table" then
+        for _, slashKey in ipairs({ "ELLESMEREUI", "EUI", "ELLESMERE" }) do
+            local fn = _G.SlashCmdList[slashKey]
+            if type(fn) == "function" then
+                local ok = pcall(fn, "")
+                if ok then
+                    opened = true
+                    break
+                end
+            end
+        end
+    end
+    if not opened then
+        print(string.format("%s: Type /eui in chat to open EllesmereUI settings and turn off its Cursor Circle.", ADDON_TITLE))
+    end
+    return opened
+end
+addonTable.OpenEllesmereUISettings = OpenEllesmereUISettings
+DynamicSuite.OpenEllesmereUISettings = OpenEllesmereUISettings
 
 local function ResolveConflict(dynamicModule, conflictAddon, action, isSimulated)
     local pName = GetPlayer()
@@ -6306,6 +6536,20 @@ local function ResolveConflict(dynamicModule, conflictAddon, action, isSimulated
             pcall(_G.DynamicGroup.RefreshSettingsUI, _G.DynamicGroup)
         elseif shortKey == "dialogue" and _G.DynamicDialogue and type(_G.DynamicDialogue.RefreshSettingsStatus) == "function" then
             pcall(_G.DynamicDialogue.RefreshSettingsStatus, _G.DynamicDialogue)
+        elseif shortKey == "cursor" and _G.DynamicCursor then
+            if (conflictAddon == "EllesmereUICursor" or conflictAddon == "EllesmereUI_Cursor") and C_AddOns and type(C_AddOns.DisableAddOn) == "function" then
+                local pName = GetPlayer()
+                pcall(C_AddOns.DisableAddOn, conflictAddon, pName)
+                pcall(C_AddOns.DisableAddOn, conflictAddon)
+                addonTable._conflictPendingReload = true
+                print(string.format("%s: Disabled standalone %s. Type /reload to unload it cleanly.", ADDON_TITLE, conflictAddon))
+            end
+            if type(_G.DynamicCursor.SyncAllEngines) == "function" then
+                pcall(_G.DynamicCursor.SyncAllEngines)
+            end
+            if type(_G.DynamicCursor.RefreshWorkspaceUI) == "function" then
+                pcall(_G.DynamicCursor.RefreshWorkspaceUI, _G.DynamicCursor)
+            end
         end
         print(string.format("%s: Prioritising %s features while keeping %s enabled.", ADDON_TITLE, canonMod, conflictAddon))
 
@@ -6371,6 +6615,13 @@ local function ResolveConflict(dynamicModule, conflictAddon, action, isSimulated
             pcall(_G.DynamicGroup.RefreshSettingsUI, _G.DynamicGroup)
         elseif shortKey == "dialogue" and _G.DynamicDialogue and type(_G.DynamicDialogue.RefreshSettingsStatus) == "function" then
             pcall(_G.DynamicDialogue.RefreshSettingsStatus, _G.DynamicDialogue)
+        elseif shortKey == "cursor" and _G.DynamicCursor then
+            if type(_G.DynamicCursor.SyncAllEngines) == "function" then
+                pcall(_G.DynamicCursor.SyncAllEngines)
+            end
+            if type(_G.DynamicCursor.RefreshWorkspaceUI) == "function" then
+                pcall(_G.DynamicCursor.RefreshWorkspaceUI, _G.DynamicCursor)
+            end
         end
         print(string.format("%s: Yielded overlapping %s sub-features to %s (other %s features remain active).", ADDON_TITLE, canonMod, conflictAddon, canonMod))
 
@@ -7093,11 +7344,17 @@ end
 -- Extensible Module Registration & Suite Reset Engine
 --------------------------------------------------------------------------------
 function addonTable.ResetDynamicSuite()
+    if DynamicSuite and type(DynamicSuite.CreateProfileBackup) == "function" then
+        pcall(DynamicSuite.CreateProfileBackup, "Pre-Reset")
+    end
     if addonTable.DesktopWindows and type(addonTable.DesktopWindows.ResetAllWindows) == "function" then
         pcall(addonTable.DesktopWindows.ResetAllWindows, addonTable.DesktopWindows, true)
     end
-    local preservedSnapshots = (_G.DynamicSuiteDB and type(_G.DynamicSuiteDB.global) == "table" and type(_G.DynamicSuiteDB.global.cvarSnapshots) == "table")
-        and _G.DynamicSuiteDB.global.cvarSnapshots or nil
+    local prevGlobal = (_G.DynamicSuiteDB and type(_G.DynamicSuiteDB.global) == "table") and _G.DynamicSuiteDB.global or nil
+    local preservedSnapshots = (prevGlobal and type(prevGlobal.cvarSnapshots) == "table") and prevGlobal.cvarSnapshots or nil
+    local preservedBackups = (prevGlobal and type(prevGlobal._profileBackups) == "table") and prevGlobal._profileBackups or nil
+    local preservedLastMM = prevGlobal and prevGlobal._lastBackupMajorMinor or nil
+    local preservedLastVer = prevGlobal and prevGlobal._lastBackupVersion or nil
     _G.DynamicSuiteDB = {
         global = CopyTable(DEFAULT_SUITE_GLOBAL)
     }
@@ -7112,6 +7369,15 @@ function addonTable.ResetDynamicSuite()
     end
     if preservedSnapshots then
         _G.DynamicSuiteDB.global.cvarSnapshots = preservedSnapshots
+    end
+    if preservedBackups then
+        _G.DynamicSuiteDB.global._profileBackups = preservedBackups
+    end
+    if preservedLastMM then
+        _G.DynamicSuiteDB.global._lastBackupMajorMinor = preservedLastMM
+    end
+    if preservedLastVer then
+        _G.DynamicSuiteDB.global._lastBackupVersion = preservedLastVer
     end
     _G.DynamicSuiteDB.global.v120_windowWidth1040 = true
     if type(_G.DynamicLoadDB) == "table" and type(_G.DynamicLoadDB.charData) == "table" then
@@ -7149,19 +7415,48 @@ end
 addonTable.ResetAllSuiteDefaults = addonTable.ResetDynamicSuite
 DynamicSuite.ResetAllSuiteDefaults = addonTable.ResetDynamicSuite
 
+local RESET_MODULE_SCHEMA_MAP = {
+    DynamicLoad = "load", load = "load",
+    DynamicTalent = "talent", talent = "talent",
+    DynamicPrep = "prep", prep = "prep",
+    DynamicMarker = "marker", marker = "marker",
+    DynamicCursor = "cursor", cursor = "cursor",
+    DynamicZoom = "zoom", zoom = "zoom",
+    DynamicFPS = "fps", fps = "fps",
+    DynamicGroup = "group", group = "group",
+    DynamicBags = "bags", bags = "bags",
+    DynamicChat = "chat", chat = "chat",
+    DynamicMail = "mail", mail = "mail",
+    DynamicVault = "vault", vault = "vault",
+    DynamicDialogue = "dialogue", dialogue = "dialogue",
+}
+
 DynamicSuite.ResetModule = function(arg1, arg2)
     local modKey = (arg1 == DynamicSuite or type(arg1) == "table") and arg2 or arg1
+    local schemaKey = (type(modKey) == "string" and RESET_MODULE_SCHEMA_MAP[modKey]) or nil
+    if DynamicSuite and type(DynamicSuite.CreateProfileBackup) == "function" then
+        pcall(DynamicSuite.CreateProfileBackup, "Pre-Reset", schemaKey and { schemaKey } or nil)
+    end
     if not modKey or modKey == "DynamicLoad" or modKey == "load" then
         if addonTable.ResetDynamicLoad then
             addonTable.ResetDynamicLoad()
+            return true
         end
-    elseif DynamicSuite.modules[modKey] then
-        local m = DynamicSuite.modules[modKey]
-        local rFn = m.ResetModule or m.ResetDefaults or m.ResetModuleDefaults or m.Reset
+        return false
+    end
+    local m = DynamicSuite.modules[modKey]
+    if not m and type(modKey) == "string" then
+        local canonical = modKey:match("^Dynamic") and modKey or ("Dynamic" .. modKey:sub(1, 1):upper() .. modKey:sub(2))
+        m = DynamicSuite.modules[canonical] or DynamicSuite.modules[modKey:lower()]
+    end
+    if m then
+        local rFn = m.ResetModuleDefaults or m.ResetModule or m.ResetDefaults or m.Reset
         if type(rFn) == "function" then
             pcall(rFn, m)
+            return true
         end
     end
+    return false
 end
 
 DynamicSuite.ResetAllSuite = function()
@@ -8897,6 +9192,18 @@ local BUILTIN_SEARCH_SEED = {
       title = "Auto-Respond to '!keys' in Party, Raid & Guild Chat",
       desc = "Automatically link your owned Mythic+ Keystone when someone types !keys or !key in Party, Raid, or Guild chat (10s anti-spam cooldown).",
       keywords = "!keys !key keystone auto responder party raid guild chat mythic+ /dg" },
+    { moduleKey = "STUDIO", category = "HUD_LOOK", viewKey = "THEME_STUDIO", tabIndex = 1, tabName = "Theme & Typography", tabLabel = "Theme & Typography", slash = "/ds studio",
+      title = "Reset Individual Module (Safe Reset)",
+      desc = "Capture a rolling Automatic Profile Backup first, then restore factory defaults for a single DynamicSuite module.",
+      keywords = "reset module individual defaults backup restore factory safe reset dynamicload dynamictalent dynamicprep dynamicmarker dynamiccursor dynamiczoom dynamicfps dynamicgroup dynamicbags dynamicchat dynamicmail dynamicvault dynamicdialogue" },
+    { moduleKey = "STUDIO", category = "HUD_LOOK", viewKey = "THEME_STUDIO", tabIndex = 1, tabName = "Theme & Typography", tabLabel = "Theme & Typography", slash = "/ds studio",
+      title = "Reset Entire Suite (Factory Defaults)",
+      desc = "Two-step guarded reset that saves an Automatic Profile Backup first, then resets all 13 modules and Hub settings cleanly.",
+      keywords = "reset entire suite all modules factory defaults backup wipe safe reset" },
+    { moduleKey = "STUDIO", category = "HUD_LOOK", viewKey = "THEME_STUDIO", tabIndex = 1, tabName = "Theme & Typography", tabLabel = "Theme & Typography", slash = "/ds studio",
+      title = "Restore Blizzard Defaults (Uninstall Prep)",
+      desc = "Restore all Blizzard CVars changed by DynamicFPS, DynamicZoom, DynamicBags, DynamicCursor, DynamicChat, and Hub Desktop Windows back to stock WoW settings.",
+      keywords = "restore blizzard defaults uninstall prep cleanup cvar cvars reset wow settings fps zoom bags cursor chat desktop windows" },
 }
 addonTable.SEARCH_INDEX_DATA = BUILTIN_SEARCH_SEED
 DynamicSuite.SEARCH_INDEX_DATA = BUILTIN_SEARCH_SEED

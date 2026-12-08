@@ -1981,14 +1981,31 @@ DynamicFPS.ApplyDeclutterAudioSetting = ApplyDeclutterAudioSetting
 -- ============================================================================
 local function GetStatusText()
     EnsureDBInitialized()
-    local zCtx = GetCurrentZoneContext()
-    local zLabel = ZONE_NAMES[zCtx] or "Outdoor"
+    local function SafeText(val, fb)
+        if val == nil then return fb end
+        if type(issecretvalue) == "function" then
+            local okS, sec = pcall(issecretvalue, val)
+            if okS and sec then return fb end
+        end
+        if type(canaccessvalue) == "function" then
+            local okA, acc = pcall(canaccessvalue, val)
+            if okA and not acc then return fb end
+        end
+        local okT, s = pcall(tostring, val)
+        return (okT and type(s) == "string" and s ~= "") and s or fb
+    end
+    local okCtx, zCtx = pcall(GetCurrentZoneContext)
+    if not okCtx or not zCtx then zCtx = "outdoor" end
+    local zLabel = SafeText(ZONE_NAMES[zCtx], "Outdoor")
     local zTbl = (DynamicFPSDB.zones and DynamicFPSDB.zones[zCtx]) or DEFAULT_DB.zones[zCtx]
-    local pKey = DetectMatchingPresetKey(zTbl, zCtx, DynamicFPSDB.activePresets and DynamicFPSDB.activePresets[zCtx])
-    local pName = (pKey == "SAVED_BASE" and "Saved Base") or (STARTER_PRESETS[pKey] and STARTER_PRESETS[pKey].label) or "Custom"
-    local sqMS, _, _, _, profileLabel, _, sqMode = CalculateTargetSpellQueueMS()
-    local sqTag = (sqMode == "SMART_AUTO" and ("Auto-" .. (profileLabel or "Spec"))) or (sqMode == "CUSTOM_MANUAL" and "Manual") or "Default"
-    return string.format("* %s: %s | Spell Queue: %dms (%s) | Telegraph Lock: ON", zLabel, pName, sqMS, sqTag)
+    local okPk, pKey = pcall(DetectMatchingPresetKey, zTbl, zCtx, DynamicFPSDB.activePresets and DynamicFPSDB.activePresets[zCtx])
+    pKey = okPk and pKey or nil
+    local pName = (pKey == "SAVED_BASE" and "Saved Base") or (STARTER_PRESETS[pKey] and SafeText(STARTER_PRESETS[pKey].label, "Custom")) or "Custom"
+    local okSq, sqMS, _, _, _, _, _, sqMode = pcall(CalculateTargetSpellQueueMS)
+    local safeMS = okSq and (tonumber(sqMS) or 200) or 200
+    local sqTag = (okSq and sqMode == "SMART_AUTO" and "Auto") or (okSq and sqMode == "CUSTOM_MANUAL" and "Manual") or "Default"
+    return string.format("|cFF94A3B8%s:|r |cFFFFFFFF%s|r |cFF475569|||r |cFF94A3B8Spell Queue:|r |cFFFFFFFF%dms (%s)|r |cFF475569|||r |cFF94A3B8Telegraph Lock:|r |cFF34D399On|r",
+        zLabel, pName, math.floor(safeMS + 0.5), sqTag)
 end
 DynamicFPS.GetStatusText = GetStatusText
 
@@ -4064,29 +4081,31 @@ local function RenderFPSEmbedded(parent)
     local dragStartScroll = 0
 
     local function RefreshThumbColor()
-        if isDraggingThumb or scrollThumb:IsMouseOver() then
+        if isDraggingThumb or scrollThumb.isHovered then
             local cr, cg, cb = GetSuiteAccentColor()
-            scrollThumb.tex:SetColorTexture(cr, cg, cb, 0.95)
+            scrollThumb.tex:SetColorTexture(cr, cg, cb, isDraggingThumb and 1.0 or 0.92)
         else
             scrollThumb.tex:SetColorTexture(0.38, 0.45, 0.56, 0.85)
         end
     end
 
     local function UpdateScrollbarVisual()
-        local viewH = scrollFrame:GetHeight() or 1
-        local contentH = scrollChild:GetHeight() or 1
+        if scrollFrame.UpdateScrollChildRect then pcall(scrollFrame.UpdateScrollChildRect, scrollFrame) end
+        local viewH = scrollFrame:GetHeight() or 0
+        local contentH = scrollChild:GetHeight() or 0
         local maxScroll = math.max(0, contentH - viewH)
 
-        if maxScroll <= 2 then
+        if viewH <= 1 or maxScroll <= 2 then
             scrollTrack:Hide()
-            if viewH > 40 then
-                scrollFrame:SetVerticalScroll(0)
-            end
+            scrollThumb:Hide()
+            scrollFrame:SetVerticalScroll(0)
             return
         end
 
         scrollTrack:Show()
-        local trackH = scrollTrack:GetHeight() or viewH
+        scrollThumb:Show()
+        local rawTrackH = scrollTrack:GetHeight() or 0
+        local trackH = (rawTrackH > 1) and rawTrackH or viewH
         local thumbH = math.max(28, math.min(trackH, (viewH / contentH) * trackH))
         scrollThumb:SetHeight(thumbH)
 
@@ -4160,8 +4179,8 @@ local function RenderFPSEmbedded(parent)
         UpdateScrollbarVisual()
     end
 
-    scrollThumb:SetScript("OnEnter", function() RefreshThumbColor() end)
-    scrollThumb:SetScript("OnLeave", function() RefreshThumbColor() end)
+    scrollThumb:SetScript("OnEnter", function(self) self.isHovered = true; RefreshThumbColor() end)
+    scrollThumb:SetScript("OnLeave", function(self) self.isHovered = false; RefreshThumbColor() end)
     scrollThumb:SetScript("OnMouseDown", function(self, button)
         if button ~= "LeftButton" then return end
         CloseActiveDropdownMenu()
@@ -4180,6 +4199,7 @@ local function RenderFPSEmbedded(parent)
     end)
     scrollThumb:SetScript("OnHide", function(self)
         isDraggingThumb = false
+        self.isHovered = false
         self:SetScript("OnUpdate", nil)
         RefreshThumbColor()
     end)
