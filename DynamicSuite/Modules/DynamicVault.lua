@@ -231,7 +231,7 @@ local DEFAULTS = {
     loginVaultReminder = true,
     syncDynamicBags    = true,
     filterMaxLevelOnly = false,
-    minLevelFilter     = 80,
+    minLevelFilter     = 90,
     showCurrencies     = true,
     showKeystones      = true,
     showRaidLockouts   = true,
@@ -271,12 +271,31 @@ local function EnsureDB()
         end
         _G.DynamicVaultDB.skinDefaultMigrated267 = true
     end
+    if not _G.DynamicVaultDB.minLevelMigrated90 then
+        if _G.DynamicVaultDB.minLevelFilter == 80 then
+            _G.DynamicVaultDB.minLevelFilter = 90
+        end
+        _G.DynamicVaultDB.minLevelMigrated90 = true
+    end
     return _G.DynamicVaultDB
 end
 
 -- ============================================================================
 -- 3. THEME & FONT INTEGRATION (1:1 DESIGN_SYSTEM.md)
 -- ============================================================================
+local function SurfaceToRGBA(col, fallback, alphaOverride)
+    if type(col) == "table" then
+        local r = col.r or col[1]
+        local g = col.g or col[2]
+        local b = col.b or col[3]
+        local a = alphaOverride or col.a or col[4] or fallback[4] or 1
+        if type(r) == "number" and type(g) == "number" and type(b) == "number" then
+            return { r, g, b, a }
+        end
+    end
+    return { fallback[1], fallback[2], fallback[3], alphaOverride or fallback[4] or 1 }
+end
+
 local function GetTheme()
     local ar, ag, ab = 0.220, 0.741, 0.973
     if _G.DynamicSuite and type(_G.DynamicSuite.GetSuiteAccent) == "function" then
@@ -288,15 +307,39 @@ local function GetTheme()
         local ok, r, g, b = pcall(_G.DynamicSuite.UI.GetActiveAccentColor)
         if ok and type(r) == "number" then ar, ag, ab = r, g, b end
     end
+
+    local rawSurf = nil
+    if _G.DynamicSuite and _G.DynamicSuite.UI and type(_G.DynamicSuite.UI.GetActiveSurfaceColors) == "function" then
+        local okS, s = pcall(_G.DynamicSuite.UI.GetActiveSurfaceColors)
+        if okS and type(s) == "table" then
+            rawSurf = s
+        end
+    end
+
+    local headerCol = SurfaceToRGBA(rawSurf and rawSurf.header, { 0.015, 0.018, 0.024, 1.00 })
+    local panelCol  = SurfaceToRGBA(rawSurf and rawSurf.panel,  { 0.035, 0.039, 0.051, 0.99 })
+    local cardCol   = SurfaceToRGBA(rawSurf and rawSurf.card,   { 0.055, 0.063, 0.082, 0.96 })
+    local bevelCol  = SurfaceToRGBA(rawSurf and rawSurf.rail,   { 0.024, 0.027, 0.035, 0.98 })
+    local secAlpha  = math.min(0.85, (panelCol[4] or 0.99) * 0.78)
+    local tabOffCol = {
+        math.min(1, cardCol[1] + 0.018),
+        math.min(1, cardCol[2] + 0.022),
+        math.min(1, cardCol[3] + 0.030),
+        0.96,
+    }
     local surf = {
-        bg     = { 0.031, 0.039, 0.055, 0.98 },
-        card   = { 0.055, 0.067, 0.094, 0.94 },
-        bevel  = { 0.043, 0.051, 0.071, 0.98 },
-        tabOff = { 0.078, 0.090, 0.122, 0.96 },
-        border = { 0.145, 0.165, 0.212, 0.95 },
+        bg      = panelCol,
+        panel   = panelCol,
+        header  = headerCol,
+        card    = cardCol,
+        bevel   = bevelCol,
+        section = { panelCol[1], panelCol[2], panelCol[3], secAlpha },
+        tabOff  = tabOffCol,
+        border  = { 0.145, 0.165, 0.212, 0.95 },
     }
     return surf, { r = ar, g = ag, b = ab }
 end
+DynamicVault.GetTheme = GetTheme
 
 local ellesmereSkinHandle = nil
 local function EnsureEllesmereSkinRegistered()
@@ -428,18 +471,18 @@ local function ScanCharacterCurrencies()
                     local hex = "94A3B8"
                     local order = 6
                     if low:find("weathered", 1, true) or low:find("adventurer", 1, true) then
-                        short = low:find("adventurer", 1, true) and "Adv" or "Weath"; hex = "22C55E"; order = 1
+                        short = low:find("adventurer", 1, true) and "Adv" or "Weath"; hex = "34D399"; order = 1
                     elseif low:find("carved", 1, true) or low:find("veteran", 1, true) then
                         short = low:find("veteran", 1, true) and "Vet" or "Carved"; hex = "38BDF8"; order = 2
                     elseif low:find("champion", 1, true) then
-                        short = "Champ"; hex = "06B6D4"; order = 3
+                        short = "Champ"; hex = "C084FC"; order = 3
                     elseif low:find("runed", 1, true) or low:find("hero", 1, true) then
-                        short = low:find("hero", 1, true) and "Hero" or "Runed"; hex = "A855F7"; order = 4
+                        short = low:find("hero", 1, true) and "Hero" or "Runed"; hex = "FACC15"; order = 4
                     elseif low:find("gilded", 1, true) or low:find("myth", 1, true) then
-                        short = low:find("myth", 1, true) and "Myth" or "Gilded"; hex = "F59E0B"; order = 5
+                        short = low:find("myth", 1, true) and "Myth" or "Gilded"; hex = "FB923C"; order = 5
                     end
                     local earned = SafeNum(info.totalEarned, 0)
-                    if not seenCrests[short] and (qty > 0 or maxQ > 0) then
+                    if not seenCrests[short] and (qty > 0 or earned > 0 or maxQ > 0) then
                         seenCrests[short] = true
                         table.insert(res.crests, {
                             name   = name,
@@ -470,6 +513,7 @@ local function ScanCharacterCurrencies()
 
     return res
 end
+DynamicVault.ScanCharacterCurrencies = ScanCharacterCurrencies
 
 local function ScanRaidLockouts()
     local lockouts = {}
@@ -695,7 +739,7 @@ local function SyncDynamicBagsAlts(db)
                     name       = SafeStr(bData.name, nPart or cKey),
                     realm      = SafeStr(bData.realm, rPart or ""),
                     classFile  = SafeStr(bData.classFile or bData.class, "WARRIOR"),
-                    level      = SafeNum(bData.level, 80),
+                    level      = SafeNum(bData.level, 90),
                     ilvl       = 0,
                     rating     = 0,
                     gold       = SafeNum(bData.gold or bData.money, 0),
@@ -722,6 +766,33 @@ local function SyncDynamicBagsAlts(db)
 end
 
 local RefreshEmbeddedUI -- forward decl
+local ShowCharacterVaultTooltip -- forward decl
+
+local function GetWarbandBankGold()
+    local vaultTbl = _G.DynamicBagsDB and _G.DynamicBagsDB.vault
+    if type(vaultTbl) == "table" and type(vaultTbl.warbandBank) == "table" and vaultTbl.warbandBank.money ~= nil then
+        local m = SafeNum(vaultTbl.warbandBank.money, -1)
+        if m > 0 then return m end
+    end
+    if C_Bank and type(C_Bank.FetchDepositedMoney) == "function"
+        and _G.Enum and _G.Enum.BankType and _G.Enum.BankType.Account ~= nil then
+        local ok, liveMoney = pcall(C_Bank.FetchDepositedMoney, _G.Enum.BankType.Account)
+        if ok and not SafeIsSecret(liveMoney) then
+            local lm = SafeNum(liveMoney, -1)
+            if lm > 0 then return lm end
+        end
+    end
+    if type(vaultTbl) == "table" then
+        if type(vaultTbl.warbandBank) == "table" and vaultTbl.warbandBank.money ~= nil then
+            return math.max(0, SafeNum(vaultTbl.warbandBank.money, 0))
+        end
+        if vaultTbl.warbandGold ~= nil then
+            return math.max(0, SafeNum(vaultTbl.warbandGold, 0))
+        end
+    end
+    return 0
+end
+DynamicVault.GetWarbandBankGold = GetWarbandBankGold
 
 function DynamicVault:SnapshotCurrentCharacter(silent)
     local db = EnsureDB()
@@ -835,7 +906,7 @@ local function CreateSectionBox(parent, yOffset)
     local box = CreateFrame("Frame", nil, parent, "BackdropTemplate")
     box:SetPoint("TOPLEFT", parent, "TOPLEFT", 0, yOffset)
     box:SetPoint("TOPRIGHT", parent, "TOPRIGHT", 0, yOffset)
-    ApplyBackdrop(box, { 0.031, 0.039, 0.055, 0.72 }, { 1, 1, 1, 0.08 })
+    ApplyBackdrop(box, surf.section, { 1, 1, 1, 0.08 })
     return box
 end
 
@@ -882,7 +953,7 @@ local function CreateStyledButton(parent, label, width, height, primary, onClick
     local surf, acc = GetTheme()
     local btn = CreateFrame("Button", nil, parent, "BackdropTemplate")
     btn:SetSize(width or 110, height or 24)
-    local baseBg = primary and { acc.r * 0.42, acc.g * 0.42, acc.b * 0.42, 0.96 } or { 0.078, 0.090, 0.122, 0.96 }
+    local baseBg = primary and { acc.r * 0.42, acc.g * 0.42, acc.b * 0.42, 0.96 } or surf.tabOff
     local baseBd = primary and { acc.r, acc.g, acc.b, 0.95 } or surf.border
     ApplyBackdrop(btn, baseBg, baseBd)
 
@@ -899,7 +970,10 @@ local function CreateStyledButton(parent, label, width, height, primary, onClick
         fs:SetTextColor(1, 1, 1, 1)
     end)
     btn:SetScript("OnLeave", function(s)
-        ApplyBackdrop(s, baseBg, baseBd)
+        local s2, a2 = GetTheme()
+        local bg2 = primary and { a2.r * 0.42, a2.g * 0.42, a2.b * 0.42, 0.96 } or s2.tabOff
+        local bd2 = primary and { a2.r, a2.g, a2.b, 0.95 } or s2.border
+        ApplyBackdrop(s, bg2, bd2)
         fs:SetTextColor(primary and 1 or 0.88, primary and 1 or 0.92, primary and 1 or 0.96, 1)
     end)
     btn:SetScript("OnClick", function()
@@ -920,7 +994,7 @@ local function CreateSegmentedSwitchCard(parent, yOffset, title, desc, getter, s
     local track = CreateFrame("Frame", nil, card, "BackdropTemplate")
     track:SetSize(156, 26)
     track:SetPoint("RIGHT", card, "RIGHT", -12, 0)
-    ApplyBackdrop(track, { 0.043, 0.051, 0.071, 0.98 }, { 1, 1, 1, 0.08 })
+    ApplyBackdrop(track, surf.bevel, { 1, 1, 1, 0.08 })
 
     local titleFs = card:CreateFontString(nil, "OVERLAY")
     SetFontSafe(titleFs, 11.5, "")
@@ -1191,7 +1265,7 @@ local function GetSortedCharacters(db)
     for cKey, ch in pairs(db.characters or {}) do
         if type(ch) == "table" then
             local lvl = SafeNum(ch.level, 1)
-            local passLvl = (not db.filterMaxLevelOnly) or (lvl >= SafeNum(db.minLevelFilter, 80)) or (cKey == pKey)
+            local passLvl = (not db.filterMaxLevelOnly) or (lvl >= SafeNum(db.minLevelFilter, 90)) or (cKey == pKey)
             if passLvl then
                 table.insert(list, ch)
             end
@@ -1293,7 +1367,7 @@ local function RenderVaultEmbedded(parent)
     tabBar:SetHeight(34)
     tabBar:SetPoint("TOPLEFT", root, "TOPLEFT", 14, -10)
     tabBar:SetPoint("TOPRIGHT", root, "TOPRIGHT", -16, -10)
-    ApplyBackdrop(tabBar, { 0.043, 0.051, 0.071, 0.98 }, { 1, 1, 1, 0.08 })
+    ApplyBackdrop(tabBar, surf.bevel, { 1, 1, 1, 0.08 })
 
     local tabs = {
         { id = 1, label = "Account Matrix" },
@@ -1324,14 +1398,14 @@ local function RenderVaultEmbedded(parent)
     end
 
     local function StyleVaultTabs()
-        local _, a = GetTheme()
+        local s2, a = GetTheme()
         for _, btn in ipairs(tabBtns) do
             local active = (db.activeSubTab == btn.tabId)
             if active then
                 ApplyBackdrop(btn, { a.r * 0.42, a.g * 0.42, a.b * 0.42, 0.98 }, { a.r, a.g, a.b, 0.95 })
                 btn.label:SetTextColor(1, 1, 1, 1)
             else
-                ApplyBackdrop(btn, { 0.078, 0.090, 0.122, 0.96 }, { 0.145, 0.165, 0.212, 0.95 })
+                ApplyBackdrop(btn, s2.tabOff, s2.border)
                 btn.label:SetTextColor(0.68, 0.74, 0.82, 1.0)
             end
         end
@@ -1382,7 +1456,7 @@ local function RenderVaultEmbedded(parent)
     track:SetPoint("BOTTOMRIGHT", scrollFrame, "BOTTOMRIGHT", 10, 2)
     track:EnableMouse(true)
     track:SetHitRectInsets(-5, -5, 0, 0)
-    ApplyBackdrop(track, { 0.043, 0.051, 0.071, 0.85 }, { 0, 0, 0, 0 })
+    ApplyBackdrop(track, surf.bevel, { 0, 0, 0, 0 })
 
     local thumb = CreateFrame("Button", nil, track)
     thumb:SetWidth(4)
@@ -1519,6 +1593,8 @@ local function RenderVaultEmbedded(parent)
         UpdateScrollBar()
     end)
     scrollFrame:SetScript("OnShow", UpdateScrollBar)
+    root.scrollFrame = scrollFrame
+    root.UpdateScrollBar = UpdateScrollBar
 
     local y = 0
     local tabId = db.activeSubTab or 1
@@ -1529,7 +1605,7 @@ local function RenderVaultEmbedded(parent)
         banner:SetHeight(48)
         banner:SetPoint("TOPLEFT", scrollContent, "TOPLEFT", 0, y)
         banner:SetPoint("TOPRIGHT", scrollContent, "TOPRIGHT", 0, y)
-        ApplyBackdrop(banner, { 0.043, 0.051, 0.071, 0.96 }, { acc.r, acc.g, acc.b, 0.45 })
+        ApplyBackdrop(banner, surf.bevel, { acc.r, acc.g, acc.b, 0.45 })
 
         local secsLeft = (C_DateAndTime and C_DateAndTime.GetSecondsUntilWeeklyReset) and SafeNum(C_DateAndTime.GetSecondsUntilWeeklyReset(), 0) or 0
         local pKey = GetPlayerKey()
@@ -1582,11 +1658,12 @@ local function RenderVaultEmbedded(parent)
                 if cData.vault and cData.vault.hasAvailableReward then readyCount = readyCount + 1 end
             end
         end
-        local wbGold = (_G.DynamicBagsDB and _G.DynamicBagsDB.vault and SafeNum(_G.DynamicBagsDB.vault.warbandGold, 0)) or 0
+        local wbGold = GetWarbandBankGold()
         totalGold = totalGold + wbGold
         bSub:SetText(string.format("%d Alts  |  Account Gold: |cFFFCD34D%s|r  |  Total Keys: |cFFFBBF24%d|r%s",
             charCount, FormatGoldCompact(totalGold), totalKeys,
             readyCount > 0 and string.format("  |  |cFFFBBF24%d Vault(s) Ready|r", readyCount) or ""))
+        root.bannerSub = bSub
 
         y = y - 56
 
@@ -1607,7 +1684,7 @@ local function RenderVaultEmbedded(parent)
         end)
         sortBtn:SetPoint("LEFT", bar, "LEFT", 8, 0)
 
-        local lvlBtn = CreateStyledButton(bar, db.filterMaxLevelOnly and string.format("Level %d+: ON", SafeNum(db.minLevelFilter, 80)) or "Show: All Levels", 118, 22, db.filterMaxLevelOnly, function()
+        local lvlBtn = CreateStyledButton(bar, db.filterMaxLevelOnly and string.format("Level %d+: ON", SafeNum(db.minLevelFilter, 90)) or "Show: All Levels", 118, 22, db.filterMaxLevelOnly, function()
             db.filterMaxLevelOnly = not db.filterMaxLevelOnly
             RenderVaultEmbedded(parent)
         end)
@@ -1630,7 +1707,7 @@ local function RenderVaultEmbedded(parent)
             bdBar:SetHeight(30)
             bdBar:SetPoint("TOPLEFT", scrollContent, "TOPLEFT", 0, y)
             bdBar:SetPoint("TOPRIGHT", scrollContent, "TOPRIGHT", 0, y)
-            ApplyBackdrop(bdBar, { 0.043, 0.051, 0.071, 0.96 }, { 0.96, 0.62, 0.04, 0.45 })
+            ApplyBackdrop(bdBar, surf.bevel, { 0.96, 0.62, 0.04, 0.45 })
 
             local dNames = {}
             for i = 1, math.min(#db.bountifulDelves, 5) do
@@ -1785,20 +1862,33 @@ local function RenderVaultEmbedded(parent)
                         table.insert(cParts, string.format("|cFF38BDF8Catalyst:|r %d", SafeNum(cur.catalyst, 0)))
                     end
                     for _, cr in ipairs(cur.crests or {}) do
-                        local capTxt = (SafeNum(cr.maxQty, 0) > 0) and string.format("/%d", SafeNum(cr.maxQty, 0)) or ""
-                        table.insert(cParts, string.format("|cFF%s%s:|r %d%s", cr.hex or "94A3B8", cr.short or "Crest", SafeNum(cr.qty, 0), capTxt))
+                        local qty = SafeNum(cr.qty, 0)
+                        local earned = SafeNum(cr.earned, 0)
+                        local maxQ = SafeNum(cr.maxQty, 0)
+                        local capTxt = (maxQ > 0 and earned > 0) and string.format(" |cFF64748B(%d/%d)|r", earned, maxQ) or ""
+                        table.insert(cParts, string.format("|cFF%s%s:|r %d%s", cr.hex or "94A3B8", cr.short or "Crest", qty, capTxt))
                     end
                     if SafeNum(ch.gold, 0) > 0 then
                         table.insert(cParts, string.format("|cFFFCD34D%s|r", FormatGoldCompact(ch.gold)))
                     end
-                    local curFs = card:CreateFontString(nil, "OVERLAY")
+                    local curHit = CreateFrame("Frame", nil, card)
+                    curHit:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 12, 4)
+                    curHit:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -12, 4)
+                    curHit:SetHeight(18)
+                    curHit:EnableMouse(true)
+                    curHit:SetScript("OnEnter", function(s) ShowCharacterVaultTooltip(s, ch) end)
+                    curHit:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+
+                    local curFs = curHit:CreateFontString(nil, "OVERLAY")
                     SetFontSafe(curFs, 9.5, "")
-                    curFs:SetPoint("BOTTOMLEFT", card, "BOTTOMLEFT", 12, 9)
-                    curFs:SetPoint("BOTTOMRIGHT", card, "BOTTOMRIGHT", -12, 9)
+                    curFs:SetPoint("LEFT", curHit, "LEFT", 0, 0)
+                    curFs:SetPoint("RIGHT", curHit, "RIGHT", 0, 0)
                     curFs:SetJustifyH("LEFT")
                     curFs:SetWordWrap(false)
                     curFs:SetTextColor(0.76, 0.82, 0.90, 0.95)
                     curFs:SetText(table.concat(cParts, "   |   "))
+                    card.curFs = curFs
+                    if not root.firstCardCurFs then root.firstCardCurFs = curFs end
                 end
 
                 y = y - (cardH + 8)
@@ -1894,7 +1984,7 @@ local function RenderVaultEmbedded(parent)
         addBar:SetHeight(34)
         addBar:SetPoint("TOPLEFT", sec2, "TOPLEFT", 12, sy2)
         addBar:SetPoint("TOPRIGHT", sec2, "TOPRIGHT", -12, sy2)
-        ApplyBackdrop(addBar, { 0.043, 0.051, 0.071, 0.98 }, { 1, 1, 1, 0.08 })
+        ApplyBackdrop(addBar, surf.bevel, { 1, 1, 1, 0.08 })
 
         local newScope = "CHAR"
         local scopeBtn = CreateStyledButton(addBar, "Scope: Char", 86, 22, false, function(s)
@@ -1953,7 +2043,7 @@ local function RenderVaultEmbedded(parent)
             local chk = CreateFrame("Button", nil, row, "BackdropTemplate")
             chk:SetSize(16, 16)
             chk:SetPoint("LEFT", row, "LEFT", 12, 0)
-            ApplyBackdrop(chk, { 0.043, 0.051, 0.071, 0.98 }, isDone and { acc.r, acc.g, acc.b, 0.95 } or surf.border)
+            ApplyBackdrop(chk, surf.bevel, isDone and { acc.r, acc.g, acc.b, 0.95 } or surf.border)
             if isDone then
                 local dot = CreateSolidTex(chk, "OVERLAY", 2, acc.r, acc.g, acc.b, 1.0)
                 dot:SetSize(8, 8)
@@ -2069,7 +2159,7 @@ local function RenderVaultEmbedded(parent)
         local _, dy6 = CreateSliderCard(sec1, sy, "Minimum Level Filter Threshold",
             "Characters below this level are hidden when the Level filter is active on Tab 1.",
             1, 90, 1,
-            function() return db.minLevelFilter or 80 end,
+            function() return db.minLevelFilter or 90 end,
             function(v) db.minLevelFilter = v end,
             function(v) return string.format("Lv %d+", v) end)
         sy = sy + dy6
@@ -2122,6 +2212,32 @@ RefreshEmbeddedUI = function()
     end
 end
 
+local function SelectVaultSubTab(a1, a2)
+    local rawIdx = (type(a1) == "number") and a1 or a2
+    local idx = math.floor(SafeNum(rawIdx, 1))
+    if idx < 1 then
+        idx = 1
+    elseif idx > 3 then
+        idx = 3
+    end
+    local db = EnsureDB()
+    db.activeSubTab = idx
+    if activeEmbeddedRoot and activeEmbeddedRoot:GetParent() then
+        local isVis = (activeEmbeddedRoot.IsVisible and activeEmbeddedRoot:IsVisible())
+            or ((not activeEmbeddedRoot.IsVisible) and activeEmbeddedRoot:IsShown())
+        if isVis then
+            local newRoot = RenderVaultEmbedded(activeEmbeddedRoot:GetParent())
+            if newRoot and newRoot.scrollFrame and newRoot.scrollFrame.SetVerticalScroll then
+                newRoot.scrollFrame:SetVerticalScroll(0)
+                if newRoot.UpdateScrollBar then newRoot.UpdateScrollBar() end
+            end
+        end
+    end
+    return idx
+end
+DynamicVault.SelectSubTab = SelectVaultSubTab
+DynamicVault.SelectTab    = SelectVaultSubTab
+
 function DynamicVault:ResetModuleDefaults()
     local db = EnsureDB()
     local keepChars = db.characters
@@ -2129,6 +2245,8 @@ function DynamicVault:ResetModuleDefaults()
     local keepFavs  = db.favourites
     wipe(db)
     CopyDefaults(db, DEFAULTS)
+    db.skinDefaultMigrated267 = true
+    db.minLevelMigrated90     = true
     db.characters  = keepChars or {}
     db.customTasks = keepTasks or {}
     db.favourites  = keepFavs or {}
@@ -2143,7 +2261,7 @@ local vaultDockFrame = nil
 local vaultDockHooked = false
 local screenOverlayFrame = nil
 
-local function ShowCharacterVaultTooltip(owner, ch)
+ShowCharacterVaultTooltip = function(owner, ch)
     if not owner or not ch or not GameTooltip then return end
     GameTooltip:SetOwner(owner, "ANCHOR_BOTTOM")
     local hex = GetClassHex(ch.classFile)
@@ -2194,8 +2312,14 @@ local function ShowCharacterVaultTooltip(owner, ch)
         GameTooltip:AddDoubleLine("Catalyst Charges", tostring(SafeNum(cur.catalyst, 0)), 0.65, 0.72, 0.82, 0.22, 0.74, 0.97)
     end
     for _, cr in ipairs(cur.crests or {}) do
-        local capTxt = (SafeNum(cr.maxQty, 0) > 0) and string.format(" / %d", SafeNum(cr.maxQty, 0)) or ""
-        GameTooltip:AddDoubleLine(SafeStr(cr.name, cr.short or "Crest"), tostring(SafeNum(cr.qty, 0)) .. capTxt, 0.65, 0.72, 0.82, 0.92, 0.95, 1.0)
+        local qty = SafeNum(cr.qty, 0)
+        local earned = SafeNum(cr.earned, 0)
+        local maxQ = SafeNum(cr.maxQty, 0)
+        local capTxt = (maxQ > 0) and string.format("  |cFF94A3B8(Earned %d/%d)|r", earned, maxQ) or ""
+        GameTooltip:AddDoubleLine(
+            string.format("|cFF%s%s|r", cr.hex or "94A3B8", SafeStr(cr.name, cr.short or "Crest")),
+            tostring(qty) .. capTxt,
+            1, 1, 1, 0.92, 0.95, 1.0)
     end
     if type(ch.keystone) == "table" and SafeNum(ch.keystone.level, 0) > 0 then
         GameTooltip:AddDoubleLine("Keystone", string.format("+%d %s", ch.keystone.level, SafeStr(ch.keystone.name, "")), 0.65, 0.72, 0.82, 0.75, 0.52, 0.98)
@@ -2214,6 +2338,7 @@ local function ShowCharacterVaultTooltip(owner, ch)
     end
     GameTooltip:Show()
 end
+DynamicVault.ShowCharacterVaultTooltip = ShowCharacterVaultTooltip
 
 local function RefreshGreatVaultDock()
     local db = EnsureDB()
@@ -2249,6 +2374,26 @@ local function RefreshGreatVaultDock()
         end)
         bar.openMatrixBtn:SetPoint("TOPRIGHT", bar, "TOPRIGHT", -8, -5)
 
+        bar.helpBtn = CreateStyledButton(bar, "?", 20, 20, false, function()
+            if _G.DynamicSuite and type(_G.DynamicSuite.ShowModuleQuickGuide) == "function" then
+                _G.DynamicSuite.ShowModuleQuickGuide("vault")
+            else
+                DynamicVault:Open()
+            end
+        end)
+        bar.helpBtn:SetPoint("RIGHT", bar.openMatrixBtn, "LEFT", -4, 0)
+        bar.helpBtn:HookScript("OnEnter", function(s)
+            if GameTooltip then
+                GameTooltip:SetOwner(s, "ANCHOR_TOP")
+                GameTooltip:SetText("DynamicVault Quick Guide", 1, 1, 1)
+                GameTooltip:AddLine("View quick tips for Great Vault slots, Bountiful Delves, and weekly checklists.", 0.80, 0.84, 0.90, true)
+                GameTooltip:Show()
+            end
+        end)
+        bar.helpBtn:HookScript("OnLeave", function()
+            if GameTooltip then GameTooltip:Hide() end
+        end)
+
         bar.chips = {}
         vaultDockFrame = bar
     end
@@ -2280,15 +2425,23 @@ local function RefreshGreatVaultDock()
 
     bar.headText:ClearAllPoints()
     if showAltRow then
-        bar.headText:SetPoint("TOPLEFT", bar, "TOPLEFT", 12, -8)
-        bar.headText:SetPoint("TOPRIGHT", bar, "TOPRIGHT", -124, -8)
         bar.openMatrixBtn:ClearAllPoints()
         bar.openMatrixBtn:SetPoint("TOPRIGHT", bar, "TOPRIGHT", -8, -6)
+        if bar.helpBtn then
+            bar.helpBtn:ClearAllPoints()
+            bar.helpBtn:SetPoint("RIGHT", bar.openMatrixBtn, "LEFT", -4, 0)
+        end
+        bar.headText:SetPoint("TOPLEFT", bar, "TOPLEFT", 12, -8)
+        bar.headText:SetPoint("RIGHT", bar.helpBtn or bar.openMatrixBtn, "LEFT", -8, 0)
     else
-        bar.headText:SetPoint("LEFT", bar, "LEFT", 12, 0)
-        bar.headText:SetPoint("RIGHT", bar, "RIGHT", -124, 0)
         bar.openMatrixBtn:ClearAllPoints()
         bar.openMatrixBtn:SetPoint("RIGHT", bar, "RIGHT", -8, 0)
+        if bar.helpBtn then
+            bar.helpBtn:ClearAllPoints()
+            bar.helpBtn:SetPoint("RIGHT", bar.openMatrixBtn, "LEFT", -4, 0)
+        end
+        bar.headText:SetPoint("LEFT", bar, "LEFT", 12, 0)
+        bar.headText:SetPoint("RIGHT", bar.helpBtn or bar.openMatrixBtn, "LEFT", -8, 0)
     end
 
     local secsLeft = (C_DateAndTime and C_DateAndTime.GetSecondsUntilWeeklyReset) and SafeNum(C_DateAndTime.GetSecondsUntilWeeklyReset(), 0) or 0
@@ -2518,6 +2671,7 @@ function DynamicVault:Open()
         hdr:SetPoint("TOPLEFT", f, "TOPLEFT", 1, -1)
         hdr:SetPoint("TOPRIGHT", f, "TOPRIGHT", -1, -1)
         ApplyBackdrop(hdr, surf.header, surf.border)
+        f.hdr = hdr
 
         local topLine = CreateSolidTex(hdr, "OVERLAY", 4, acc.r, acc.g, acc.b, 1.0)
         topLine:SetHeight(2)
@@ -2541,6 +2695,7 @@ function DynamicVault:Open()
         footer:SetPoint("BOTTOMLEFT", f, "BOTTOMLEFT", 1, 1)
         footer:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -1, 1)
         ApplyBackdrop(footer, surf.header, surf.border)
+        f.footer = footer
 
         local resetBtn = CreateStyledButton(footer, "Reset DynamicVault", 148, 24, false, function()
             DynamicVault:ResetModuleDefaults()
@@ -2599,6 +2754,12 @@ function DynamicVault:ApplyTheme()
     local surf, acc = GetTheme()
     if standaloneWin then
         ApplyBackdrop(standaloneWin, surf.bg, { acc.r, acc.g, acc.b, 0.90 })
+        if standaloneWin.hdr then
+            ApplyBackdrop(standaloneWin.hdr, surf.header, surf.border)
+        end
+        if standaloneWin.footer then
+            ApplyBackdrop(standaloneWin.footer, surf.header, surf.border)
+        end
         if standaloneWin.topLine then
             standaloneWin.topLine:SetColorTexture(acc.r, acc.g, acc.b, 1.0)
         end
@@ -2624,13 +2785,13 @@ DynamicVault.Reset               = function() return DynamicVault:ResetModuleDef
 DynamicVault.CHANGELOG = {
     {
         version = VERSION,
-        date = "06/12/2026",
+        date = "08/12/2026",
         entries = {
+            { type = "FIX", text = "Midnight Parity & Theme Sync Pass (08/12/2026): Fixed Account Matrix Warband Bank gold reading (DynamicBagsDB.vault.warbandBank.money with live C_Bank fallback); updated default Minimum Level Filter to 90 with a one-time non-destructive 80 -> 90 migration; synced live Suite Studio surface themes including Pitch OLED with safe standalone header/footer fallbacks; added SelectSubTab/SelectTab deep-linking for /ds search; and aligned Midnight Crest colours and seasonal earned cap readouts." },
             { type = "IMPROVED", text = "Release v2.12.0 - Full Declarative /ds Search Coverage (06/12/2026): Added complete declarative /ds search entries for Great Vault matrix filters, Bountiful Delves tracking, Weekly Checklists, and Great Vault dock settings without breaking lazy workspace loading." },
             { type = "UI", text = "Release v2.10.2 - Pass 6 Standalone Parity, 3-Way Scrollbar & 800x520 Clamping (25/11/2026): Made DynamicVaultStandaloneFrame resizable (740x480 to 1280x860) with a 40px header, 36px Reset/Reload footer, 14x14 live-accent resize grip, and ApplyTheme border repaint; upgraded the workspace scrollbar to full 3-way interaction (mousewheel, track click-to-jump, and draggable thumb with live accent highlight); right-clamped Tab 1 banner titles, filter hint, character names, proportional Raid/Myth+/Delves tracks, and Tab 2 checklist rows for clean 800x520 layout; tightened Tab 3 switch titles; and fixed the empty-state prompt ('Click Refresh to snapshot your current character.')." },
             { type = "UI", text = "Release v2.7.0 (21/11/2026): Standardised settings toggle switches (68px Off / 84px Enabled inside 156x26px) and 256x26px Precision Track sliders (6x14px thumb, 52px readout, mousewheel & hover highlight), and anchored card titles/descriptions relative to right-hand controls with 2-line wrapping so nothing clips at 800x520." },
             { type = "FIX", text = "Release v2.6.9 (21/11/2026): Fixed a Great Vault top dock width calculation error when 2 or more alts are tracked, enabled Escape key closing on the standalone /dv window, cleaned up legacy /dv overlay hints to point to DynamicPrep's Top Info Bar, and registered DynamicVault's changelog with DynamicSuite." },
-            { type = "NEW", text = "Initial v2.5.0 Release (19/11/2026): Added DynamicVault (/dv, /dynamicvault) with Account-Wide Great Vault Matrix (Raid, Mythic+, and World/Delves 3-slot progress and target iLvl), live Restored Coffer Keys / Shards / Catalyst / Seasonal Crests tracking, Weekly Reset countdown and automatic rollover, Owned Keystone details, Auto-Tracked & Custom Weekly Checklists, 1-click Open Great Vault anywhere (/dv open), and full DynamicSuite + DynamicBags Alt Vault integration." },
         },
     },
 }
@@ -2678,6 +2839,8 @@ local function RegisterWithDynamicSuite()
         ApplyTheme          = function() DynamicVault:ApplyTheme() end,
         ApplyThemeToUI      = function() DynamicVault:ApplyTheme() end,
         RefreshTheme        = function() DynamicVault:ApplyTheme() end,
+        SelectSubTab        = SelectVaultSubTab,
+        SelectTab           = SelectVaultSubTab,
         ResetDefaults       = function() DynamicVault:ResetModuleDefaults() end,
         ResetModuleDefaults = function() DynamicVault:ResetModuleDefaults() end,
         ResetModule         = function() DynamicVault:ResetModuleDefaults() end,

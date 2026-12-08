@@ -155,8 +155,10 @@ local S = {
     buttons = {},       -- ["bag:slot"] = secure item button
     sessionNew = {},    -- ["bag:slot:link"] = true
     setLookup = {},     -- ["bag:slot"] = equipment set name
-    bindCache = {},     -- ["bag:slot:link"] = { binding, unusable }
+    bindCache = {},     -- ["bag:slot:link"] = { binding, unusable, upgradeTrack, upgradeTrackTag, sawSoulbound }
+    decorCache = {},    -- [itemID or link] = boolean
     qualityCache = {},  -- [link or itemID] = { q, maxTiers, atlas } or false
+    warboundDepositActive = false,
     bagIDs = {},
     equipGen = 0,
     layout = nil,
@@ -210,6 +212,7 @@ local IC = {
     Enhancement = (Enum and Enum.ItemClass and Enum.ItemClass.ItemEnhancement) or 8,
     Recipe = (Enum and Enum.ItemClass and Enum.ItemClass.Recipe) or 9,
     Quest = (Enum and Enum.ItemClass and Enum.ItemClass.Questitem) or 12,
+    Housing = (Enum and Enum.ItemClass and Enum.ItemClass.Housing) or nil,
 }
 local QUALITY_POOR = (Enum and Enum.ItemQuality and Enum.ItemQuality.Poor) or 0
 
@@ -269,19 +272,19 @@ local PRESETS = {
         label = "Mythic+ & Raid Ready", shortLabel = "Mythic+ & Raid", viewMode = "CATEGORY",
         order = { "new", "consumable", "keystone", "eqset", "boe", "gear", "gems", "wue", "quest", "craft", "misc", "junk" },
         cats = { new = true, consumable = true, keystone = true, eqset = true, boe = true, gear = true, gems = true, wue = true, quest = true, craft = true, misc = true, junk = true },
-        splits = { splitEqSets = true, splitConsumables = true, splitGearSlots = true, splitUpgrades = false, splitBindSlots = false, splitGemsEnchants = true, splitReagents = true, splitCollectibles = true },
+        splits = { splitEqSets = true, splitConsumables = true, splitGearSlots = true, splitUpgrades = false, splitBindSlots = false, splitGemsEnchants = true, splitReagents = true, splitCollectibles = true, splitHousingDecor = true },
     },
     COLLECTOR = {
         label = "Collector & Open World", shortLabel = "Collector", viewMode = "CATEGORY",
         order = { "new", "wue", "boe", "quest", "misc", "craft", "eqset", "gear", "gems", "consumable", "keystone", "junk" },
         cats = { new = true, wue = true, boe = true, quest = true, misc = true, craft = true, eqset = true, gear = true, gems = true, consumable = true, keystone = true, junk = true },
-        splits = { splitEqSets = true, splitConsumables = false, splitGearSlots = true, splitUpgrades = true, splitBindSlots = true, splitGemsEnchants = false, splitReagents = true, splitCollectibles = true },
+        splits = { splitEqSets = true, splitConsumables = false, splitGearSlots = true, splitUpgrades = true, splitBindSlots = true, splitGemsEnchants = false, splitReagents = true, splitCollectibles = true, splitHousingDecor = true },
     },
     MINIMAL = {
         label = "Minimalist Compact", shortLabel = "Minimalist", viewMode = "CATEGORY",
         order = { "new", "keystone", "consumable", "eqset", "gear", "craft", "quest", "misc", "junk", "boe", "wue", "gems" },
         cats = { new = true, keystone = true, consumable = true, eqset = true, gear = true, craft = true, quest = true, misc = true, junk = true, boe = false, wue = false, gems = false },
-        splits = { splitEqSets = false, splitConsumables = false, splitGearSlots = false, splitUpgrades = false, splitBindSlots = false, splitGemsEnchants = false, splitReagents = false, splitCollectibles = false },
+        splits = { splitEqSets = false, splitConsumables = false, splitGearSlots = false, splitUpgrades = false, splitBindSlots = false, splitGemsEnchants = false, splitReagents = false, splitCollectibles = false, splitHousingDecor = false },
     },
     CUSTOM = {
         label = "Custom", shortLabel = "Custom", viewMode = "CATEGORY",
@@ -306,7 +309,8 @@ local DEFAULTS = {
     bgOpacity = 0.98,
     iconSize = 36,
     categorySpacing = 12,
-    badges = { ilvl = true, upgrade = true, keystone = true, eqset = true, binding = true, junk = true, quality = true },
+    splitHousingDecor = true,
+    badges = { ilvl = true, upgrade = true, upgradeTrack = true, keystone = true, eqset = true, binding = true, junk = true, quality = true },
     visual = { qualityGlow = true, dimJunk = true, unusableRed = true, flashNew = true },
     fontSize = 11,
     autoOpen = {
@@ -513,6 +517,21 @@ local function GetSuiteSurface()
     return nil
 end
 
+local function UnpackRGBA(c, fb, alphaFallback)
+    local dr = (type(fb) == "table" and (fb[1] or fb.r)) or 0.035
+    local dg = (type(fb) == "table" and (fb[2] or fb.g)) or 0.039
+    local db = (type(fb) == "table" and (fb[3] or fb.b)) or 0.051
+    local da = alphaFallback or (type(fb) == "table" and (fb[4] or fb.a)) or 0.96
+    if type(c) ~= "table" then
+        return dr, dg, db, da
+    end
+    local r = (type(c[1]) == "number" and c[1]) or (type(c.r) == "number" and c.r) or dr
+    local g = (type(c[2]) == "number" and c[2]) or (type(c.g) == "number" and c.g) or dg
+    local b = (type(c[3]) == "number" and c[3]) or (type(c.b) == "number" and c.b) or db
+    local a = (type(c[4]) == "number" and c[4]) or (type(c.a) == "number" and c.a) or da
+    return r, g, b, a
+end
+
 local function SetFont(fs, size, flags)
     if not fs or not fs.SetFont then return end
     if _G.DynamicSuite and _G.DynamicSuite.UI and type(_G.DynamicSuite.UI.SetFont) == "function" then
@@ -526,8 +545,8 @@ end
 local function Backdrop(frame, bgR, bgG, bgB, bgA, edR, edG, edB, edA)
     if not frame.SetBackdrop then return end
     frame:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, edgeSize = 1 })
-    frame:SetBackdropColor(bgR, bgG, bgB, bgA)
-    frame:SetBackdropBorderColor(edR, edG, edB, edA)
+    frame:SetBackdropColor(bgR or 0.035, bgG or 0.039, bgB or 0.051, bgA or 0.96)
+    frame:SetBackdropBorderColor(edR or 0.145, edG or 0.165, edB or 0.212, edA or 0.95)
 end
 
 local QUALITY_RGB = {
@@ -554,6 +573,84 @@ local function IsKeystone(itemID, link)
         if ok and r then return true end
     end
     return false
+end
+
+function U.IsHousingDecorItem(itemID, link, classID, bagID, slotID)
+    if (not itemID or itemID == 0) and (type(link) ~= "string" or link == "") then
+        return false
+    end
+    S.decorCache = S.decorCache or {}
+    local cacheKey = (type(itemID) == "number" and itemID > 0 and tostring(itemID)) or tostring(link or "")
+    if cacheKey ~= "" and S.decorCache[cacheKey] ~= nil then
+        return S.decorCache[cacheKey] == true
+    end
+    local isDecor = false
+    local ref = (type(link) == "string" and link ~= "" and link) or itemID
+    if IC.Housing and classID == IC.Housing then
+        isDecor = true
+    end
+    if not isDecor and C_Housing and type(C_Housing.IsDecorItem) == "function" then
+        local ok, r = pcall(C_Housing.IsDecorItem, ref)
+        if ok and not IsSecret(r) and r == true then isDecor = true end
+    end
+    if not isDecor and C_Item and type(C_Item.IsDecorItem) == "function" then
+        local ok, r = pcall(C_Item.IsDecorItem, ref)
+        if ok and not IsSecret(r) and r == true then isDecor = true end
+    end
+    if not isDecor and C_Item and type(C_Item.GetItemInfo) == "function" then
+        local ok, _, _, _, _, _, t6, t7 = pcall(C_Item.GetItemInfo, ref)
+        if ok then
+            if type(t6) == "string" and not IsSecret(t6) and t6:lower():find("decor", 1, true) then isDecor = true end
+            if type(t7) == "string" and not IsSecret(t7) and t7:lower():find("decor", 1, true) then isDecor = true end
+        end
+    end
+    if not isDecor and (classID == 15 or classID == IC.Consumable or (IC.Housing and classID == IC.Housing)) and C_TooltipInfo then
+        local okT, data = false, nil
+        local isPlayerBag = (type(bagID) == "number" and bagID >= 0 and bagID <= 5)
+        if type(bagID) == "number" and type(slotID) == "number" and (isPlayerBag or S.atBank == true) and C_TooltipInfo.GetBagItem then
+            okT, data = pcall(C_TooltipInfo.GetBagItem, bagID, slotID)
+            if not (okT and not IsSecret(data) and type(data) == "table" and not IsSecret(data.lines) and type(data.lines) == "table" and #data.lines > 0) then
+                okT, data = false, nil
+            end
+        end
+        if (not okT) and type(link) == "string" and link ~= "" and C_TooltipInfo.GetHyperlink then
+            okT, data = pcall(C_TooltipInfo.GetHyperlink, link)
+        end
+        if okT and not IsSecret(data) and type(data) == "table" and not IsSecret(data.lines) and type(data.lines) == "table" then
+            for _, line in ipairs(data.lines) do
+                if type(line) == "table" and not IsSecret(line) then
+                    local t = line.leftText
+                    if type(t) == "string" and not IsSecret(t) then
+                        local tl = t:lower()
+                        if tl:find("housing decor", 1, true)
+                            or tl:find("room decor", 1, true)
+                            or tl:find("house chest", 1, true)
+                            or tl:find("housing catalog", 1, true)
+                            or tl:find("housing catalogue", 1, true)
+                            or tl:find("decor catalog", 1, true) then
+                            isDecor = true
+                            break
+                        end
+                    end
+                end
+            end
+        end
+    end
+    if cacheKey ~= "" then
+        local n = 0
+        for _ in pairs(S.decorCache) do n = n + 1 if n > 1500 then break end end
+        if n > 1500 then wipe(S.decorCache) end
+        S.decorCache[cacheKey] = isDecor and true or false
+    end
+    return isDecor
+end
+
+function U.IsHousingDecorEntry(o)
+    if type(o) ~= "table" or o.empty then return false end
+    if type(o.isHousingDecor) == "boolean" then return o.isHousingDecor end
+    local res = U.IsHousingDecorItem(o.itemID, o.link, o.classID, o.bag or o.rBag, o.slot or o.rSlot)
+    o.isHousingDecor = res and true or false
+    return o.isHousingDecor
 end
 
 -- Single-pass integer classifier. `extra` carries live-slot facts (isNew, setName, binding).
@@ -595,7 +692,34 @@ local function MatchesGlobals(text, names)
     return false
 end
 
--- Tooltip scan for binding + unusable (red text). Cached by slot+link AND link+bound so it never repeats.
+U.UPGRADE_TRACKS = {
+    explorer   = { key = "explorer",   short = "E", label = "Explorer",   r = 0.580, g = 0.639, b = 0.722 },
+    adventurer = { key = "adventurer", short = "A", label = "Adventurer", r = 0.204, g = 0.827, b = 0.600 },
+    veteran    = { key = "veteran",    short = "V", label = "Veteran",    r = 0.220, g = 0.741, b = 0.973 },
+    champion   = { key = "champion",   short = "C", label = "Champion",   r = 0.753, g = 0.518, b = 0.988 },
+    hero       = { key = "hero",       short = "H", label = "Hero",       r = 0.980, g = 0.800, b = 0.082 },
+    myth       = { key = "myth",       short = "M", label = "Myth",       r = 0.984, g = 0.573, b = 0.235 },
+}
+
+function U.ParseUpgradeTrackLine(text)
+    if type(text) ~= "string" or IsSecret(text) then return nil, nil end
+    local clean = text:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+    local cl = clean:lower()
+    local trackName, curStr, maxStr = cl:match("upgrade%s+level:%s*(%a+)%s+(%d+)%s*/%s*(%d+)")
+    if not trackName then
+        trackName, curStr, maxStr = cl:match("(%a+)%s+(%d+)%s*/%s*(%d+)")
+    end
+    local meta = trackName and U.UPGRADE_TRACKS[trackName]
+    if not meta then return nil, nil end
+    local curRank = tonumber(curStr)
+    local maxRank = tonumber(maxStr)
+    if not curRank or not maxRank or maxRank < 1 or maxRank > 20 or curRank < 0 or curRank > maxRank then
+        return nil, nil
+    end
+    return meta.key, (meta.short .. curRank .. "/" .. maxRank)
+end
+
+-- Tooltip scan for binding + unusable (red text) + Upgrade Track. Cached by slot+link AND link+bound so it never repeats.
 function U.ScanGearTooltip(e)
     local okScan = pcall(function()
         local bag = e.bag or e.rBag
@@ -603,16 +727,25 @@ function U.ScanGearTooltip(e)
         local isPlayerBag = (type(bag) == "number" and bag >= 0 and bag <= 5)
         local canQuerySlot = (type(bag) == "number" and type(slot) == "number" and (isPlayerBag or S.atBank == true))
 
+        e.binding, e.unusable, e.upgradeTrack, e.upgradeTrackTag, e.isSoulbound = nil, false, nil, nil, false
         if e.savedBinding and (e.remote or not canQuerySlot) then
             e.binding = (e.savedBinding ~= "NONE") and e.savedBinding or nil
+            if type(e.savedTrackKey) == "string" and e.savedTrackKey ~= "" then
+                e.upgradeTrack = e.savedTrackKey
+            end
+            if type(e.savedTrackTag) == "string" and e.savedTrackTag ~= "" then
+                e.upgradeTrackTag = e.savedTrackTag
+            end
             return
         end
-        e.binding, e.unusable = nil, false
         local ckey = tostring(bag or e.key or "") .. ":" .. tostring(slot or "") .. ":" .. tostring(e.link or e.itemID or "")
         local cached = S.bindCache[ckey]
         if cached ~= nil then
             e.binding = (cached[1] ~= "NONE") and cached[1] or nil
             e.unusable = cached[2] or false
+            e.upgradeTrack = (type(cached[3]) == "string") and cached[3] or nil
+            e.upgradeTrackTag = (type(cached[4]) == "string") and cached[4] or nil
+            e.isSoulbound = cached[5] and true or false
             return
         end
         S.bindByLinkCache = S.bindByLinkCache or {}
@@ -622,9 +755,14 @@ function U.ScanGearTooltip(e)
             S.bindCache[ckey] = linkCached
             e.binding = (linkCached[1] ~= "NONE") and linkCached[1] or nil
             e.unusable = linkCached[2] or false
+            e.upgradeTrack = (type(linkCached[3]) == "string") and linkCached[3] or nil
+            e.upgradeTrackTag = (type(linkCached[4]) == "string") and linkCached[4] or nil
+            e.isSoulbound = linkCached[5] and true or false
             return
         end
         local binding, unusable = nil, false
+        local upgradeTrack, upgradeTrackTag = nil, nil
+        local sawSoulbound = false
 
         -- 1. Only call ItemLocation:CreateFromBagAndSlot when the container is loaded in C++ (player bags 0..5 or while at Banker)
         if canQuerySlot and ItemLocation and ItemLocation.CreateFromBagAndSlot and C_Item and C_Item.IsBoundToAccountUntilEquip then
@@ -651,7 +789,6 @@ function U.ScanGearTooltip(e)
                 ok, data = pcall(C_TooltipInfo.GetHyperlink, e.link)
             end
             if ok and not IsSecret(data) and type(data) == "table" and not IsSecret(data.lines) and type(data.lines) == "table" then
-                local sawSoulbound = false
                 for _, line in ipairs(data.lines) do
                     if type(line) == "table" and not IsSecret(line) then
                         local t = line.leftText
@@ -666,6 +803,13 @@ function U.ScanGearTooltip(e)
                                 binding = "BOE"
                             elseif t == ITEM_SOULBOUND or tl:find("soulbound", 1, true) then
                                 sawSoulbound = true
+                            end
+                            if not upgradeTrack then
+                                local tk, tt = U.ParseUpgradeTrackLine(t)
+                                if tk and tt then
+                                    upgradeTrack = tk
+                                    upgradeTrackTag = tt
+                                end
                             end
                         end
                         local c = line.leftColor
@@ -692,10 +836,15 @@ function U.ScanGearTooltip(e)
         local n = 0
         for _ in pairs(S.bindCache) do n = n + 1 if n > 1500 then break end end
         if n > 1500 then wipe(S.bindCache) end
-        local record = { binding or "NONE", unusable and true or false }
+        local nl = 0
+        for _ in pairs(S.bindByLinkCache) do nl = nl + 1 if nl > 1500 then break end end
+        if nl > 1500 then wipe(S.bindByLinkCache) end
+        local record = { binding or "NONE", unusable and true or false, upgradeTrack or false, upgradeTrackTag or false, sawSoulbound and true or false }
         S.bindCache[ckey] = record
         S.bindByLinkCache[lkey] = record
         e.binding, e.unusable = binding, unusable
+        e.upgradeTrack, e.upgradeTrackTag = upgradeTrack, upgradeTrackTag
+        e.isSoulbound = sawSoulbound and true or false
     end)
     if not okScan then
         e.binding = (e.savedBinding ~= "NONE" and e.savedBinding) or nil
@@ -976,6 +1125,7 @@ function U.MakeEntry(bagID, slotID, info)
         ilvl = 0, name = (type(link) == "string" and link:match("%[(.-)%]")) or "",
         locked = info.isLocked and true or false, isBound = info.isBound and true or false,
         binding = nil, unusable = false, upgrade = false, upgradeGen = -1,
+        upgradeTrack = nil, upgradeTrackTag = nil, isSoulbound = false, isHousingDecor = false,
     }
     if type(link) == "string" then
         e.ksLevel = tonumber(link:match("keystone:%d+:%d+:(%d+)"))
@@ -990,6 +1140,8 @@ function U.MakeEntry(bagID, slotID, info)
             if ok and type(v) == "number" and not IsSecret(v) then e.ilvl = v end
         end
         U.ScanGearTooltip(e)
+    elseif (info.quality or 1) ~= QUALITY_POOR then
+        e.isHousingDecor = U.IsHousingDecorItem(itemID, link, classID, bagID, slotID)
     end
     e.setName = S.setLookup[e.key]
     U.ComputeNew(e)
@@ -1183,6 +1335,8 @@ function U.PackLayout(objs, mode, cols, size, spacing, freeObjs)
             else
                 return cat .. ":armor", prefix .. "Armour", (catRank[cat] or 500) + 4
             end
+        elseif (cat == "misc" or cat == "consumable") and db.splitHousingDecor ~= false and U.IsHousingDecorEntry(o) then
+            return "misc:decor", "Housing Decor", (catRank["misc"] or 900) - 3
         elseif cat == "consumable" and db.splitConsumables ~= false then
             local sc = o.subClassID or 0
             if sc == 1 then return "cons:potion", "Potions", (catRank[cat] or 300) + 1
@@ -1488,8 +1642,12 @@ function U.SnapshotBagIDs(bagIDs, skipTooltipScan)
                 if info then
                     local cachedSlot = bc and bc[slot]
                     local bindingVal = nil
+                    local trackKeyVal = nil
+                    local trackTagVal = nil
                     if cachedSlot and cachedSlot.link == info.hyperlink and cachedSlot.binding ~= nil then
                         bindingVal = cachedSlot.binding
+                        trackKeyVal = cachedSlot.upgradeTrack
+                        trackTagVal = cachedSlot.upgradeTrackTag
                     elseif not skipTooltipScan then
                         local cID
                         if C_Item and type(C_Item.GetItemInfoInstant) == "function" then
@@ -1506,6 +1664,8 @@ function U.SnapshotBagIDs(bagIDs, skipTooltipScan)
                             U.ScanGearTooltip(probe)
                         end
                         bindingVal = probe.binding or "NONE"
+                        trackKeyVal = probe.upgradeTrack
+                        trackTagVal = probe.upgradeTrackTag
                     end
                     local ilvlVal = (cachedSlot and cachedSlot.link == info.hyperlink and cachedSlot.ilvl)
                         or U.ItemLevelOf(info.hyperlink, info.itemID)
@@ -1513,6 +1673,7 @@ function U.SnapshotBagIDs(bagIDs, skipTooltipScan)
                         info.itemID, info.hyperlink, info.stackCount or 1,
                         ilvlVal, info.quality or 1,
                         bag = bagID, slot = slot, binding = bindingVal,
+                        trackKey = trackKeyVal, trackTag = trackTagVal,
                     }
                 end
             end
@@ -1550,6 +1711,50 @@ function U.SnapshotBags()
     rec.bags = U.SnapshotBagIDs(S.bagIDs)
 end
 
+function U.FetchLiveBankTabMap(mode)
+    if not C_Bank or type(C_Bank.FetchPurchasedBankTabData) ~= "function" then
+        return nil, nil
+    end
+    local bType = nil
+    if Enum and Enum.BankType then
+        if mode == "WARBAND" then
+            bType = Enum.BankType.Account
+        elseif mode == "BANK" then
+            bType = Enum.BankType.Character
+        end
+    end
+    if not bType then return nil, nil end
+    local ok, data = pcall(C_Bank.FetchPurchasedBankTabData, bType)
+    if not ok or IsSecret(data) or type(data) ~= "table" then
+        return nil, nil
+    end
+    local byBagID, byIndex = {}, {}
+    local idx = 0
+    for _, entry in ipairs(data) do
+        if type(entry) == "table" and not IsSecret(entry) then
+            idx = idx + 1
+            local bagID = (type(entry.ID) == "number" and not IsSecret(entry.ID)) and entry.ID or nil
+            local rawName = nil
+            if type(entry.name) == "string" and not IsSecret(entry.name) then
+                local trimmed = entry.name:gsub("^%s+", ""):gsub("%s+$", "")
+                if trimmed ~= "" then rawName = trimmed end
+            end
+            local rawIcon = nil
+            if not IsSecret(entry.icon) then
+                if type(entry.icon) == "number" and entry.icon > 0 then
+                    rawIcon = entry.icon
+                elseif type(entry.icon) == "string" and entry.icon ~= "" then
+                    rawIcon = entry.icon
+                end
+            end
+            local rec = { bagID = bagID, name = rawName, icon = rawIcon, index = idx }
+            byIndex[idx] = rec
+            if bagID then byBagID[bagID] = rec end
+        end
+    end
+    return byBagID, byIndex
+end
+
 function U.SnapshotBank(skipTooltipScan)
     local rec = U.GetCharRecord()
     local warbandChanged = false
@@ -1558,13 +1763,16 @@ function U.SnapshotBank(skipTooltipScan)
         local snap = U.SnapshotBagIDs(ids, skipTooltipScan)
         local bTabs = nil
         if S.atBank then
+            local bByBag, bByIdx = U.FetchLiveBankTabMap("BANK")
             bTabs = {}
             for _, bagID in ipairs(ids) do
                 local okN, slots = pcall(C_Container.GetContainerNumSlots, bagID)
                 if okN and type(slots) == "number" and slots > 0 then
                     local idx = #bTabs + 1
-                    local lbl = (bagID == -3 or tostring(bagID):find("Reagent")) and "Reagents" or ("Tab " .. idx)
-                    bTabs[idx] = { id = idx, bagID = bagID, name = lbl, slots = slots }
+                    local meta = (bByBag and bByBag[bagID]) or (bByIdx and bByIdx[idx])
+                    local lbl = (meta and meta.name) or ((bagID == -3 or tostring(bagID):find("Reagent")) and "Reagents") or ("Tab " .. idx)
+                    local icon = meta and meta.icon or nil
+                    bTabs[idx] = { id = idx, bagID = bagID, name = lbl, icon = icon, slots = slots }
                 end
             end
             if #bTabs > 0 then
@@ -1580,12 +1788,16 @@ function U.SnapshotBank(skipTooltipScan)
         local wsnap = U.SnapshotBagIDs(wids, skipTooltipScan)
         local wTabs = nil
         if S.atBank then
+            local wByBag, wByIdx = U.FetchLiveBankTabMap("WARBAND")
             wTabs = {}
             for _, bagID in ipairs(wids) do
                 local okN, slots = pcall(C_Container.GetContainerNumSlots, bagID)
                 if okN and type(slots) == "number" and slots > 0 then
                     local idx = #wTabs + 1
-                    wTabs[idx] = { id = idx, bagID = bagID, name = "Tab " .. idx, slots = slots }
+                    local meta = (wByBag and wByBag[bagID]) or (wByIdx and wByIdx[idx])
+                    local lbl = (meta and meta.name) or ("Tab " .. idx)
+                    local icon = meta and meta.icon or nil
+                    wTabs[idx] = { id = idx, bagID = bagID, name = lbl, icon = icon, slots = slots }
                 end
             end
         end
@@ -2395,7 +2607,7 @@ function U.ShowMenu(anchor, entries, minWidth)
             filtered = entries
         else
             for _, en in ipairs(entries) do
-                local cleanL = tostring(en.label or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
+                local cleanL = tostring(en.label or ""):gsub("|T.-|t", ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")
                 if cleanL:lower():find(qLower, 1, true) then
                     filtered[#filtered + 1] = en
                 end
@@ -2760,7 +2972,39 @@ function U.BuildOverlay(btn)
     ov.count = NewFS("BOTTOMRIGHT", -2, 2)
     ov.ilvl = NewFS("TOPLEFT", 2, -2)
     ov.bind = NewFS("BOTTOMLEFT", 2, 2)
-    ov.set = NewFS("BOTTOMLEFT", 2, 2)
+
+    ov.setPipBorder = ov:CreateTexture(nil, "OVERLAY", nil, 5)
+    ov.setPipBorder:SetColorTexture(0.015, 0.018, 0.024, 0.96)
+    ov.setPipBorder:SetSize(7, 7)
+    if ov.setPipBorder.SetSnapToPixelGrid then
+        ov.setPipBorder:SetSnapToPixelGrid(false)
+        ov.setPipBorder:SetTexelSnappingBias(0)
+    end
+    ov.setPipBorder:Hide()
+
+    ov.setPip = ov:CreateTexture(nil, "OVERLAY", nil, 6)
+    ov.setPip:SetColorTexture(0.980, 0.750, 0.140, 1.0)
+    ov.setPip:SetSize(5, 5)
+    ov.setPip:SetPoint("TOPRIGHT", ov, "TOPRIGHT", -2, -2)
+    if ov.setPip.SetSnapToPixelGrid then
+        ov.setPip:SetSnapToPixelGrid(false)
+        ov.setPip:SetTexelSnappingBias(0)
+    end
+    ov.setPip:Hide()
+    ov.setPipBorder:SetPoint("TOPLEFT", ov.setPip, "TOPLEFT", -1, 1)
+    ov.setPipBorder:SetPoint("BOTTOMRIGHT", ov.setPip, "BOTTOMRIGHT", 1, -1)
+
+    ov.trackBg = ov:CreateTexture(nil, "OVERLAY", nil, 5)
+    ov.trackBg:SetColorTexture(0.015, 0.018, 0.024, 0.88)
+    ov.trackBg:Hide()
+
+    ov.track = ov:CreateFontString(nil, "OVERLAY", nil, 6)
+    ov.track:SetPoint("BOTTOMRIGHT", ov, "BOTTOMRIGHT", -2, 2)
+    SetFont(ov.track, 9, "OUTLINE")
+    ov.track:SetJustifyH("RIGHT")
+    ov.track:SetText("")
+    ov.trackBg:SetPoint("TOPLEFT", ov.track, "TOPLEFT", -2, 1)
+    ov.trackBg:SetPoint("BOTTOMRIGHT", ov.track, "BOTTOMRIGHT", 2, -1)
 
     ov.upBg = ov:CreateTexture(nil, "OVERLAY", nil, 5)
     ov.upBg:SetSize(13, 13)
@@ -2815,7 +3059,10 @@ function U.StyleButton(btn, obj)
     local fsz = db.fontSize or 11
     if btn.dbFontSize ~= fsz then
         btn.dbFontSize = fsz
-        for _, fs in ipairs({ ov.count, ov.ilvl, ov.bind, ov.set }) do SetFont(fs, fsz, "OUTLINE") end
+        SetFont(ov.count, fsz, "OUTLINE")
+        SetFont(ov.ilvl, fsz, "OUTLINE")
+        SetFont(ov.bind, max(8, fsz - 1), "OUTLINE")
+        if ov.track then SetFont(ov.track, max(8, fsz - 2), "OUTLINE") end
     end
 
     if (not obj) or obj.empty then
@@ -2825,7 +3072,11 @@ function U.StyleButton(btn, obj)
         ov.count:SetText((obj and obj.freeTag) or "")
         ov.count:SetTextColor(0.68, 0.74, 0.82, 0.95)
         ov.ilvl:SetText(""); ov.bind:SetText("")
-        ov.set:SetText(""); ov.up:Hide(); ov.upBg:Hide()
+        ov.up:Hide(); ov.upBg:Hide()
+        if ov.setPip then ov.setPip:Hide() end
+        if ov.setPipBorder then ov.setPipBorder:Hide() end
+        if ov.track then ov.track:SetText("") end
+        if ov.trackBg then ov.trackBg:Hide() end
         if btn.KillBlizzGlow then btn:KillBlizzGlow() end
         ov.coin:Hide(); ov.unusable:Hide()
         ov.qualityBadge:Hide()
@@ -2855,40 +3106,71 @@ function U.StyleButton(btn, obj)
         ov.ilvl:SetText("")
     end
 
-    local hasSet = (db.badges.eqset and obj.setName ~= nil)
+    local inEqSetSection = (db.viewMode ~= "GRID" and obj.cat == "eqset")
+    local showSetPip = (db.badges.eqset ~= false and obj.setName ~= nil and not inEqSetSection)
     local hasBind = (db.badges.binding and (obj.binding == "WUE" or obj.binding == "BOE"))
-    if hasSet and hasBind then
-        ov.set:SetText("EQ")
-        ov.set:SetTextColor(1.0, 0.72, 0.22, 1)
-        ov.bind:ClearAllPoints()
-        ov.bind:SetPoint("BOTTOMLEFT", ov.set, "BOTTOMRIGHT", 2, 0)
-        ov.bind:SetText(obj.binding == "WUE" and "WUE" or "BoE")
-        if obj.binding == "WUE" then ov.bind:SetTextColor(0.45, 0.80, 1.0, 1) else ov.bind:SetTextColor(0.35, 1.0, 0.55, 1) end
-    elseif hasSet then
-        ov.set:SetText("EQ")
-        ov.set:SetTextColor(1.0, 0.72, 0.22, 1)
-        ov.bind:SetText("")
-    elseif hasBind then
-        ov.set:SetText("")
-        ov.bind:ClearAllPoints()
-        ov.bind:SetPoint("BOTTOMLEFT", ov, "BOTTOMLEFT", 2, 2)
+    local showUp = (db.badges.upgrade and U.IsUpgrade(obj)) and true or false
+    local showJunk = (db.badges.junk and obj.quality == QUALITY_POOR) and true or false
+
+    -- Context-aware Top-Right Equipment Set pip (hidden inside Equipment Set sections; shifts clear of upgrade arrow/junk coin)
+    if ov.setPip and ov.setPipBorder then
+        if showSetPip then
+            ov.setPip:ClearAllPoints()
+            if showUp or showJunk then
+                ov.setPip:SetPoint("TOPRIGHT", ov, "TOPRIGHT", -2, -16)
+            else
+                ov.setPip:SetPoint("TOPRIGHT", ov, "TOPRIGHT", -2, -2)
+            end
+            ov.setPipBorder:Show()
+            ov.setPip:Show()
+        else
+            ov.setPip:Hide()
+            ov.setPipBorder:Hide()
+        end
+    end
+
+    -- Fixed Bottom-Left corner: bind indicator (WUE / BoE), always clear of Bottom-Right
+    ov.bind:ClearAllPoints()
+    ov.bind:SetPoint("BOTTOMLEFT", ov, "BOTTOMLEFT", 2, 2)
+    if hasBind then
         if obj.binding == "WUE" then
             ov.bind:SetText("WUE"); ov.bind:SetTextColor(0.45, 0.80, 1.0, 1)
         else
             ov.bind:SetText("BoE"); ov.bind:SetTextColor(0.35, 1.0, 0.55, 1)
         end
     else
-        ov.set:SetText("")
         ov.bind:SetText("")
     end
 
-    if db.badges.upgrade and U.IsUpgrade(obj) then
+    -- Fixed Bottom-Right corner: Upgrade Track tag (never shifts vertically into the centre of the icon)
+    if ov.track and ov.trackBg then
+        local showTrack = (db.badges.upgradeTrack ~= false)
+            and (type(obj.upgradeTrackTag) == "string") and obj.upgradeTrackTag ~= ""
+            and ((obj.count or 1) <= 1)
+        if showTrack then
+            ov.track:ClearAllPoints()
+            ov.track:SetPoint("BOTTOMRIGHT", ov, "BOTTOMRIGHT", -2, 2)
+            local meta = obj.upgradeTrack and U.UPGRADE_TRACKS and U.UPGRADE_TRACKS[obj.upgradeTrack]
+            if meta then
+                ov.track:SetTextColor(meta.r, meta.g, meta.b, 1)
+            else
+                ov.track:SetTextColor(0.90, 0.93, 0.97, 1)
+            end
+            ov.track:SetText(obj.upgradeTrackTag)
+            ov.trackBg:Show()
+        else
+            ov.track:SetText("")
+            ov.trackBg:Hide()
+        end
+    end
+
+    if showUp then
         ov.upBg:Show(); ov.up:Show()
     else
         ov.upBg:Hide(); ov.up:Hide()
     end
 
-    if db.badges.junk and obj.quality == QUALITY_POOR then ov.coin:Show() else ov.coin:Hide() end
+    if showJunk then ov.coin:Show() else ov.coin:Hide() end
 
     if db.badges.quality and obj.craftQuality and obj.craftQuality > 0 then
         local atlas, tr, tg, tb = U.GetQualityAtlas(obj.craftQuality, obj.craftMaxTiers, obj.craftAtlas)
@@ -2917,14 +3199,12 @@ function U.StyleButton(btn, obj)
 
         ov.qualityBadge:ClearAllPoints()
         if hasTopLeftBadge then
-            if hasSet or hasBind then
-                if not (db.badges.upgrade and U.IsUpgrade(obj)) and not (db.badges.junk and obj.quality == QUALITY_POOR) then
-                    ov.qualityBadge:SetPoint("TOPRIGHT", ov, "TOPRIGHT", -2, -2)
-                else
-                    ov.qualityBadge:SetPoint("BOTTOMLEFT", ov, "BOTTOMLEFT", 2, 14)
-                end
-            else
+            if not hasBind then
                 ov.qualityBadge:SetPoint("BOTTOMLEFT", ov, "BOTTOMLEFT", 2, 2)
+            elseif not hasSet and not showUp and not showJunk then
+                ov.qualityBadge:SetPoint("TOPRIGHT", ov, "TOPRIGHT", -2, -2)
+            else
+                ov.qualityBadge:SetPoint("BOTTOMLEFT", ov, "BOTTOMLEFT", 2, 13)
             end
         else
             ov.qualityBadge:SetPoint("TOPLEFT", ov, "TOPLEFT", 2, -2)
@@ -2973,7 +3253,22 @@ function U.GetDynamicIlvlHint()
     return threshold
 end
 
+U.TRACK_QUERY_ALIAS = {
+    myth = "myth",
+    hero = "hero",
+    champ = "champion",
+    champion = "champion",
+    vet = "veteran",
+    veteran = "veteran",
+    adv = "adventurer",
+    adventurer = "adventurer",
+    exp = "explorer",
+    explorer = "explorer",
+}
+
 function U.ObjMatches(o, q)
+    if type(q) ~= "string" then return true end
+    q = q:lower():gsub("^%s+", ""):gsub("%s+$", "")
     if q == "" then return true end
     if o.empty then return false end
     local op, val = q:match("^ilvl%s*([<>]=?)%s*(%d+)$")
@@ -2983,6 +3278,14 @@ function U.ObjMatches(o, q)
         if il <= 0 then return false end
         if op == ">" then return il > n elseif op == ">=" then return il >= n
         elseif op == "<" then return il < n else return il <= n end
+    end
+    local trackMatch = U.TRACK_QUERY_ALIAS[q]
+    if trackMatch then return o.upgradeTrack == trackMatch end
+    if q == "midnight" then
+        return (o.expacID or 0) >= 11 or ((o.name or ""):lower():find("midnight", 1, true) ~= nil)
+    end
+    if q == "decor" or q == "housing" then
+        return (o.isHousingDecor == true) or ((o.name or ""):lower():find(q, 1, true) ~= nil)
     end
     if q == "wue" or q == "warbound" then return o.binding == "WUE" end
     if q == "boe" then return o.binding == "BOE" end
@@ -2995,6 +3298,7 @@ function U.ObjMatches(o, q)
     if q == "weapon" then return o.classID == IC.Weapon end
     if (o.name or ""):lower():find(q, 1, true) then return true end
     if o.setName and o.setName:lower():find(q, 1, true) then return true end
+    if type(o.upgradeTrackTag) == "string" and o.upgradeTrackTag:lower():find(q, 1, true) then return true end
     return false
 end
 
@@ -3354,6 +3658,242 @@ function U.DepositBagItemToActiveBank(bagID, slotID)
         return true
     end
     return false
+end
+
+function U.CanUseWarbandBankDeposit()
+    if InCombatLockdown() or not S.atBank or S.view.char ~= nil then
+        return false
+    end
+    if C_Bank and type(C_Bank.CanUseBank) == "function" and Enum and Enum.BankType and Enum.BankType.Account then
+        local ok, canUse = pcall(C_Bank.CanUseBank, Enum.BankType.Account)
+        if ok and not IsSecret(canUse) and canUse == false then
+            return false
+        end
+    end
+    return true
+end
+
+function U.CollectEligibleWarboundGear()
+    local eligible = {}
+    if InCombatLockdown() then return eligible end
+    U.RefreshEquipSets()
+    local bagIDs = (U.GetPlayerStandardBagIDs and U.GetPlayerStandardBagIDs()) or { 0, 1, 2, 3, 4 }
+    for _, bagID in ipairs(bagIDs) do
+        local okN, numSlots = pcall(C_Container.GetContainerNumSlots, bagID)
+        if okN and not IsSecret(numSlots) and type(numSlots) == "number" and numSlots > 0 then
+            for slot = 1, numSlots do
+                local info = U.GetSlotInfo(bagID, slot)
+                if info and not IsSecret(info) and info.itemID and not IsSecret(info.itemID)
+                    and not IsSecret(info.isLocked) and info.isLocked ~= true then
+                    local link = (not IsSecret(info.hyperlink) and type(info.hyperlink) == "string") and info.hyperlink or nil
+                    local classID = nil
+                    if C_Item and type(C_Item.GetItemInfoInstant) == "function" then
+                        local okI, _, _, _, _, _, cid = pcall(C_Item.GetItemInfoInstant, link or info.itemID)
+                        if okI and not IsSecret(cid) then classID = cid end
+                    end
+                    if classID == IC.Armor or classID == IC.Weapon then
+                        local slotKey = bagID .. ":" .. slot
+                        if not (S.setLookup and S.setLookup[slotKey]) then
+                            local wueKnown = nil
+                            local bankAllowed = true
+                            local loc = nil
+                            if ItemLocation and type(ItemLocation.CreateFromBagAndSlot) == "function" then
+                                local okLoc, created = pcall(ItemLocation.CreateFromBagAndSlot, ItemLocation, bagID, slot)
+                                if okLoc and type(created) == "table" and not IsSecret(created) then
+                                    local exists = true
+                                    if created.HasAnyLocation then
+                                        local okH, hasLoc = pcall(created.HasAnyLocation, created)
+                                        if not okH or IsSecret(hasLoc) or not hasLoc then exists = false end
+                                    end
+                                    if exists and C_Item and type(C_Item.DoesItemExist) == "function" then
+                                        local okE, ex = pcall(C_Item.DoesItemExist, created)
+                                        if not okE or IsSecret(ex) or not ex then exists = false end
+                                    end
+                                    if exists then loc = created end
+                                end
+                            end
+                            if loc and C_Bank and type(C_Bank.IsItemAllowedInBankType) == "function"
+                                and Enum and Enum.BankType and Enum.BankType.Account then
+                                local okA, allowed = pcall(C_Bank.IsItemAllowedInBankType, Enum.BankType.Account, loc)
+                                if okA and not IsSecret(allowed) and allowed == false then
+                                    bankAllowed = false
+                                end
+                            end
+                            if bankAllowed and loc and C_Item and type(C_Item.IsBoundToAccountUntilEquip) == "function" then
+                                local okW, isWue = pcall(C_Item.IsBoundToAccountUntilEquip, loc)
+                                if okW and not IsSecret(isWue) then
+                                    wueKnown = (isWue == true)
+                                end
+                            end
+                            local isEligible = false
+                            if bankAllowed then
+                                if wueKnown == true then
+                                    local cached = S.slotCache and S.slotCache[bagID] and S.slotCache[bagID][slot]
+                                    if not (cached and cached.link == link and cached.isSoulbound == true) then
+                                        isEligible = true
+                                    end
+                                elseif wueKnown == nil then
+                                    local probe = {
+                                        key = slotKey, bag = bagID, slot = slot,
+                                        itemID = info.itemID, link = link,
+                                        classID = classID, quality = info.quality or 1,
+                                        isBound = (not IsSecret(info.isBound) and info.isBound == true),
+                                    }
+                                    U.ScanGearTooltip(probe)
+                                    if probe.binding == "WUE" and probe.isSoulbound ~= true then
+                                        isEligible = true
+                                    end
+                                end
+                            end
+                            if isEligible then
+                                eligible[#eligible + 1] = {
+                                    bag = bagID,
+                                    slot = slot,
+                                    itemID = info.itemID,
+                                    link = link,
+                                }
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return eligible
+end
+
+function U.DepositWarboundGear()
+    if InCombatLockdown() then
+        Print("Cannot deposit Warbound gear during combat.")
+        return 0, "combat"
+    end
+    if not S.atBank or S.view.char ~= nil then
+        Print("Visit a Banker to deposit Warbound gear.")
+        return 0, "offline"
+    end
+    if not U.CanUseWarbandBankDeposit() then
+        Print("Warband Bank is currently unavailable.")
+        return 0, "unavailable"
+    end
+    if S.warboundDepositActive then
+        return 0, "busy"
+    end
+
+    local eligible = U.CollectEligibleWarboundGear()
+    if #eligible == 0 then
+        Print("No eligible Warbound gear found in your bags.")
+        return 0, "empty"
+    end
+
+    -- Collect ordered free Warband Bank slots (selected Warband sub-tab first if active).
+    local wbBagIDs = CollectBagIDs({ "AccountBankTab" })
+    local orderedBags = {}
+    local seenBag = {}
+    if S.companionMode == "WARBAND" and (S.companionSubTab or 0) > 0 then
+        local tabsMeta = U.GetVaultTabsMeta("WARBAND")
+        local selTab = tabsMeta and tabsMeta[S.companionSubTab]
+        if selTab and selTab.bagID then
+            orderedBags[#orderedBags + 1] = selTab.bagID
+            seenBag[selTab.bagID] = true
+        end
+    end
+    for _, bID in ipairs(wbBagIDs) do
+        if not seenBag[bID] then
+            orderedBags[#orderedBags + 1] = bID
+            seenBag[bID] = true
+        end
+    end
+
+    local freeSlots = {}
+    local hasKnownWarbandSlots = false
+    for _, bID in ipairs(orderedBags) do
+        local okN, numSlots = pcall(C_Container.GetContainerNumSlots, bID)
+        if okN and not IsSecret(numSlots) and type(numSlots) == "number" and numSlots > 0 then
+            hasKnownWarbandSlots = true
+            for s = 1, numSlots do
+                if U.GetSlotInfo(bID, s) == nil then
+                    freeSlots[#freeSlots + 1] = { bag = bID, slot = s }
+                end
+            end
+        end
+    end
+
+    local canUseContainerFallback = (not hasKnownWarbandSlots)
+        and (C_Container and type(C_Container.UseContainerItem) == "function")
+        and (Enum and Enum.BankType and Enum.BankType.Account ~= nil)
+
+    if #freeSlots == 0 and not canUseContainerFallback then
+        Print("Warband Bank has no free slots available for Warbound gear.")
+        return 0, "full"
+    end
+
+    S.warboundDepositActive = true
+    local idx = 1
+    local freeIdx = 1
+    local deposited = 0
+    local function finish(pausedReason)
+        S.warboundDepositActive = false
+        if pausedReason == "combat" then
+            Print("Warbound deposit paused due to combat.")
+        elseif deposited > 0 then
+            Print(sformat("Deposited %d Warbound gear %s into your Warband Bank.",
+                deposited, deposited == 1 and "item" or "items"))
+        end
+        if S.atBank then
+            U.ScheduleSnapshot()
+            if S.bankWindow and S.bankWindow:IsShown() then
+                pcall(U.SnapshotBank)
+                U.RenderCompanionBank()
+            end
+        end
+    end
+
+    local function step()
+        if InCombatLockdown() then
+            finish("combat")
+            return
+        end
+        if not S.atBank or S.view.char ~= nil then
+            finish("offline")
+            return
+        end
+        if idx > #eligible or idx > 60 then
+            finish(nil)
+            return
+        end
+        local item = eligible[idx]
+        idx = idx + 1
+        local liveInfo = U.GetSlotInfo(item.bag, item.slot)
+        if liveInfo and not IsSecret(liveInfo) and liveInfo.itemID == item.itemID
+            and not IsSecret(liveInfo.isLocked) and liveInfo.isLocked ~= true then
+            local dst = freeSlots[freeIdx]
+            if dst and C_Container and type(C_Container.PickupContainerItem) == "function" then
+                freeIdx = freeIdx + 1
+                if ClearCursor then pcall(ClearCursor) end
+                pcall(C_Container.PickupContainerItem, item.bag, item.slot)
+                pcall(C_Container.PickupContainerItem, dst.bag, dst.slot)
+                if ClearCursor then pcall(ClearCursor) end
+                deposited = deposited + 1
+            elseif canUseContainerFallback then
+                pcall(C_Container.UseContainerItem, item.bag, item.slot, nil, Enum.BankType.Account, true)
+                deposited = deposited + 1
+            else
+                finish(nil)
+                return
+            end
+        end
+        if idx <= #eligible and idx <= 60 then
+            if C_Timer and C_Timer.After then
+                C_Timer.After(0.06, step)
+            else
+                step()
+            end
+        else
+            finish(nil)
+        end
+    end
+    step()
+    return deposited, "ok"
 end
 
 function U.CreateSlotButton(bagID, slotID)
@@ -4007,16 +4547,20 @@ function U.BuildRemoteObjs(tuples, isWarband)
             rkey = i, key = setKey or ("r" .. i), remote = true,
             bag = t.bag, slot = t.slot, rBag = t.bag, rSlot = t.slot,
             gTab = t.tab, gSlot = t.slot, locked = t.locked, uncached = t.uncached,
-            savedBinding = t.binding, inWarband = isWarband and true or false,
+            savedBinding = t.binding, savedTrackKey = t.trackKey, savedTrackTag = t.trackTag,
+            inWarband = isWarband and true or false,
             itemID = validID or 0, link = validLink,
             count = t[3] or 1, ilvl = t[4] or 0, quality = t[5] or 1,
             icon = icon, classID = classID, subClassID = subClassID,
             equipLoc = equipLoc, expacID = expacID, setName = setName,
+            isHousingDecor = false,
             name = (validLink and validLink:match("%[(.-)%]")) or (t.uncached and "Loading item..." or ""),
         }
         if validLink then o.ksLevel = tonumber(validLink:match("keystone:%d+:%d+:(%d+)")) end
         if itemRef and (classID == IC.Armor or classID == IC.Weapon) then
             U.ScanGearTooltip(o)
+        elseif itemRef and o.quality ~= QUALITY_POOR then
+            o.isHousingDecor = U.IsHousingDecorItem(validID, validLink, classID, t.bag, t.slot)
         end
         if itemRef then
             local cq, cmax, catlas = U.DetectCraftQuality(validLink, validID, nil, nil, classID, expacID)
@@ -4789,7 +5333,7 @@ function U.SaveCurrentToPreset(key)
     local orderCopy, catsCopy, splitsCopy = {}, {}, {}
     for i, k in ipairs(U.EnsureCatOrder()) do orderCopy[i] = k end
     for k, v in pairs(db.categories) do catsCopy[k] = v end
-    for _, sk in ipairs({ "splitEqSets", "splitConsumables", "splitGearSlots", "splitUpgrades", "splitBindSlots", "splitGemsEnchants", "splitReagents", "splitCollectibles" }) do
+    for _, sk in ipairs({ "splitEqSets", "splitConsumables", "splitGearSlots", "splitUpgrades", "splitBindSlots", "splitGemsEnchants", "splitReagents", "splitCollectibles", "splitHousingDecor" }) do
         splitsCopy[sk] = (db[sk] ~= false)
     end
     db.savedPresets[key] = {
@@ -4857,10 +5401,10 @@ function U.UpdateHeaderLabels()
     win.presetBtn:SetLabel("Preset: " .. (p and p.label or "Custom"))
     local hint = U.GetDynamicIlvlHint()
     if win.searchBox and win.searchBox.placeholder then
-        win.searchBox.placeholder:SetText(sformat("Search items, sets, ilvl > %d, upgrade, WUE, BoE...", hint))
+        win.searchBox.placeholder:SetText(sformat("Search items, sets, ilvl > %d, hero, myth, warbound, BoE...", hint))
     end
     if S.bankWindow and S.bankWindow.searchBox and S.bankWindow.searchBox.placeholder then
-        S.bankWindow.searchBox.placeholder:SetText(sformat("Search bank items, sets, ilvl > %d, upgrade, WUE, BoE...", hint))
+        S.bankWindow.searchBox.placeholder:SetText(sformat("Search bank items, sets, ilvl > %d, hero, myth, warbound, BoE...", hint))
     end
 end
 
@@ -4876,7 +5420,7 @@ function U.SizeWindow()
     local charW = (win.charBtn and win.charBtn:GetWidth()) or 96
     local viewW = (win.viewBtn and win.viewBtn:GetWidth()) or 74
     local leftGroupRightEdge = 1 + 130 + charW + 4 + viewW
-    local rightGroupTotalWidth = 1 + 8 + 26 + 4 + 28 + 4 + 72 + 4 + 102 + 4 + 64
+    local rightGroupTotalWidth = 1 + 8 + 26 + 4 + 28 + 4 + 24 + 4 + 72 + 4 + 102 + 4 + 64
     local minHeaderWidth = ceil(leftGroupRightEdge + rightGroupTotalWidth + 16)
     local width = max(minHeaderWidth, gridW + 28)
     local innerW = max(gridW, width - 28)
@@ -5360,27 +5904,45 @@ function U.ShowCurrencyPickerMenu(anchor)
     local db = DB()
     db.trackedCurrencies = db.trackedCurrencies or {}
     if C_CurrencyInfo and C_CurrencyInfo.GetCurrencyListSize and C_CurrencyInfo.GetCurrencyListInfo then
-        local n = C_CurrencyInfo.GetCurrencyListSize() or 0
+        local okN, rawN = pcall(C_CurrencyInfo.GetCurrencyListSize)
+        local n = (okN and not IsSecret(rawN) and type(rawN) == "number") and rawN or 0
+        local seen = {}
         for i = 1, n do
             local ok, info = pcall(C_CurrencyInfo.GetCurrencyListInfo, i)
-            if ok and type(info) == "table" and not info.isHeader and info.name and (info.quantity or 0) >= 0 then
-                local link = C_CurrencyInfo.GetCurrencyListLink and C_CurrencyInfo.GetCurrencyListLink(i)
-                local cid = link and tonumber(link:match("currency:(%d+)"))
-                if cid and #entries < 18 then
-                    local isWatched = (info.isShowInBackpack == true) or (db.trackedCurrencies[cid] == true)
-                    local iconTag = info.iconFileID and sformat("|T%s:13:13:0:0:64:64:5:59:5:59|t ", tostring(info.iconFileID)) or ""
-                    entries[#entries + 1] = {
-                        label = sformat("%s%s (%d)", iconTag, info.name, info.quantity or 0),
-                        checked = isWatched,
-                        keepOpen = true,
-                        onClick = function()
-                            if C_CurrencyInfo.SetCurrencyBackpack then
-                                pcall(C_CurrencyInfo.SetCurrencyBackpack, i, not info.isShowInBackpack)
-                            end
-                            db.trackedCurrencies[cid] = not isWatched or nil
-                            U.UpdateFooter()
-                        end,
-                    }
+            if ok and not IsSecret(info) and type(info) == "table"
+                and not IsSecret(info.isHeader) and not info.isHeader
+                and not IsSecret(info.name) and type(info.name) == "string" and info.name ~= "" then
+                local qty = (not IsSecret(info.quantity) and type(info.quantity) == "number") and info.quantity or 0
+                if qty >= 0 then
+                    local cid = (not IsSecret(info.currencyID) and type(info.currencyID) == "number" and info.currencyID > 0) and info.currencyID or nil
+                    if not cid and C_CurrencyInfo.GetCurrencyListLink then
+                        local okL, link = pcall(C_CurrencyInfo.GetCurrencyListLink, i)
+                        if okL and not IsSecret(link) and type(link) == "string" then
+                            cid = tonumber(link:match("currency:(%d+)"))
+                        end
+                    end
+                    if cid and not seen[cid] then
+                        seen[cid] = true
+                        local inBackpack = (not IsSecret(info.isShowInBackpack) and info.isShowInBackpack == true)
+                        local isWatched = inBackpack or (db.trackedCurrencies[cid] == true)
+                        local iconID = (not IsSecret(info.iconFileID) and info.iconFileID) or nil
+                        local iconTag = iconID and sformat("|T%s:13:13:0:0:64:64:5:59:5:59|t ", tostring(iconID)) or ""
+                        local listIndex = i
+                        local currencyID = cid
+                        entries[#entries + 1] = {
+                            label = sformat("%s%s (%d)", iconTag, info.name, qty),
+                            currencyID = currencyID,
+                            checked = isWatched,
+                            keepOpen = true,
+                            onClick = function()
+                                if C_CurrencyInfo.SetCurrencyBackpack then
+                                    pcall(C_CurrencyInfo.SetCurrencyBackpack, listIndex, not inBackpack)
+                                end
+                                db.trackedCurrencies[currencyID] = not isWatched or nil
+                                U.UpdateFooter()
+                            end,
+                        }
+                    end
                 end
             end
         end
@@ -5391,6 +5953,7 @@ function U.ShowCurrencyPickerMenu(anchor)
         entries[#entries + 1] = { label = "Open Blizzard Currency Tab...", color = { 0.45, 0.80, 1.0 }, onClick = function() if ToggleCharacter then ToggleCharacter("TokenFrame") end end }
     end
     U.ShowMenu(anchor, entries, 250)
+    return entries
 end
 
 function U.FormatMoneyWithIcons(copper)
@@ -5446,7 +6009,9 @@ function U.RenderCurrentView()
     if not win then return end
     if next(S.slotCount) == nil then
         -- First open before any BAG_UPDATE_DELAYED has populated the cache.
-        wipe(S.bindCache); S.forceFull = true
+        wipe(S.bindCache)
+        if type(S.bindByLinkCache) == "table" then wipe(S.bindByLinkCache) end
+        S.forceFull = true
         pcall(U.ProcessDirtyBags)
     end
     local v = S.view
@@ -5500,15 +6065,36 @@ function U.GetVaultTabsMeta(mode)
     elseif mode == "WARBAND" then
         if not S.atBank and DB().vault.warbandBank and type(DB().vault.warbandBank.tabs) == "table" and #DB().vault.warbandBank.tabs > 0 then
             for i, t in ipairs(DB().vault.warbandBank.tabs) do
-                tabs[#tabs + 1] = { id = i, bagID = t.bagID, name = t.name or ("Tab " .. i), slots = t.slots }
+                tabs[#tabs + 1] = { id = i, bagID = t.bagID, name = t.name or ("Tab " .. i), icon = t.icon, slots = t.slots }
             end
         else
+            local wByBag, wByIdx = nil, nil
+            if S.atBank then
+                wByBag, wByIdx = U.FetchLiveBankTabMap("WARBAND")
+            end
             local wids = CollectBagIDs({ "AccountBankTab" })
             for _, bagID in ipairs(wids) do
                 local okN, slots = pcall(C_Container.GetContainerNumSlots, bagID)
                 if (okN and type(slots) == "number" and slots > 0) or not S.atBank then
                     local idx = #tabs + 1
-                    tabs[idx] = { id = idx, bagID = bagID, name = "Tab " .. idx }
+                    local meta = (wByBag and wByBag[bagID]) or (wByIdx and wByIdx[idx])
+                    tabs[idx] = {
+                        id = idx,
+                        bagID = bagID,
+                        name = (meta and meta.name) or ("Tab " .. idx),
+                        icon = meta and meta.icon or nil,
+                        slots = (okN and type(slots) == "number") and slots or nil,
+                    }
+                end
+            end
+            if #tabs == 0 and wByIdx then
+                for i, meta in ipairs(wByIdx) do
+                    tabs[i] = {
+                        id = i,
+                        bagID = meta.bagID,
+                        name = meta.name or ("Tab " .. i),
+                        icon = meta.icon,
+                    }
                 end
             end
         end
@@ -5517,16 +6103,37 @@ function U.GetVaultTabsMeta(mode)
         local rec = DB().vault.characters[key]
         if not S.atBank and rec and type(rec.bankTabs) == "table" and #rec.bankTabs > 0 then
             for i, t in ipairs(rec.bankTabs) do
-                tabs[#tabs + 1] = { id = i, bagID = t.bagID, name = t.name or ("Tab " .. i), slots = t.slots }
+                tabs[#tabs + 1] = { id = i, bagID = t.bagID, name = t.name or ("Tab " .. i), icon = t.icon, slots = t.slots }
             end
         else
+            local bByBag, bByIdx = nil, nil
+            if S.atBank then
+                bByBag, bByIdx = U.FetchLiveBankTabMap("BANK")
+            end
             local bids = CollectBagIDs({ "CharacterBankTab", "Bank", "Reagentbank" })
             for _, bagID in ipairs(bids) do
                 local okN, slots = pcall(C_Container.GetContainerNumSlots, bagID)
                 if (okN and type(slots) == "number" and slots > 0) or not S.atBank then
                     local idx = #tabs + 1
-                    local lbl = (bagID == -3 or tostring(bagID):find("Reagent")) and "Reagents" or ("Tab " .. idx)
-                    tabs[idx] = { id = idx, bagID = bagID, name = lbl }
+                    local meta = (bByBag and bByBag[bagID]) or (bByIdx and bByIdx[idx])
+                    local lbl = (meta and meta.name) or ((bagID == -3 or tostring(bagID):find("Reagent")) and "Reagents") or ("Tab " .. idx)
+                    tabs[idx] = {
+                        id = idx,
+                        bagID = bagID,
+                        name = lbl,
+                        icon = meta and meta.icon or nil,
+                        slots = (okN and type(slots) == "number") and slots or nil,
+                    }
+                end
+            end
+            if #tabs == 0 and bByIdx then
+                for i, meta in ipairs(bByIdx) do
+                    tabs[i] = {
+                        id = i,
+                        bagID = meta.bagID,
+                        name = meta.name or ("Tab " .. i),
+                        icon = meta.icon,
+                    }
                 end
             end
         end
@@ -5691,6 +6298,10 @@ function U.GetGuildBankMoneyInfo()
         money = nil,
         canDeposit = false,
         canWithdraw = false,
+        canWithdrawGold = false,
+        canRepair = false,
+        isUnlimited = false,
+        withdrawMode = "NONE", -- GOLD_UNLIMITED | GOLD_LIMIT | REPAIRS_ONLY | NONE
         withdrawLimit = nil,
         maxWithdraw = 0,
         isLive = (S.atGuildBank == true and S.view.char == nil),
@@ -5704,10 +6315,16 @@ function U.GetGuildBankMoneyInfo()
                 db.vault.guildBank.money = info.money
             end
         end
+        local hasCanWApi = (type(_G.CanWithdrawGuildBankMoney) == "function")
         local canW = false
-        if type(_G.CanWithdrawGuildBankMoney) == "function" then
+        if hasCanWApi then
             local okCW, cw = pcall(_G.CanWithdrawGuildBankMoney)
             if okCW and not IsSecret(cw) then canW = (cw == true) end
+        end
+        local canR = false
+        if type(_G.CanGuildBankRepair) == "function" then
+            local okCR, cr = pcall(_G.CanGuildBankRepair)
+            if okCR and not IsSecret(cr) then canR = (cr == true) end
         end
         local lim = nil
         if type(_G.GetGuildBankWithdrawMoney) == "function" then
@@ -5718,23 +6335,31 @@ function U.GetGuildBankMoneyInfo()
         end
         info.withdrawLimit = lim
         local bankTotal = info.money or 0
-        if canW then
-            if lim == -1 then
-                info.canWithdraw = (bankTotal > 0)
-                info.maxWithdraw = bankTotal
-            elseif type(lim) == "number" and lim > 0 then
-                info.maxWithdraw = min(bankTotal, lim)
-                info.canWithdraw = (info.maxWithdraw > 0)
-            else
-                info.canWithdraw = false
-                info.maxWithdraw = 0
-            end
-        elseif lim == -1 or (type(lim) == "number" and lim > 0) then
-            -- Fallback if CanWithdrawGuildBankMoney is unavailable on a client build
-            if type(_G.CanWithdrawGuildBankMoney) ~= "function" then
-                info.maxWithdraw = (lim == -1) and bankTotal or min(bankTotal, lim)
-                info.canWithdraw = (info.maxWithdraw > 0)
-            end
+        local isUnlimited = (lim == -1) or (type(lim) == "number" and lim >= 999999999999)
+        local hasPositiveLim = (type(lim) == "number" and lim > 0)
+        local goldPermitted = canW or (not hasCanWApi and (isUnlimited or hasPositiveLim))
+
+        if goldPermitted and isUnlimited then
+            info.withdrawMode = "GOLD_UNLIMITED"
+            info.canWithdrawGold = true
+            info.isUnlimited = true
+            info.maxWithdraw = bankTotal
+            info.canWithdraw = (bankTotal > 0)
+        elseif goldPermitted and hasPositiveLim then
+            info.withdrawMode = "GOLD_LIMIT"
+            info.canWithdrawGold = true
+            info.maxWithdraw = min(bankTotal, lim)
+            info.canWithdraw = (info.maxWithdraw > 0)
+        elseif (not canW) and canR and (isUnlimited or hasPositiveLim) then
+            info.withdrawMode = "REPAIRS_ONLY"
+            info.canRepair = true
+            info.isUnlimited = isUnlimited
+            info.canWithdraw = false
+            info.maxWithdraw = 0
+        else
+            info.withdrawMode = "NONE"
+            info.canWithdraw = false
+            info.maxWithdraw = 0
         end
         info.canDeposit = (not InCombatLockdown()) and (type(_G.DepositGuildBankMoney) == "function")
     else
@@ -6259,12 +6884,18 @@ function U.UpdateBankGoldFooter()
         local gbStr = (gbInfo.money ~= nil) and U.FormatMoneyWithIcons(gbInfo.money) or "|cFF64748B--|r"
         local line = hex .. "Guild Gold:|r  " .. gbStr
         if isLive then
-            if gbInfo.withdrawLimit == -1 then
-                line = line .. "  |cFF475569|||r  |cFF94A3B8Limit:|r |cFF22C55EUnlimited|r"
-            elseif type(gbInfo.withdrawLimit) == "number" and gbInfo.withdrawLimit > 0 and gbInfo.canWithdraw then
-                line = line .. "  |cFF475569|||r  |cFF94A3B8Limit:|r " .. U.FormatMoneyWithIcons(gbInfo.withdrawLimit)
+            if gbInfo.withdrawMode == "GOLD_UNLIMITED" then
+                line = line .. "  |cFF475569|||r  |cFF94A3B8Gold Withdraw:|r |cFF22C55EUnlimited|r"
+            elseif gbInfo.withdrawMode == "GOLD_LIMIT" then
+                line = line .. "  |cFF475569|||r  |cFF94A3B8Gold Withdraw:|r " .. U.FormatMoneyWithIcons(gbInfo.withdrawLimit)
+            elseif gbInfo.withdrawMode == "REPAIRS_ONLY" then
+                if gbInfo.isUnlimited then
+                    line = line .. "  |cFF475569|||r  |cFFF59E0BRepairs Only:|r |cFFE2E8F0Unlimited|r"
+                else
+                    line = line .. "  |cFF475569|||r  |cFFF59E0BRepairs Only:|r " .. U.FormatMoneyWithIcons(gbInfo.withdrawLimit)
+                end
             else
-                line = line .. "  |cFF475569|||r  |cFFF87171Withdraw: None|r"
+                line = line .. "  |cFF475569|||r  |cFF94A3B8Gold Withdraw: None|r"
             end
             foot.depositBtn.isDisabled = not (gbInfo.canDeposit and U.GetPlayerGoldCopper() > 0)
             foot.withdrawBtn.isDisabled = not gbInfo.canWithdraw
@@ -6423,9 +7054,31 @@ function U.EnsureCompanionBankWindow()
     end)
     bw.cfgBtn = cfgBtn
 
+    local bankHelpBtn = U.NewButton(head, 24, 24, "?")
+    bankHelpBtn:SetPoint("RIGHT", cfgBtn, "LEFT", -4, 0)
+    bankHelpBtn:SetScript("OnClick", function()
+        if _G.DynamicSuite and type(_G.DynamicSuite.ShowModuleQuickGuide) == "function" then
+            _G.DynamicSuite.ShowModuleQuickGuide("bags")
+        else
+            DynamicBags:OpenWorkspace()
+        end
+    end)
+    bankHelpBtn:HookScript("OnEnter", function(self)
+        if IsBagTooltipSafe(GameTooltip) then
+            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+            GameTooltip:SetText("DynamicBags Quick Guide", 1, 1, 1)
+            GameTooltip:AddLine("View quick tips for Upgrade Tracks, Bank tabs, Deposit Warbound, and vendor tools.", 0.80, 0.84, 0.90, true)
+            GameTooltip:Show()
+        end
+    end)
+    bankHelpBtn:HookScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    bw.helpBtn = bankHelpBtn
+
     local ICON_DIR = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\"
     local bankRestackBtn = U.NewIconButton(head, 68, 24, ICON_DIR .. "icon_grid.tga", nil, nil, "Merge")
-    bankRestackBtn:SetPoint("RIGHT", cfgBtn, "LEFT", -4, 0)
+    bankRestackBtn:SetPoint("RIGHT", bankHelpBtn, "LEFT", -4, 0)
     bankRestackBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     bankRestackBtn:SetScript("OnClick", function(_, button)
         if button == "RightButton" then
@@ -6518,6 +7171,22 @@ function U.EnsureCompanionBankWindow()
     depositBtn:ClearAllPoints()
     depositBtn:SetPoint("RIGHT", subBar, "RIGHT", -2, 0)
 
+    local depositWarboundBtn = U.NewButton(subBar, 122, 22, "Deposit Warbound")
+    depositWarboundBtn:SetScript("OnClick", function()
+        U.DepositWarboundGear()
+    end)
+    depositWarboundBtn:HookScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+        GameTooltip:SetText("Deposit Warbound Gear", 1, 1, 1)
+        GameTooltip:AddLine("Moves eligible Warbound Until Equipped gear from your bags into your Warband Bank. Skips locked, soulbound, and equipped-set items.", 0.80, 0.84, 0.90, true)
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine("|cFF34D399Left-Click:|r |cFFE2E8F0Deposit eligible Warbound gear now|r", 0.886, 0.910, 0.941)
+        GameTooltip:Show()
+    end)
+    depositWarboundBtn:HookScript("OnLeave", function() GameTooltip:Hide() end)
+    depositWarboundBtn:Hide()
+    bw.depositWarboundBtn = depositWarboundBtn
+
     local bankSB = CreateFrame("EditBox", nil, head, "BackdropTemplate")
     bankSB:SetAutoFocus(false)
     bankSB:SetHeight(24)
@@ -6530,7 +7199,7 @@ function U.EnsureCompanionBankWindow()
     SetFont(bankSB.placeholder, 11, "")
     bankSB.placeholder:SetPoint("LEFT", bankSB, "LEFT", 8, 0)
     bankSB.placeholder:SetTextColor(0.45, 0.52, 0.62, 1)
-    bankSB.placeholder:SetText("Search bank items, gear sets, ilvl > 610, WUE, BoE...")
+    bankSB.placeholder:SetText("Search bank items, sets, hero, myth, warbound, BoE...")
     U.AttachSearchClearAndEscape(bankSB, bw)
     bw.searchBox = bankSB
 
@@ -6589,10 +7258,13 @@ function U.EnsureCompanionBankWindow()
             local gbInfo = U.GetGuildBankMoneyInfo()
             GameTooltip:SetText("Withdraw Guild Bank Gold", 1, 1, 1)
             if self.isDisabled then
-                if not gbInfo.canWithdraw and (gbInfo.withdrawLimit == nil or gbInfo.withdrawLimit == 0) then
-                    GameTooltip:AddLine("Your guild rank has no daily gold withdrawal allowance.", 0.97, 0.44, 0.44, true)
+                if gbInfo.withdrawMode == "REPAIRS_ONLY" then
+                    GameTooltip:AddLine("Your guild rank allows guild bank repairs, but not direct gold withdrawals.", 0.96, 0.72, 0.24, true)
+                    GameTooltip:AddLine("Tab item withdrawal limits are shown on the tabs above.", 0.68, 0.74, 0.82, true)
+                elseif gbInfo.withdrawMode == "NONE" then
+                    GameTooltip:AddLine("Your guild rank has no daily gold withdrawal allowance (gold only; tab item limits are shown on the tabs above).", 0.72, 0.78, 0.86, true)
                 else
-                    GameTooltip:AddLine("No gold available to withdraw right now.", 0.97, 0.44, 0.44, true)
+                    GameTooltip:AddLine("No gold available to withdraw right now.", 0.72, 0.78, 0.86, true)
                 end
             else
                 GameTooltip:AddLine("Withdraw gold from the Guild Bank treasury up to your daily rank limit.", 0.80, 0.84, 0.90, true)
@@ -6685,10 +7357,18 @@ function U.EnsureCompanionBankWindow()
             GameTooltip:SetText("Guild Bank Gold", 1, 1, 1)
             GameTooltip:AddDoubleLine("Guild Balance:", gbInfo.money and U.FormatMoneyWithIcons(gbInfo.money) or "Unknown (Visit a Guild Bank)", 0.72, 0.78, 0.86, 1, 1, 1)
             if isLive then
-                local limTxt = (gbInfo.withdrawLimit == -1 and "|cFF22C55EUnlimited|r")
-                    or (type(gbInfo.withdrawLimit) == "number" and gbInfo.withdrawLimit > 0 and gbInfo.canWithdraw and U.FormatMoneyWithIcons(gbInfo.withdrawLimit))
-                    or "|cFFF87171None (Guild Rank Restricted)|r"
-                GameTooltip:AddDoubleLine("Daily Withdrawal Limit:", limTxt, 0.72, 0.78, 0.86, 1, 1, 1)
+                if gbInfo.withdrawMode == "GOLD_UNLIMITED" then
+                    GameTooltip:AddDoubleLine("Daily Gold Withdraw:", "|cFF22C55EUnlimited|r", 0.72, 0.78, 0.86, 1, 1, 1)
+                elseif gbInfo.withdrawMode == "GOLD_LIMIT" then
+                    GameTooltip:AddDoubleLine("Daily Gold Withdraw:", U.FormatMoneyWithIcons(gbInfo.withdrawLimit), 0.72, 0.78, 0.86, 1, 1, 1)
+                elseif gbInfo.withdrawMode == "REPAIRS_ONLY" then
+                    local repTxt = gbInfo.isUnlimited and "|cFFE2E8F0Unlimited|r" or U.FormatMoneyWithIcons(gbInfo.withdrawLimit)
+                    GameTooltip:AddDoubleLine("Daily Guild Allowance:", "|cFFF59E0BRepairs Only|r (" .. repTxt .. ")", 0.72, 0.78, 0.86, 1, 1, 1)
+                    GameTooltip:AddLine("Your guild rank allows guild bank repairs, but not direct gold withdrawals. Tab item limits are shown on the tabs above.", 0.72, 0.78, 0.86, true)
+                else
+                    GameTooltip:AddDoubleLine("Daily Gold Withdraw:", "|cFF94A3B8None (Gold Only)|r", 0.72, 0.78, 0.86, 1, 1, 1)
+                    GameTooltip:AddLine("This limit applies to gold only. Tab item withdrawal limits are shown on the tabs above.", 0.72, 0.78, 0.86, true)
+                end
             else
                 GameTooltip:AddLine(" ")
                 GameTooltip:AddLine("|cFFF59E0B[Snapshot]|r |cFFE2E8F0Read-only balance away from a Guild Bank. Visit a Guild Bank to transfer gold.|r", 0.886, 0.910, 0.941, true)
@@ -6972,17 +7652,20 @@ function U.RenderCompanionBank(forceRender)
         bw.restackBtn:SetSelected(db.autoMergeOnClose == true)
         bw.restackBtn:SetAlpha(isLive and 1.0 or 0.55)
     end
-    bw.depositBtn:SetShown(isLive and (mode == "BANK" or mode == "WARBAND"))
+    local showDepositReag = isLive and (mode == "BANK" or mode == "WARBAND")
+    bw.depositBtn:SetShown(showDepositReag)
+    local showDepositWarbound = isLive and (mode == "BANK" or mode == "WARBAND") and not InCombatLockdown() and U.CanUseWarbandBankDeposit()
+    if bw.depositWarboundBtn then
+        bw.depositWarboundBtn:SetShown(showDepositWarbound)
+    end
 
     -- 2. Keep top subBar clean (status is shown once in the bottom footer)
     bw.statusPill:SetText("")
 
-    -- 3. [+ Buy Tab] Button Check & Deposit Reagents Anchor
+    -- 3. [+ Buy Tab], [Deposit Reagents], and [Deposit Warbound] Right-to-Left Anchor Chain
     local canBuy, buyCost, buyFn = U.CanPurchaseVaultTab(mode)
     if canBuy and buyFn then
         bw.buyTabBtn:Show()
-        bw.depositBtn:ClearAllPoints()
-        bw.depositBtn:SetPoint("RIGHT", bw.buyTabBtn, "LEFT", -4, 0)
         bw.buyTabBtn:SetScript("OnClick", function()
             buyFn()
             C_Timer.After(0.6, function()
@@ -7002,9 +7685,24 @@ function U.RenderCompanionBank(forceRender)
         end)
     else
         bw.buyTabBtn:Hide()
-        bw.depositBtn:ClearAllPoints()
-        bw.depositBtn:SetPoint("RIGHT", bw.subBar, "RIGHT", -2, 0)
     end
+
+    local rightAnchor = nil
+    local rightReserved = 4
+    local function AnchorSubBarRight(btn)
+        if not btn or not btn:IsShown() then return end
+        btn:ClearAllPoints()
+        if rightAnchor then
+            btn:SetPoint("RIGHT", rightAnchor, "LEFT", -4, 0)
+        else
+            btn:SetPoint("RIGHT", bw.subBar, "RIGHT", -2, 0)
+        end
+        rightAnchor = btn
+        rightReserved = rightReserved + (btn:GetWidth() or 90) + 4
+    end
+    AnchorSubBarRight(bw.buyTabBtn)
+    AnchorSubBarRight(bw.depositBtn)
+    AnchorSubBarRight(bw.depositWarboundBtn)
 
     -- 4. Sub-Tab Selector Buttons ([All] [Tab 1] [Tab 2] ...)
     local tabsMeta = U.GetVaultTabsMeta(mode)
@@ -7017,10 +7715,19 @@ function U.RenderCompanionBank(forceRender)
         local b = bw.subTabBtns[idx]
         if not b then
             b = U.NewButton(bw.subBar, 54, 22, "")
+            b.tabIcon = b:CreateTexture(nil, "ARTWORK")
+            b.tabIcon:SetSize(13, 13)
+            b.tabIcon:SetPoint("LEFT", b, "LEFT", 4, 0)
+            b.tabIcon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+            if b.tabIcon.SetSnapToPixelGrid then b.tabIcon:SetSnapToPixelGrid(false); b.tabIcon:SetTexelSnappingBias(0) end
+            b.tabIcon:Hide()
             b:HookScript("OnEnter", function(self)
                 if not self._tooltipName then return end
                 GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
                 GameTooltip:SetText(self._tooltipName, 1, 1, 1)
+                if self._tooltipSub then
+                    GameTooltip:AddLine(self._tooltipSub, 0.58, 0.64, 0.72)
+                end
                 if self._guildQuota then
                     local q = self._guildQuota
                     GameTooltip:AddDoubleLine("Deposit:", q.canDeposit and "|cFF22C55EYes|r" or "|cFFF87171No|r", 0.58, 0.64, 0.72)
@@ -7044,9 +7751,16 @@ function U.RenderCompanionBank(forceRender)
     local xOff = 0
     local allBtn = EnsureSubBtn(1)
     allBtn._tooltipName = nil
-    allBtn:SetSize(48, 22)
+    allBtn._tooltipSub = nil
+    allBtn:SetSize(44, 22)
     allBtn:ClearAllPoints()
     allBtn:SetPoint("LEFT", bw.subBar, "LEFT", xOff, 0)
+    if allBtn.tabIcon then allBtn.tabIcon:Hide() end
+    if allBtn.label then
+        allBtn.label:ClearAllPoints()
+        allBtn.label:SetPoint("LEFT", allBtn, "LEFT", 6, 0)
+        allBtn.label:SetPoint("RIGHT", allBtn, "RIGHT", -6, 0)
+    end
     allBtn:SetLabel("All")
     if allBtn.quotaBadge then allBtn.quotaBadge:Hide() end
     allBtn:SetSelected(subTab == 0)
@@ -7057,29 +7771,68 @@ function U.RenderCompanionBank(forceRender)
         U.RenderCompanionBank()
     end)
     allBtn:Show()
-    xOff = xOff + 52
+    xOff = xOff + 48
+
+    local subBarW = (bw.subBar and bw.subBar:GetWidth()) or 560
+    local availTabW = max(160, subBarW - rightReserved - xOff - 4)
+    local tabCount = max(1, #tabsMeta)
+    local perTabMax = min(112, max(38, floor((availTabW - ((tabCount - 1) * 4)) / tabCount)))
 
     for i, tm in ipairs(tabsMeta) do
         local tb = EnsureSubBtn(i + 1)
-        local shortLbl = (tm.name == "Reagents" and "Reag") or ("T" .. i)
-        tb._tooltipName = tm.name or ("Tab " .. i)
+        local realName = tm.name or ("Tab " .. i)
+        local isGenericTab = (realName == ("Tab " .. i))
+        local displayLbl
+        if realName == "Reagents" then
+            displayLbl = (perTabMax >= 68) and "Reagents" or "Reag"
+        elseif isGenericTab then
+            displayLbl = (perTabMax >= 54) and realName or ("T" .. i)
+        else
+            displayLbl = (perTabMax >= 50) and realName or ("T" .. i)
+        end
+        tb._tooltipName = realName
+        if not isGenericTab then
+            local bankScope = (mode == "WARBAND" and "Warband Bank") or (mode == "GUILD" and "Guild Bank") or "Personal Bank"
+            tb._tooltipSub = bankScope .. " - Tab " .. i
+        else
+            tb._tooltipSub = nil
+        end
         tb._guildQuota = (mode == "GUILD") and tm or nil
+        local hasIcon = (tm.icon ~= nil and tm.icon ~= "")
+        if tb.tabIcon then
+            if hasIcon then
+                tb.tabIcon:SetTexture(tm.icon)
+                tb.tabIcon:Show()
+            else
+                tb.tabIcon:Hide()
+            end
+        end
         local badge = (mode == "GUILD" and isLive) and U.GuildQuotaBadgeText(tm) or nil
-        local btnW = badge and 46 or 42
+        tb:SetLabel(displayLbl)
+        local textW = (tb.label and tb.label.GetUnboundedStringWidth and tb.label:GetUnboundedStringWidth())
+            or (tb.label and tb.label.GetStringWidth and tb.label:GetStringWidth()) or (#displayLbl * 6.5)
+        if not textW or textW <= 0 then textW = #displayLbl * 6.5 end
+        local extraPad = (hasIcon and 22 or 12) + (badge and 16 or 0)
+        local minW = badge and 46 or (hasIcon and 46 or 38)
+        local btnW = min(perTabMax, max(minW, ceil(textW) + extraPad))
         tb:SetSize(btnW, 22)
         tb:ClearAllPoints()
         tb:SetPoint("LEFT", bw.subBar, "LEFT", xOff, 0)
         if tb.label then
             tb.label:ClearAllPoints()
-            if badge then
+            if hasIcon and tb.tabIcon then
+                tb.label:SetPoint("LEFT", tb.tabIcon, "RIGHT", 4, 0)
+            elseif badge then
                 tb.label:SetPoint("LEFT", tb, "LEFT", 3, 0)
-                tb.label:SetPoint("RIGHT", tb, "RIGHT", -16, 0)
             else
                 tb.label:SetPoint("LEFT", tb, "LEFT", 6, 0)
-                tb.label:SetPoint("RIGHT", tb, "RIGHT", -6, 0)
+            end
+            if badge then
+                tb.label:SetPoint("RIGHT", tb, "RIGHT", -16, 0)
+            else
+                tb.label:SetPoint("RIGHT", tb, "RIGHT", -5, 0)
             end
         end
-        tb:SetLabel(shortLbl)
         if tb.quotaBadge then
             if badge then
                 tb.quotaBadge:SetText(badge)
@@ -7296,7 +8049,7 @@ function U.RenderCompanionBank(forceRender)
     if (S.search or "") ~= "" then U.ApplySearch() end
     local step = size + SLOT_GAP
     local gridW = max(200, cols * step - SLOT_GAP)
-    local width = max(640, gridW + 28)
+    local width = max(668, gridW + 28)
     local innerW = max(gridW, width - 28)
     local xPad = max(0, floor((innerW - gridW) * 0.5))
     bw.content:ClearAllPoints()
@@ -7601,8 +8354,30 @@ function U.EnsureWindow()
     cfgBtn:SetPoint("RIGHT", closeBtn, "LEFT", -4, 0)
     cfgBtn:SetScript("OnClick", function() DynamicBags:OpenWorkspace() end)
 
+    local helpBtn = U.NewButton(head, 24, 24, "?")
+    helpBtn:SetPoint("RIGHT", cfgBtn, "LEFT", -4, 0)
+    helpBtn:SetScript("OnClick", function()
+        if _G.DynamicSuite and type(_G.DynamicSuite.ShowModuleQuickGuide) == "function" then
+            _G.DynamicSuite.ShowModuleQuickGuide("bags")
+        else
+            DynamicBags:OpenWorkspace()
+        end
+    end)
+    helpBtn:HookScript("OnEnter", function(self)
+        if IsBagTooltipSafe(GameTooltip) then
+            GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
+            GameTooltip:SetText("DynamicBags Quick Guide", 1, 1, 1)
+            GameTooltip:AddLine("View quick tips for Upgrade Tracks, Bank tabs, Deposit Warbound, and vendor tools.", 0.80, 0.84, 0.90, true)
+            GameTooltip:Show()
+        end
+    end)
+    helpBtn:HookScript("OnLeave", function()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
+    win.helpBtn = helpBtn
+
     local restackBtn = U.NewIconButton(head, 72, 24, ICON_DIR .. "icon_grid.tga", nil, nil, "Merge")
-    restackBtn:SetPoint("RIGHT", cfgBtn, "LEFT", -4, 0)
+    restackBtn:SetPoint("RIGHT", helpBtn, "LEFT", -4, 0)
     restackBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     restackBtn:SetScript("OnClick", function(_, button)
         if button == "RightButton" then
@@ -7696,7 +8471,7 @@ function U.EnsureWindow()
     SetFont(sb.placeholder, 11, "")
     sb.placeholder:SetPoint("LEFT", sb, "LEFT", 8, 0)
     sb.placeholder:SetTextColor(0.45, 0.52, 0.62, 1)
-    sb.placeholder:SetText("Search items, gear sets, ilvl > 610, WUE, BoE...")
+    sb.placeholder:SetText("Search items, sets, hero, myth, warbound, BoE...")
     U.AttachSearchClearAndEscape(sb, win)
     win.searchBox = sb
 
@@ -9345,9 +10120,9 @@ function U.AddCard(page, spec)
     function card:Refresh()
         local ar, ag, ab = GetAccent()
         local sf = GetSuiteSurface()
-        local cardBg = (sf and sf.card) or { 0.078, 0.090, 0.122, 0.95 }
-        local cardBorder = (sf and sf.border) or COL.cardEdge
-        local subBg = (sf and sf.bg) or COL.panel
+        local cr, cg, cb, ca = UnpackRGBA(sf and sf.card, { 0.078, 0.090, 0.122, 0.95 }, 0.95)
+        local br, bg, bb, ba = UnpackRGBA(sf and sf.border, COL.cardEdge, 1.0)
+        local sr, sg, sb, sa = UnpackRGBA(sf and sf.bg, COL.panel, 0.98)
         local isParentOn = card.spec and card.spec.subDrawer and card.spec.get and card.spec.get() and true or false
         local isExp = false
         if isParentOn and card.spec.subDrawer then
@@ -9356,15 +10131,15 @@ function U.AddCard(page, spec)
                 or (sd.isExpanded and sd.isExpanded()) or false
         end
         if isExp then
-            self:SetBackdropColor(cardBg[1], cardBg[2], cardBg[3], cardBg[4] or 0.95)
+            self:SetBackdropColor(cr, cg, cb, ca)
             self:SetBackdropBorderColor(ar, ag, ab, 0.85)
         else
-            self:SetBackdropColor(cardBg[1], cardBg[2], cardBg[3], cardBg[4] or 0.95)
-            self:SetBackdropBorderColor(cardBorder[1], cardBorder[2], cardBorder[3], cardBorder[4] or 1.0)
+            self:SetBackdropColor(cr, cg, cb, ca)
+            self:SetBackdropBorderColor(br, bg, bb, ba)
         end
         for _, sc in ipairs(self.subCards or {}) do
-            sc:SetBackdropColor(subBg[1], subBg[2], subBg[3], subBg[4] or 0.98)
-            sc:SetBackdropBorderColor(cardBorder[1], cardBorder[2], cardBorder[3], 1.0)
+            sc:SetBackdropColor(sr, sg, sb, sa)
+            sc:SetBackdropBorderColor(br, bg, bb, 1.0)
             if sc.title then SetFont(sc.title, 11, "") end
         end
         if self.title then SetFont(self.title, 11, ""); self.title:SetTextColor(0.97, 0.98, 1.0, 1.0) end
@@ -9719,6 +10494,7 @@ function U.BuildPage1(page)
             { key = "splitGemsEnchants", label = "Gems vs. Enchants",      tooltip = "Splits Gems & Enchants into Socketable Gems and Item Enchants / Enhancements." },
             { key = "splitReagents",     label = "Reagents by Expansion",  tooltip = "Splits Trade & Reagents by Expansion (Midnight, War Within, Legacy) and Profession (Herbs, Ore, Enchanting, Cooking)." },
             { key = "splitCollectibles", label = "Toys & Mounts",          tooltip = "Separates Toys, Mounts, and Companions from general Miscellaneous items." },
+            { key = "splitHousingDecor", label = "Housing Decor",          tooltip = "Groups unopened Housing Decor items into their own Housing Decor section instead of Miscellaneous, while keeping Open (N) quick-open compatibility intact." },
         },
         get = function(key)
             if key == "splitBindSlots" or key == "splitUpgrades" then
@@ -9791,15 +10567,16 @@ function U.BuildPage2(page)
         title = "Item Slot Badges", kind = "chips",
         desc = "Toggle corner indicators shown on item slots in your Bags, Bank, and Warband Bank.",
         items = {
-            { key = "ilvl",     label = "Item Level" },
-            { key = "upgrade",  label = "Upgrade Icon" },
-            { key = "keystone", label = "Keystone Level (+12)" },
-            { key = "eqset",    label = "Equipment Set Tag" },
-            { key = "binding",  label = "BoE & Warbound Tag" },
-            { key = "junk",     label = "Grey Junk Coin" },
-            { key = "quality",  label = "Crafting Quality Tier" },
+            { key = "ilvl",         label = "Item Level" },
+            { key = "upgrade",      label = "Upgrade Icon" },
+            { key = "upgradeTrack", label = "Upgrade Track (H2/6)" },
+            { key = "keystone",     label = "Keystone Level (+12)" },
+            { key = "eqset",        label = "Equipment Set Indicator" },
+            { key = "binding",      label = "BoE & Warbound Tag" },
+            { key = "junk",         label = "Grey Junk Coin" },
+            { key = "quality",      label = "Crafting Quality Tier" },
         },
-        get = function(key) return db.badges[key] end,
+        get = function(key) return db.badges[key] ~= false end,
         set = function(key, v) db.badges[key] = v and true or false; U.OnSettingChanged("visual") end,
     })
     U.AddSection(page, "VISUAL HIGHLIGHTS & TEXT TYPOGRAPHY", "Configure rarity border glow, new-item flash, badge font size, and dim-unusable shading.")
@@ -10212,17 +10989,17 @@ function U.RefreshWorkspace()
     end
 
     local sf = GetSuiteSurface()
-    local secBg = (sf and sf.panel) or COL.panel
-    local barBg = (sf and sf.header) or COL.bevel
-    local edgeCol = (sf and sf.border) or COL.bevelEdge
-    ws.tabBar:SetBackdropColor(barBg[1], barBg[2], barBg[3], barBg[4] or 0.98)
-    ws.tabBar:SetBackdropBorderColor(edgeCol[1], edgeCol[2], edgeCol[3], edgeCol[4] or 1.0)
+    local secR, secG, secB, secA = UnpackRGBA(sf and sf.panel, COL.panel, 0.96)
+    local barR, barG, barB, barA = UnpackRGBA(sf and sf.header, COL.bevel, 0.98)
+    local edgR, edgG, edgB, edgA = UnpackRGBA(sf and sf.border, COL.bevelEdge, 1.0)
+    ws.tabBar:SetBackdropColor(barR, barG, barB, barA)
+    ws.tabBar:SetBackdropBorderColor(edgR, edgG, edgB, edgA)
     for i, b in ipairs(ws.tabButtons) do b:SetSelected(db.activeSubTab == i) end
     for i, page in ipairs(ws.pages) do
         page:SetShown(db.activeSubTab == i)
         for _, sec in ipairs(page.sections or {}) do
-            sec:SetBackdropColor(secBg[1], secBg[2], secBg[3], secBg[4] or 0.96)
-            sec:SetBackdropBorderColor(edgeCol[1], edgeCol[2], edgeCol[3], edgeCol[4] or 1.0)
+            sec:SetBackdropColor(secR, secG, secB, secA)
+            sec:SetBackdropBorderColor(edgR, edgG, edgB, edgA)
             if sec.hdr and sec.hdr.RefreshAccent then sec.hdr:RefreshAccent() end
         end
         for _, card in ipairs(page.cards) do card:Refresh() end
@@ -10444,6 +11221,8 @@ function DynamicBags:ResetModuleDefaults()
         U.ApplyWindowScale("bank")
     end
     wipe(S.bindCache)
+    if type(S.bindByLinkCache) == "table" then wipe(S.bindByLinkCache) end
+    if type(S.decorCache) == "table" then wipe(S.decorCache) end
     U.OnSettingChanged("reclass")
     Print("Settings restored to defaults (Alt Vault cache kept).")
 end
@@ -13152,7 +13931,10 @@ function U.OnLogin()
     U.HookCharacterFrame()
     DynamicBags:SetupDeleteConfirmationHook()
     DynamicBags:SetupDecorNonTradeableConfirmHook()
-    wipe(S.bindCache); S.forceFull = true
+    wipe(S.bindCache)
+    if type(S.bindByLinkCache) == "table" then wipe(S.bindByLinkCache) end
+    if type(S.decorCache) == "table" then wipe(S.decorCache) end
+    S.forceFull = true
     pcall(U.ProcessDirtyBags)
     if not InCombatLockdown() then
         U.EnsureBagSpecialFrames()
@@ -13302,7 +14084,11 @@ DynamicBags:SetScript("OnEvent", function(self, event, arg1, arg2)
         if S.bankWindow and S.bankWindow:IsShown() then U.UpdateBankGoldFooter() end
         U.RefreshGoldTransferModal()
     elseif event == "PLAYER_REGEN_DISABLED" then
+        S.warboundDepositActive = false
         U.HideGoldTransferModal()
+        if S.bankWindow and S.bankWindow.depositWarboundBtn then
+            S.bankWindow.depositWarboundBtn:Hide()
+        end
         if U.ClearDecorUseConfirmWindow then U.ClearDecorUseConfirmWindow() end
         if S.autoOpenTimer then
             if S.autoOpenTimer.Cancel then pcall(S.autoOpenTimer.Cancel, S.autoOpenTimer) end
@@ -13313,6 +14099,9 @@ DynamicBags:SetScript("OnEvent", function(self, event, arg1, arg2)
         U.CloseMenu()
     elseif event == "PLAYER_REGEN_ENABLED" then
         U.EnsureBagSpecialFrames()
+        if S.bankWindow and S.bankWindow:IsShown() and S.atBank then
+            U.RenderCompanionBank()
+        end
         if S.pendingCombatVis then
             local targetVis = S.pendingCombatVis
             local hideBank = S.pendingCombatHideBank
@@ -13424,6 +14213,7 @@ DynamicBags:SetScript("OnEvent", function(self, event, arg1, arg2)
         end
         U.ScheduleSnapshot()
     elseif event == "BANKFRAME_CLOSED" then
+        S.warboundDepositActive = false
         U.HideGoldTransferModal()
         if S.atBank then
             pcall(U.SnapshotBank)
@@ -13473,6 +14263,7 @@ DynamicBags:SetScript("OnEvent", function(self, event, arg1, arg2)
         U.ScheduleAutoOpenContainers()
     elseif event == "GUILDBANKBAGSLOTS_CHANGED" or event == "GUILDBANK_UPDATE_TABS" or event == "GUILDBANK_UPDATE_WITHDRAWMONEY" then
         if event == "GUILDBANK_UPDATE_WITHDRAWMONEY" then
+            U.GetGuildBankMoneyInfo()
             if S.bankWindow and S.bankWindow:IsShown() then U.UpdateBankGoldFooter() end
             U.RefreshGoldTransferModal()
         end
@@ -13601,13 +14392,13 @@ end
 
 DynamicBags.CHANGELOG = {
     version = VERSION,
-    date = "06/12/2026",
+    date = "08/12/2026",
     entries = {
+        { type = "ADD",     text = "Midnight Endgame & Upgrade-Track Enhancements (08/12/2026): Added cached fixed-corner Upgrade Track badges (E/A/V/C/H/M + rank at bottom-right, compact EQ at top-right, zero extra hover scans) and search tokens (myth, hero, champ, vet, adv, exp, midnight, decor), real Personal and Warband Bank tab names and icons via C_Bank.FetchPurchasedBankTabData with clean Tab N fallback, accurate Guild Bank Gold Withdraw / Repairs Only footer states with live GUILDBANK_UPDATE_WITHDRAWMONEY updates, a combat-safe one-click Deposit Warbound button alongside Deposit Reagents, lifted the 18-currency cap in the searchable Currency Picker, and added an optional Housing Decor category sub-split preserving Open (N) compatibility." },
         { type = "FIX",     text = "Release v2.12.0 - Bag Slot Lock Secret-Value Hardening & EUI 10.0 Merchant Coexistence (06/12/2026): Guarded ITEM_LOCK_CHANGED / ITEM_UNLOCKED slot lock updates and MERCHANT_SHOW / C_MerchantFrame automation calls against Patch 12.1.7 secret values, while preserving clean non-yielding coexistence with EllesmereUI 10.0+ Blizzard Skins+ Merchant redesign." },
         { type = "PERF",    text = "Bag Item Hover Speed-Up (28/11/2026): Hovering over bag items now reuses the saved Alt + Right-Click pin hint instead of rebuilding it on every hover, and a new automated check confirms item tooltips make no bag scans and rebuild the alt-character count list only once." },
         { type = "FIX",     text = "Secret-Value Tooltip & Pre-Warm Safety Hardening (28/11/2026): Guarded item tooltip hooks, delete confirmation dialogs, and character/realm lookups against protected Blizzard secret values, and added nil-safe vault checks for early alt and warband tooltip count lookups before deferred bag pre-warming completes." },
         { type = "PERF",    text = "O(1) Alt & Warband Item Tooltip Count Cache (27/11/2026): Stopped current-character bag snapshots from invalidating the cross-character count cache, pre-sorted and pre-formatted alt and warband tooltip lines inside BuildCountIndex, and seeded the index during pre-warm so item tooltip hovers execute in O(1) with zero per-hover table allocations or sorting." },
-        { type = "FIX",     text = "BankFrame, GuildBankFrame & StaticPopup Hook Hardening (27/11/2026): Replaced direct HookScript('OnShow') calls and frame-field flags on Blizzard BankFrame, GuildBankFrame, and StaticPopup1..4 frames with weak-table tracking, combat-guarded hooksecurefunc post-hooks (Show, StaticPopup_OnShow, and StaticPopupMixin.OnShow), and UIFrameIsFading/fadeInfo-safe SetAlpha wrappers across both DynamicSuite and standalone DynamicBags." },
     },
 }
 _G.DynamicSuite = _G.DynamicSuite or {}

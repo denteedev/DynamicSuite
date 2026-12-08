@@ -234,11 +234,12 @@ local DEFAULTS = {
 
     openInterval            = 0.14,
     keepFreeBagSlots        = 1,
-    protectUnreadText       = true,
-    collectGoldWhenBagsFull = true,
-    ahIncludeAllNonCodGold  = false,
-    deleteEmptyLetters      = true,
-    deleteEmptySystemMail   = false,
+    protectUnreadText          = true,
+    collectGoldWhenBagsFull    = true,
+    ahIncludeAllNonCodGold     = false,
+    deleteEmptyLetters         = true,
+    deleteEmptyBlizzardNotices = true,
+    deleteEmptySystemMail      = false,
     printBatchSummary       = true,
     playFinishSound         = true,
     finishSoundKey          = "DC_CHIME_SPARK",
@@ -387,11 +388,20 @@ local function GetTheme()
     if _G.DynamicSuite and _G.DynamicSuite.UI and type(_G.DynamicSuite.UI.GetActiveSurfaceColors) == "function" then
         local okS, s = pcall(_G.DynamicSuite.UI.GetActiveSurfaceColors)
         if okS and type(s) == "table" then
-            surf.bg     = s.bg or s.frameBg or surf.bg
-            surf.header = s.header or s.topBar or surf.header
-            surf.card   = s.card or s.cardBg or surf.card
-            surf.panel  = s.panel or s.bg or surf.panel
-            surf.border = s.border or surf.border
+            local function NormCol(c, fb)
+                if type(c) ~= "table" then return fb end
+                local r = (type(c[1]) == "number" and c[1]) or (type(c.r) == "number" and c.r)
+                local g = (type(c[2]) == "number" and c[2]) or (type(c.g) == "number" and c.g)
+                local b = (type(c[3]) == "number" and c[3]) or (type(c.b) == "number" and c.b)
+                local a = (type(c[4]) == "number" and c[4]) or (type(c.a) == "number" and c.a) or fb[4] or 0.96
+                if r and g and b then return { r, g, b, a } end
+                return fb
+            end
+            surf.bg     = NormCol(s.bg or s.frameBg or s.panel, surf.bg)
+            surf.header = NormCol(s.header or s.topBar, surf.header)
+            surf.card   = NormCol(s.card or s.cardBg, surf.card)
+            surf.panel  = NormCol(s.panel or s.bg, surf.panel)
+            surf.border = NormCol(s.border, surf.border)
         end
     elseif _G.DynamicSuite and type(_G.DynamicSuite.GetActiveAccentHex) == "function" and acc.hex == "38BDF8" then
         local okH, hex = pcall(_G.DynamicSuite.GetActiveAccentHex)
@@ -466,11 +476,19 @@ local function ApplyBackdrop(frame, bgCol, borderCol, edgeSize)
         tile     = false, tileSize = 0, edgeSize = edgeSize or 1,
         insets   = { left = 1, right = 1, top = 1, bottom = 1 },
     })
-    if bgCol then
-        frame:SetBackdropColor(bgCol[1] or 0.04, bgCol[2] or 0.05, bgCol[3] or 0.07, bgCol[4] or 0.96)
+    if type(bgCol) == "table" then
+        local r = (type(bgCol[1]) == "number" and bgCol[1]) or (type(bgCol.r) == "number" and bgCol.r) or 0.04
+        local g = (type(bgCol[2]) == "number" and bgCol[2]) or (type(bgCol.g) == "number" and bgCol.g) or 0.05
+        local b = (type(bgCol[3]) == "number" and bgCol[3]) or (type(bgCol.b) == "number" and bgCol.b) or 0.07
+        local a = (type(bgCol[4]) == "number" and bgCol[4]) or (type(bgCol.a) == "number" and bgCol.a) or 0.96
+        frame:SetBackdropColor(r, g, b, a)
     end
-    if borderCol then
-        frame:SetBackdropBorderColor(borderCol[1] or 0.145, borderCol[2] or 0.165, borderCol[3] or 0.212, borderCol[4] or 0.95)
+    if type(borderCol) == "table" then
+        local r = (type(borderCol[1]) == "number" and borderCol[1]) or (type(borderCol.r) == "number" and borderCol.r) or 0.145
+        local g = (type(borderCol[2]) == "number" and borderCol[2]) or (type(borderCol.g) == "number" and borderCol.g) or 0.165
+        local b = (type(borderCol[3]) == "number" and borderCol[3]) or (type(borderCol.b) == "number" and borderCol.b) or 0.212
+        local a = (type(borderCol[4]) == "number" and borderCol[4]) or (type(borderCol.a) == "number" and borderCol.a) or 0.95
+        frame:SetBackdropBorderColor(r, g, b, a)
     end
 end
 
@@ -799,12 +817,20 @@ local function CountFreeGeneralBagSlots()
     return free
 end
 
+local function GetSafeInvoiceInfo(index)
+    if type(GetInboxInvoiceInfo) ~= "function" then return nil, 0 end
+    local ok, invType, _, _, _, _, _, _, moneyDelay = pcall(GetInboxInvoiceInfo, index)
+    if not ok or SafeIsSecret(invType) then return nil, 0 end
+    if type(invType) == "string" and invType ~= "" then
+        return invType, SafeNum(moneyDelay, 0)
+    end
+    return nil, 0
+end
+
 local function IsAuctionHouseMail(index, sender, subject)
-    if type(GetInboxInvoiceInfo) == "function" then
-        local ok, invType = pcall(GetInboxInvoiceInfo, index)
-        if ok and not SafeIsSecret(invType) and type(invType) == "string" and invType ~= "" then
-            return true
-        end
+    local invType = GetSafeInvoiceInfo(index)
+    if invType then
+        return true
     end
     local sLow = SafeStr(sender, ""):lower()
     if sLow:find("auction", 1, true) or sLow:find("black market", 1, true) then
@@ -815,6 +841,133 @@ local function IsAuctionHouseMail(index, sender, subject)
         return true
     end
     return false
+end
+
+local function IsBlizzardRecoveryNotice(sender, subject, canReply, isGM)
+    if isGM == true then return false end
+    if canReply == true then return false end
+    local sLow = SafeStr(sender, ""):lower()
+    local subjLow = SafeStr(subject, ""):lower()
+    local isRecoverySubject =
+        subjLow:find("lost currency", 1, true)
+        or subjLow:find("recovered currency", 1, true)
+        or subjLow:find("currency recovery", 1, true)
+        or subjLow:find("currency refund", 1, true)
+        or subjLow:find("lost item", 1, true)
+        or subjLow:find("recovered item", 1, true)
+        or subjLow:find("item recovery", 1, true)
+    if isRecoverySubject then
+        return true
+    end
+    local isRecoverySender =
+        sLow:find("postmaster", 1, true)
+        or sLow:find("thaumaturge", 1, true)
+        or sLow:find("blizzard", 1, true)
+        or sLow:find("customer support", 1, true)
+    if isRecoverySender and (
+        subjLow:find("currency", 1, true)
+        or subjLow:find("lost", 1, true)
+        or subjLow:find("recover", 1, true)
+        or subjLow:find("refund", 1, true)
+        or subjLow:find("return", 1, true)
+        or subjLow == ""
+    ) then
+        return true
+    end
+    return false
+end
+
+local function CanDeleteEmptyMailAt(index, db, forOpenAll)
+    if type(GetInboxHeaderInfo) ~= "function" then return false end
+    local _, _, sender, subject, money, cod, _, hasItem, wasRead, _, _, canReply, isGM = GetInboxHeaderInfo(index)
+    local m = SafeNum(money, 0)
+    local c = SafeNum(cod, 0)
+    local att = SafeNum(hasItem, 0)
+    if c > 0 or m > 0 or att > 0 or isGM == true then
+        return false
+    end
+
+    local invType, moneyDelay = GetSafeInvoiceInfo(index)
+    if invType == "seller_temp_invoice" or moneyDelay > 0 then
+        return false
+    end
+
+    if type(InboxItemCanDelete) == "function" then
+        local okCan, canDel = pcall(InboxItemCanDelete, index)
+        if okCan and not canDel then
+            return false
+        end
+    end
+
+    local isBlizzRecovery = IsBlizzardRecoveryNotice(sender, subject, canReply, isGM)
+    local isPlayerMail = (canReply == true)
+    local isAHReceipt = (invType ~= nil) or IsAuctionHouseMail(index, sender, subject)
+    local isRead = (wasRead == true)
+
+    if forOpenAll then
+        local postLootCleanup = (db.deleteEmptyLetters ~= false) or (db.deleteEmptySystemMail == true)
+        if not postLootCleanup then
+            return false
+        end
+        if isBlizzRecovery and db.deleteEmptyBlizzardNotices ~= false then
+            return true
+        end
+        if isPlayerMail then
+            if (not isRead) and db.protectUnreadText ~= false then
+                return false
+            end
+            return db.deleteEmptyLetters ~= false
+        end
+        if isAHReceipt then
+            return db.deleteEmptyLetters ~= false
+        end
+        if db.deleteEmptySystemMail == true then
+            return isRead or (db.protectUnreadText == false)
+        end
+        return false
+    end
+
+    -- Clear Empty mode
+    if isBlizzRecovery and db.deleteEmptyBlizzardNotices ~= false then
+        return true
+    end
+    if isPlayerMail then
+        if (not isRead) and db.protectUnreadText ~= false then
+            return false
+        end
+        return true
+    end
+    if isAHReceipt then
+        return true
+    end
+    if db.deleteEmptySystemMail == true then
+        return true
+    end
+    return false
+end
+
+local function CountEligibleEmptyMails(maxIndex, db)
+    local n = 0
+    local numItems = 0
+    if type(GetInboxNumItems) == "function" then
+        local ok, cnt = pcall(GetInboxNumItems)
+        if ok then numItems = SafeNum(cnt, 0) end
+    end
+    local hi = maxIndex and math.min(numItems, maxIndex) or numItems
+    for i = hi, 1, -1 do
+        if CanDeleteEmptyMailAt(i, db, false) then
+            n = n + 1
+        end
+    end
+    return n
+end
+
+DynamicMail.IsBlizzardRecoveryNotice = function(self, sender, subject, canReply, isGM)
+    return IsBlizzardRecoveryNotice(sender, subject, canReply, isGM)
+end
+
+DynamicMail.CanDeleteEmptyMailAt = function(self, index, forOpenAll)
+    return CanDeleteEmptyMailAt(index, EnsureDB(), forOpenAll == true)
 end
 
 local function GetInboxSummary()
@@ -857,29 +1010,44 @@ local function GetInboxSummary()
     }
 end
 
+local CLEAR_EMPTY_WATCHDOG_SEC = 0.35
+local CLEAR_EMPTY_MAX_RETRIES  = 4
+
 local batchState = {
-    active         = false,
-    mode           = "ALL", -- "ALL", "AH_GOLD", "ITEMS", "CLEAN_EMPTY"
-    currentIndex   = 0,
-    lootedCopper   = 0,
-    lootedItems    = 0,
-    lootedMails    = 0,
-    deletedMails   = 0,
-    deleteAttempts = {},
-    timerHandle    = nil,
-    lastStepAt     = 0,
-    waitCheckMail  = false,
+    active               = false,
+    mode                 = "ALL", -- "ALL", "AH_GOLD", "ITEMS", "CLEAN_EMPTY"
+    currentIndex         = 0,
+    lootedCopper         = 0,
+    lootedItems          = 0,
+    lootedMails          = 0,
+    deletedMails         = 0,
+    deleteAttempts       = {},
+    openAllDeleteRetries = {},
+    openAllLastNumItems  = 0,
+    cleanCursor          = 0,
+    cleanRemaining       = 0,
+    cleanPending         = nil,
+    timerHandle          = nil,
+    lastStepAt           = 0,
+    waitCheckMail        = false,
 }
+
+local function CancelBatchTimer()
+    if batchState.timerHandle and batchState.timerHandle.Cancel then
+        pcall(batchState.timerHandle.Cancel, batchState.timerHandle)
+    end
+    batchState.timerHandle = nil
+end
 
 -- RefreshInboxToolbarUI and RefreshSendPickerUI are forward-declared above EnsureEllesmereSkinRegistered.
 
 local function StopBatchCollection(reasonMsg, isPaused)
     if not batchState.active then return end
     batchState.active = false
-    if batchState.timerHandle and batchState.timerHandle.Cancel then
-        pcall(batchState.timerHandle.Cancel, batchState.timerHandle)
-    end
-    batchState.timerHandle = nil
+    CancelBatchTimer()
+    batchState.cleanPending = nil
+    batchState.cleanCursor = 0
+    batchState.cleanRemaining = 0
 
     local db = EnsureDB()
     local c = batchState.lootedCopper or 0
@@ -923,11 +1091,174 @@ local function StopBatchCollection(reasonMsg, isPaused)
     batchState.lootedMails = 0
     batchState.deletedMails = 0
     batchState.deleteAttempts = {}
+    batchState.openAllDeleteRetries = {}
+    batchState.openAllLastNumItems = 0
     if RefreshInboxToolbarUI then RefreshInboxToolbarUI(reasonMsg) end
+end
+
+local ProcessClearEmptyStep
+ProcessClearEmptyStep = function(fromWatchdog)
+    if not batchState.active or batchState.mode ~= "CLEAN_EMPTY" then return end
+    if InCombatLockdown() then
+        StopBatchCollection("Paused during combat lockdown.", true)
+        return
+    end
+    if not (_G.MailFrame and _G.MailFrame:IsShown()) then
+        StopBatchCollection("Mailbox closed.", true)
+        return
+    end
+
+    local db = EnsureDB()
+    local numItems = 0
+    if type(GetInboxNumItems) == "function" then
+        local okN, n = pcall(GetInboxNumItems)
+        if okN then numItems = SafeNum(n, 0) end
+    end
+
+    local pend = batchState.cleanPending
+    if pend then
+        if numItems < pend.prevCount then
+            CancelBatchTimer()
+            batchState.deletedMails = (batchState.deletedMails or 0) + 1
+            batchState.cleanCursor = math.min(numItems, pend.index - 1)
+            batchState.cleanPending = nil
+        elseif pend.phase == "FETCH_TEXT" then
+            CancelBatchTimer()
+            if pend.index > numItems or not CanDeleteEmptyMailAt(pend.index, db, false) then
+                batchState.cleanCursor = math.min(numItems, pend.index - 1)
+                batchState.cleanPending = nil
+            else
+                pend.phase = "DELETE"
+                pend.prevCount = numItems
+                pend.retries = 0
+                if type(DeleteInboxItem) == "function" then
+                    pcall(DeleteInboxItem, pend.index)
+                end
+                if batchState.active and batchState.cleanPending == pend and pend.phase == "DELETE" then
+                    CancelBatchTimer()
+                    if C_Timer and type(C_Timer.NewTimer) == "function" then
+                        batchState.timerHandle = C_Timer.NewTimer(CLEAR_EMPTY_WATCHDOG_SEC, function()
+                            ProcessClearEmptyStep(true)
+                        end)
+                    end
+                end
+                return
+            end
+        elseif pend.phase == "DELETE" then
+            if not fromWatchdog then
+                -- Intermediate MAIL_INBOX_UPDATE before deletion completed; let watchdog handle retries.
+                return
+            end
+            CancelBatchTimer()
+            pend.retries = (pend.retries or 0) + 1
+            if pend.retries > CLEAR_EMPTY_MAX_RETRIES then
+                batchState.cleanCursor = math.min(numItems, pend.index - 1)
+                batchState.cleanPending = nil
+            elseif pend.index > numItems or not CanDeleteEmptyMailAt(pend.index, db, false) then
+                batchState.cleanCursor = math.min(numItems, pend.index - 1)
+                batchState.cleanPending = nil
+            else
+                local stillUnread = false
+                if type(GetInboxHeaderInfo) == "function" then
+                    local _, _, _, _, _, _, _, _, rFlag = GetInboxHeaderInfo(pend.index)
+                    stillUnread = (rFlag ~= true)
+                end
+                if stillUnread and type(GetInboxText) == "function" then
+                    pcall(GetInboxText, pend.index)
+                end
+                pend.prevCount = numItems
+                if type(DeleteInboxItem) == "function" then
+                    pcall(DeleteInboxItem, pend.index)
+                end
+                if batchState.active and batchState.cleanPending == pend then
+                    CancelBatchTimer()
+                    if C_Timer and type(C_Timer.NewTimer) == "function" then
+                        batchState.timerHandle = C_Timer.NewTimer(CLEAR_EMPTY_WATCHDOG_SEC, function()
+                            ProcessClearEmptyStep(true)
+                        end)
+                    end
+                end
+                return
+            end
+        end
+    end
+
+    if numItems == 0 or batchState.cleanCursor < 1 then
+        if (batchState.deletedMails or 0) == 0 then
+            StopBatchCollection("No eligible empty letters to clear.", false)
+        else
+            StopBatchCollection(nil, false)
+        end
+        return
+    end
+
+    local scanHi = math.min(numItems, batchState.cleanCursor)
+    local targetIdx = nil
+    for i = scanHi, 1, -1 do
+        if CanDeleteEmptyMailAt(i, db, false) then
+            targetIdx = i
+            break
+        end
+    end
+
+    if not targetIdx then
+        if (batchState.deletedMails or 0) == 0 then
+            StopBatchCollection("No eligible empty letters to clear.", false)
+        else
+            StopBatchCollection(nil, false)
+        end
+        return
+    end
+
+    batchState.cleanCursor = targetIdx
+    batchState.currentIndex = targetIdx
+    batchState.cleanRemaining = CountEligibleEmptyMails(targetIdx, db)
+    if RefreshInboxToolbarUI then
+        RefreshInboxToolbarUI(string.format("Clearing empty letters (%d remaining)...", batchState.cleanRemaining))
+    end
+
+    local wasRead = false
+    if type(GetInboxHeaderInfo) == "function" then
+        local _, _, _, _, _, _, _, _, rFlag = GetInboxHeaderInfo(targetIdx)
+        wasRead = (rFlag == true)
+    end
+
+    if not wasRead and type(GetInboxText) == "function" then
+        local nextPend = { index = targetIdx, prevCount = numItems, phase = "FETCH_TEXT", retries = 0 }
+        batchState.cleanPending = nextPend
+        pcall(GetInboxText, targetIdx)
+        if batchState.active and batchState.cleanPending == nextPend and nextPend.phase == "FETCH_TEXT" then
+            CancelBatchTimer()
+            if C_Timer and type(C_Timer.NewTimer) == "function" then
+                batchState.timerHandle = C_Timer.NewTimer(CLEAR_EMPTY_WATCHDOG_SEC, function()
+                    ProcessClearEmptyStep(true)
+                end)
+            end
+        end
+        return
+    end
+
+    local delPend = { index = targetIdx, prevCount = numItems, phase = "DELETE", retries = 0 }
+    batchState.cleanPending = delPend
+    if type(DeleteInboxItem) == "function" then
+        pcall(DeleteInboxItem, targetIdx)
+    end
+    if batchState.active and batchState.cleanPending == delPend then
+        CancelBatchTimer()
+        if C_Timer and type(C_Timer.NewTimer) == "function" then
+            batchState.timerHandle = C_Timer.NewTimer(CLEAR_EMPTY_WATCHDOG_SEC, function()
+                ProcessClearEmptyStep(true)
+            end)
+        end
+    end
 end
 
 local function ProcessNextMailStep()
     if not batchState.active then return end
+    if batchState.mode == "CLEAN_EMPTY" then
+        ProcessClearEmptyStep(false)
+        return
+    end
     if InCombatLockdown() then
         StopBatchCollection("Paused during combat lockdown.", true)
         return
@@ -941,6 +1272,11 @@ local function ProcessNextMailStep()
     local numItems, totalItems = GetInboxNumItems()
     numItems = SafeNum(numItems, 0)
     totalItems = SafeNum(totalItems, numItems)
+
+    if batchState.openAllLastNumItems ~= numItems then
+        batchState.openAllLastNumItems = numItems
+        batchState.openAllDeleteRetries = {}
+    end
 
     if numItems == 0 then
         if totalItems > 0 then
@@ -963,36 +1299,18 @@ local function ProcessNextMailStep()
     local freeSlots = CountFreeGeneralBagSlots()
     local bagsAtReserve = (freeSlots <= reserve)
 
-    local targetIdx, takeMode, expectedMoney, expectedHasItem, targetDelKey = nil, nil, 0, 0, nil
+    local targetIdx, takeMode, expectedMoney, expectedHasItem = nil, nil, 0, 0
     local foundItemBlockedByBags = false
 
     for i = numItems, 1, -1 do
-        local _, _, sender, subject, money, cod, daysLeft, hasItem, wasRead, _, _, _, isGM = GetInboxHeaderInfo(i)
+        local _, _, sender, subject, money, cod, _, hasItem = GetInboxHeaderInfo(i)
         local m = SafeNum(money, 0)
         local c = SafeNum(cod, 0)
         local att = SafeNum(hasItem, 0)
 
         if c <= 0 then
-            local _, _, _, isInvoice = GetInboxText(i)
-            local isAH = isInvoice or IsAuctionHouseMail(i, sender, subject)
-
-            local delKey = string.format("%s|%s|%.2f", SafeStr(sender, ""), SafeStr(subject, ""), SafeNum(daysLeft, 0))
-            local canDeleteEmpty = (att == 0 and m == 0 and not isGM and ((batchState.deleteAttempts and batchState.deleteAttempts[delKey]) or 0) < 2)
-            if canDeleteEmpty and type(InboxItemCanDelete) == "function" then
-                local okCan, canDel = pcall(InboxItemCanDelete, i)
-                if okCan and not canDel then
-                    canDeleteEmpty = false
-                end
-            end
-
-            if batchState.mode == "CLEAN_EMPTY" then
-                if canDeleteEmpty then
-                    targetIdx = i
-                    takeMode = "DELETE"
-                    targetDelKey = delKey
-                    break
-                end
-            elseif batchState.mode == "AH_GOLD" then
+            if batchState.mode == "AH_GOLD" then
+                local isAH = IsAuctionHouseMail(i, sender, subject)
                 if m > 0 and (isAH or db.ahIncludeAllNonCodGold) then
                     targetIdx = i
                     takeMode = "MONEY"
@@ -1029,10 +1347,9 @@ local function ProcessNextMailStep()
                         expectedMoney = m
                         break
                     end
-                elseif (db.deleteEmptyLetters or db.deleteEmptySystemMail) and canDeleteEmpty then
+                elseif ((batchState.openAllDeleteRetries[i] or 0) < CLEAR_EMPTY_MAX_RETRIES) and CanDeleteEmptyMailAt(i, db, true) then
                     targetIdx = i
                     takeMode = "DELETE"
-                    targetDelKey = delKey
                     break
                 end
             end
@@ -1077,8 +1394,6 @@ local function ProcessNextMailStep()
             end
         end
     elseif takeMode == "DELETE" then
-        -- Retail WoW requires unread empty letters to be opened via GetInboxText() before DeleteInboxItem()
-        -- will permanently remove them on the server. Open unread letters on pass 1, then delete on pass 2.
         local wasRead = false
         if type(GetInboxHeaderInfo) == "function" then
             local _, _, _, _, _, _, _, _, rFlag = GetInboxHeaderInfo(targetIdx)
@@ -1091,12 +1406,9 @@ local function ProcessNextMailStep()
             end
             return
         end
-        if targetDelKey then
-            batchState.deleteAttempts = batchState.deleteAttempts or {}
-            batchState.deleteAttempts[targetDelKey] = (batchState.deleteAttempts[targetDelKey] or 0) + 1
-            if batchState.deleteAttempts[targetDelKey] == 1 then
-                batchState.deletedMails = (batchState.deletedMails or 0) + 1
-            end
+        batchState.openAllDeleteRetries[targetIdx] = (batchState.openAllDeleteRetries[targetIdx] or 0) + 1
+        if batchState.openAllDeleteRetries[targetIdx] == 1 then
+            batchState.deletedMails = (batchState.deletedMails or 0) + 1
         end
         if type(DeleteInboxItem) == "function" then
             pcall(DeleteInboxItem, targetIdx)
@@ -1121,13 +1433,27 @@ function DynamicMail:StartBatchOpen(mode)
         StopBatchCollection("Stopped by user.", true)
         return
     end
-    batchState.active         = true
-    batchState.mode           = mode or "ALL"
-    batchState.lootedCopper   = 0
-    batchState.lootedItems    = 0
-    batchState.lootedMails    = 0
-    batchState.deletedMails   = 0
-    batchState.deleteAttempts = {}
+    batchState.active               = true
+    batchState.mode                 = mode or "ALL"
+    batchState.lootedCopper         = 0
+    batchState.lootedItems          = 0
+    batchState.lootedMails          = 0
+    batchState.deletedMails         = 0
+    batchState.deleteAttempts       = {}
+    batchState.openAllDeleteRetries = {}
+    batchState.openAllLastNumItems  = 0
+    batchState.cleanPending         = nil
+    batchState.cleanRemaining       = 0
+    if batchState.mode == "CLEAN_EMPTY" then
+        local numItems = 0
+        if type(GetInboxNumItems) == "function" then
+            local okN, n = pcall(GetInboxNumItems)
+            if okN then numItems = SafeNum(n, 0) end
+        end
+        batchState.cleanCursor = numItems
+        ProcessClearEmptyStep(false)
+        return
+    end
     ProcessNextMailStep()
 end
 
@@ -1586,11 +1912,70 @@ local function RecordSentMailTarget(recipient, subject, copperAmt, attachCount)
     AppendHistoryLog("SENT", "Sent to " .. label, SafeNum(copperAmt, 0))
 end
 
+local hookedOpenAllButtons = setmetatable({}, { __mode = "k" })
+local blizzOpenAllHiddenByUs = false
+local openAllSuppressReentry = false
+
+local function ShouldHideBlizzardOpenAllMail()
+    local db = EnsureDB()
+    if IsModuleDisabledInSuite("DynamicMail") or not db.enabled or db.mailboxBarEnabled == false then
+        return false
+    end
+    local yielding = IsYieldingToExternalMailAddon()
+    if yielding then
+        return false
+    end
+    return true
+end
+
+local function SyncBlizzardOpenAllMailVisibility()
+    local btn = _G.OpenAllMail
+    if not btn then return end
+    if not hookedOpenAllButtons[btn] and type(hooksecurefunc) == "function" and type(btn.Show) == "function" then
+        hookedOpenAllButtons[btn] = true
+        hooksecurefunc(btn, "Show", function(self)
+            if openAllSuppressReentry then return end
+            if ShouldHideBlizzardOpenAllMail() then
+                blizzOpenAllHiddenByUs = true
+                if type(self.Hide) == "function" then
+                    pcall(self.Hide, self)
+                end
+            end
+        end)
+    end
+    if ShouldHideBlizzardOpenAllMail() then
+        blizzOpenAllHiddenByUs = true
+        if type(btn.Hide) == "function" then
+            pcall(btn.Hide, btn)
+        end
+    elseif blizzOpenAllHiddenByUs then
+        blizzOpenAllHiddenByUs = false
+        if type(btn.Show) == "function" then
+            openAllSuppressReentry = true
+            pcall(btn.Show, btn)
+            openAllSuppressReentry = false
+        end
+        if type(_G.InboxFrame_Update) == "function" and _G.MailFrame and _G.MailFrame:IsShown() then
+            pcall(_G.InboxFrame_Update)
+        end
+    end
+end
+
+DynamicMail.SyncBlizzardOpenAllMailVisibility = function()
+    SyncBlizzardOpenAllMailVisibility()
+end
+
 local function InstallMailboxHooks()
+    SyncBlizzardOpenAllMailVisibility()
     if mailHooksInstalled then return end
     mailHooksInstalled = true
 
     if type(hooksecurefunc) == "function" then
+        if type(_G.InboxFrame_Update) == "function" then
+            hooksecurefunc("InboxFrame_Update", function()
+                SyncBlizzardOpenAllMailVisibility()
+            end)
+        end
         if type(_G.SendMailFrame_SendMail) == "function" then
             hooksecurefunc("SendMailFrame_SendMail", function()
                 if IsModuleDisabledInSuite("DynamicMail") or not EnsureDB().enabled then return end
@@ -1773,9 +2158,9 @@ local function EnsureInboxToolbar()
     end, "Collect Attachments Only", "Loot mails with item attachments while pausing cleanly if bags hit your free-slot reserve.")
     bar.btnItems:SetPoint("LEFT", bar.btnGold, "RIGHT", 5, 0)
 
-    bar.btnClean = CreateOverlayActionBtn(bar, 86, 22, "Clear Empty", false, function()
+    bar.btnClean = CreateOverlayActionBtn(bar, 88, 22, "Clear Empty", false, function()
         DynamicMail:StartBatchOpen("CLEAN_EMPTY")
-    end, "Clear Empty Letters", "Opens unread text-only letters and permanently deletes all zero-gold, zero-item notices (NPC Lost Currency, Postmaster, Auction receipts). Never deletes COD, items, gold, or GM mail.")
+    end, "Clear Empty Letters", "Deletes eligible zero-gold, zero-item letters (including empty Blizzard recovery notices and Auction receipts) one by one. Click again while running to cancel. Never deletes unread player letters, COD, items, gold, or GM mail.")
     bar.btnClean:SetPoint("LEFT", bar.btnItems, "RIGHT", 5, 0)
 
     bar.btnCfg = CreateFrame("Button", nil, bar, "BackdropTemplate")
@@ -1821,6 +2206,7 @@ end
 
 RefreshInboxToolbarUI = function(customNote)
     local db = EnsureDB()
+    SyncBlizzardOpenAllMailVisibility()
     if IsModuleDisabledInSuite("DynamicMail") or not db.enabled or not db.mailboxBarEnabled
         or not (_G.MailFrame and _G.MailFrame:IsShown()) then
         if inboxBar then inboxBar:Hide() end
@@ -1862,8 +2248,26 @@ RefreshInboxToolbarUI = function(customNote)
         bar:SetPoint("BOTTOMRIGHT", _G.MailFrame, "TOPRIGHT", 0, 6)
     end
 
-    if bar.btnClean then bar.btnClean:SetShown(not batchState.active) end
-    bar.btnAbort:SetShown(batchState.active)
+    local isCleanActive = (batchState.active and batchState.mode == "CLEAN_EMPTY")
+    if bar.btnClean then
+        if isCleanActive then
+            local rem = math.max(1, SafeNum(batchState.cleanRemaining, 1))
+            if bar.btnClean.txt then
+                bar.btnClean.txt:SetText(string.format("Clearing (%d)...", rem))
+            end
+            bar.btnClean.isPrimary = true
+            StyleObsidianOverlayBtn(bar.btnClean, true)
+            bar.btnClean:Show()
+        else
+            if bar.btnClean.txt then
+                bar.btnClean.txt:SetText("Clear Empty")
+            end
+            bar.btnClean.isPrimary = false
+            StyleObsidianOverlayBtn(bar.btnClean, false)
+            bar.btnClean:SetShown(not batchState.active)
+        end
+    end
+    bar.btnAbort:SetShown(batchState.active and not isCleanActive)
     if type(customNote) == "string" and customNote ~= "" then
         bar.statusText:SetText(customNote)
     else
@@ -3342,10 +3746,16 @@ local function RenderMailEmbedded(parent)
             end
 
             local _, dy8 = CreateSegmentedSwitchCard(sec2, sy2, "Auto-Delete Empty Letters on Open All",
-                "Automatically delete empty text-only letters (Lost Currency, Postmaster, Auction receipts, and letters with zero gold or items) during Open All. Never deletes COD, items, gold, or GM mail.",
+                "Automatically delete eligible empty letters (Auction receipts, read empty letters, and Blizzard recovery notices when enabled below) during Open All. Never deletes unread player letters, COD, items, gold, or GM mail.",
                 function() return db.deleteEmptyLetters end,
-                function(v) db.deleteEmptyLetters = v; db.deleteEmptySystemMail = v end, false, nil, 76)
+                function(v) db.deleteEmptyLetters = v end, false, nil, 76)
             sy2 = sy2 + dy8
+
+            local _, dy8b = CreateSegmentedSwitchCard(sec2, sy2, "Clear Empty Blizzard Recovery Notices",
+                "Allow Clear Empty and Open All to remove empty zero-gold, zero-item Blizzard, Postmaster, and Lost Currency notices even while unread, without touching unread player letters or general lore mail.",
+                function() return db.deleteEmptyBlizzardNotices ~= false end,
+                function(v) db.deleteEmptyBlizzardNotices = v end, false, nil, 76)
+            sy2 = sy2 + dy8b
 
             local _, dy9 = CreateSegmentedSwitchCard(sec2, sy2, "Shift-Click Inbox Row to Quick-Loot",
                 "Hold Shift and Left-Click any non-COD inbox letter to loot its gold or items without opening it.",
@@ -3797,6 +4207,7 @@ function DynamicMail:TeardownDisabledState()
     StopBatchCollection(nil, true)
     if inboxBar then inboxBar:Hide() end
     if sendPanel then sendPanel:Hide() end
+    SyncBlizzardOpenAllMailVisibility()
 end
 
 DynamicMail.RenderEmbedded      = function(self, parent) return RenderMailEmbedded(parent or self) end
@@ -3850,6 +4261,10 @@ DynamicMail.SEARCH_ENTRIES = {
       title = "Shift-Click Inbox Row & Expiring Mail Alerts",
       desc = "Shift + Left-Click inbox rows to loot instantly and highlight mails with fewer than 3 days remaining.",
       keywords = "mail shift click quick loot expiring alert days left" },
+    { moduleKey = "mail", category = "BAGS_QOL", tabIndex = 1, tabLabel = "Inbox & Automation",
+      title = "Clear Empty Blizzard Recovery Notices",
+      desc = "Allow Clear Empty and Open All to delete empty zero-gold, zero-item Lost Currency and Postmaster notices even if unread, while keeping unread player letters and lore mail safe.",
+      keywords = "mail clear empty lost currency postmaster blizzard recovery notices delete unread" },
     { moduleKey = "mail", category = "BAGS_QOL", tabIndex = 3, tabLabel = "History, Stats & Reset",
       title = "Mailbox Lifetime Stats & Activity Log",
       desc = "View lifetime gold looted, items collected, sent mail counts, and recent mailbox history.",
@@ -3859,13 +4274,13 @@ DynamicMail.SEARCH_ENTRIES = {
 DynamicMail.CHANGELOG = {
     {
         version = VERSION,
-        date = "06/12/2026",
+        date = "08/12/2026",
         entries = {
+            { type = "FIX", text = "Mailbox Usability & Reliable Clear Empty Queue (08/12/2026): Hid Blizzard's duplicate Open All button cleanly when DynamicMail's Quick Action Bar is active (restoring it if disabled); rebuilt Clear Empty as a back-to-front, event-driven MAIL_INBOX_UPDATE queue with GetInboxText pre-fetch, 0.35s retry watchdog, live Clearing (N)... progress, and click-to-cancel; and added Clear Empty Blizzard Recovery Notices (on by default) to clear empty Lost Currency and Postmaster notices while strictly protecting unread player letters, COD, gold, items, and pending invoices." },
             { type = "IMPROVED", text = "Release v2.12.0 - Full Declarative /ds Search Coverage (06/12/2026): Added complete declarative /ds search entries for inbox collection, quick-attach presets, COD protection, and recipient picker settings without breaking lazy workspace loading." },
             { type = "UI", text = "Release v2.10.2 - Pass 6 800x520 Clamping & Plain-English Copy Hygiene (25/11/2026): Clamped the standalone header status readout cleanly between brandTitle and closeBtn; right-clamped section headers, multi-pill cards, and slider titles against their controls; enabled 2-line wrapping on Tab 3's Lifetime Stats summary card; shortened long Tab 2 switch labels; and replaced raw internal names ('MailFrame', 'DynamicBagsDB', 'Sending QoL', 'Open & Del', 'Clear G') with plain Australian English ('the Mailbox window', 'DynamicBags Alt Vault', 'Quick Sending & Attachments', 'Clear Empty', and 'Reset')." },
             { type = "UI", text = "Release v2.7.0 (21/11/2026): Standardised binary Off/Enabled switches to 68px Off / 84px Enabled (156x26px) and clamped card titles directly to the left of right-hand switches for clean 800x520 framing." },
             { type = "FIX", text = "Release v2.6.9 (21/11/2026): Guarded suite window routing when DynamicMail is disabled inside DynamicSuite, aligned the standalone resize handle with the active Suite Accent, updated Quick Action Bar search copy, and standardised the module changelog structure." },
-            { type = "NEW", text = "Auto-Delete Empty Letters & 1-Click Clear Empty Button (19/11/2026): Added the 'Auto-Delete Empty Letters on Open All' option (enabled by default) and a dedicated 1-click [Clear Empty] button on DynamicMailInboxBar to wipe empty NPC notices (Lost Currency, Postmaster), Auction receipts, and zero-gold/zero-item letters without opening each one manually, while always protecting COD, items, gold, and GM mail." },
         },
     },
 }
@@ -3999,6 +4414,10 @@ DynamicMail:SetScript("OnEvent", function(self, event, arg1)
             end)
         end
     elseif event == "MAIL_INBOX_UPDATE" then
+        SyncBlizzardOpenAllMailVisibility()
+        if batchState.active and batchState.mode == "CLEAN_EMPTY" then
+            ProcessClearEmptyStep(false)
+        end
         if _G.MailFrame and _G.MailFrame:IsShown() then
             RefreshInboxToolbarUI()
         end

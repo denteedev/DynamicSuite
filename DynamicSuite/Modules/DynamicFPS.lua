@@ -618,6 +618,9 @@ local BASELINE_CVAR_KEYS = {
     "RAIDgraphicsTextureResolution",
     "graphicsOutlineMode",
     "RAIDsettingsEnabled",
+    "MSAAQuality",
+    "ffxAntiAliasingMode",
+    "GxApi",
     "farclip",
     "RAIDfarclip",
     "horizonClip",
@@ -700,6 +703,17 @@ local function SafeGetCVar(cvarName, fallback)
 end
 
 local isApplyingGraphicsCVars = false
+local isLoggingOut = false
+local suppressExternalCVarSyncUntil = 0
+local lastApplyAllUndoSnapshot = nil
+
+local function BumpExternalCVarSyncSuppression(durationSec)
+    local now = (type(_G.GetTime) == "function" and _G.GetTime()) or 0
+    local target = now + (durationSec or 1.5)
+    if target > suppressExternalCVarSyncUntil then
+        suppressExternalCVarSyncUntil = target
+    end
+end
 
 local function StripColorTags(str)
     if type(str) ~= "string" then return "" end
@@ -793,10 +807,15 @@ end
 
 -- HARD LOCK INVARIANT: Boss ground swirlies & telegraphs are NEVER hidden
 local function EnforceProjectedTexturesLock()
-    ApplyGraphicsCVar("graphicsProjectedTextures", 1, "Enabled")
-    ApplyGraphicsCVar("RAIDgraphicsProjectedTextures", 1, "Enabled")
-    SafeSetCVar("projectedTextures", 1)
-    SafeSetCVar("RAIDprojectedTextures", 1)
+    local prev = isApplyingGraphicsCVars
+    isApplyingGraphicsCVars = true
+    pcall(function()
+        ApplyGraphicsCVar("graphicsProjectedTextures", 1, "Enabled")
+        ApplyGraphicsCVar("RAIDgraphicsProjectedTextures", 1, "Enabled")
+        SafeSetCVar("projectedTextures", 1)
+        SafeSetCVar("RAIDprojectedTextures", 1)
+    end)
+    isApplyingGraphicsCVars = prev
 end
 
 local function NormalizeSpellDensityToken(val)
@@ -1014,7 +1033,7 @@ DynamicFPS.GetCurrentZoneContext = GetCurrentZoneContext
 
 local function CaptureBaselineCVars()
     EnsureDBInitialized()
-    local existing = DynamicFPSDB.savedBaselineCVars
+    local existing = _G.DynamicFPSDB.savedBaselineCVars
     local needsRecapture = (type(existing) ~= "table") or (next(existing) == nil) or (existing["graphicsQuality"] == nil)
     if not needsRecapture then
         for _, key in ipairs(BASELINE_CVAR_KEYS) do
@@ -1036,7 +1055,7 @@ local function CaptureBaselineCVars()
     end
     snap["projectedTextures"] = "1"
     snap["RAIDprojectedTextures"] = "1"
-    DynamicFPSDB.savedBaselineCVars = snap
+    _G.DynamicFPSDB.savedBaselineCVars = snap
 end
 DynamicFPS.CaptureBaselineCVars = CaptureBaselineCVars
 
@@ -1118,12 +1137,18 @@ DynamicFPS.IsYieldingSharedHooks = IsYieldingSharedHooks
 
 local function RestoreBaselineCVarsOnly()
     local snap = _G.DynamicFPSDB and _G.DynamicFPSDB.savedBaselineCVars
-    if type(snap) == "table" and next(snap) ~= nil then
-        for k, v in pairs(snap) do
-            SafeSetCVar(k, v)
+    BumpExternalCVarSyncSuppression(2.0)
+    local prev = isApplyingGraphicsCVars
+    isApplyingGraphicsCVars = true
+    pcall(function()
+        if type(snap) == "table" and next(snap) ~= nil then
+            for k, v in pairs(snap) do
+                SafeSetCVar(k, v)
+            end
         end
-    end
-    EnforceProjectedTexturesLock()
+        EnforceProjectedTexturesLock()
+    end)
+    isApplyingGraphicsCVars = prev
 end
 DynamicFPS.RestoreBaselineCVarsOnly = RestoreBaselineCVarsOnly
 
@@ -1139,10 +1164,13 @@ local SPELL_LABELS    = { ESSENTIAL = "Essential", REDUCED = "Reduced", EVERYTHI
 
 local function ApplyZoneGraphicsConfig(zoneKey, force)
     EnsureDBInitialized()
+    if type(_G.DynamicFPSDB.savedBaselineCVars) ~= "table" or next(_G.DynamicFPSDB.savedBaselineCVars) == nil then
+        CaptureBaselineCVars()
+    end
     EnforceProjectedTexturesLock()
 
-    if not DynamicFPSDB.enabled or IsYieldingSharedHooks() then return end
-    if not DynamicFPSDB.autoZoneSwitch and not force then return end
+    if not _G.DynamicFPSDB.enabled or IsYieldingSharedHooks() then return end
+    if not _G.DynamicFPSDB.autoZoneSwitch and not force then return end
 
     if InCombatLockdown and InCombatLockdown() and not force then
         pendingOutOfCombatGraphics = true
@@ -1151,7 +1179,8 @@ local function ApplyZoneGraphicsConfig(zoneKey, force)
 
     currentZoneContext = GetCurrentZoneContext()
     local targetZone = zoneKey or currentZoneContext
-    local cfg = (DynamicFPSDB.zones and DynamicFPSDB.zones[targetZone]) or DEFAULT_DB.zones.RAID
+    local cfg = (_G.DynamicFPSDB.zones and _G.DynamicFPSDB.zones[targetZone]) or DEFAULT_DB.zones.RAID
+    DynamicFPS._lastAppliedZoneContext = targetZone
 
     local isInstance   = (targetZone == "RAID" or targetZone == "DUNGEONS" or targetZone == "PVP" or targetZone == "DELVES")
     local shadowQ      = math.max(0, math.min(4, _SafeNum(cfg.shadowQuality, 0)))
@@ -1168,9 +1197,11 @@ local function ApplyZoneGraphicsConfig(zoneKey, force)
     local clutterCVar  = math.max(0, math.min(9, _SafeNum(cfg.groundClutter, 3) - 1))
     local outlineMode  = math.max(0, math.min(2, _SafeNum(cfg.outlineMode, 2)))
 
+    BumpExternalCVarSyncSuppression(1.5)
     isApplyingGraphicsCVars = true
     pcall(function()
         -- 1. Disable Blizzard's internal Raid/BG split override so DynamicFPS controls all zones uniformly
+        --    (original value is preserved in savedBaselineCVars for Restore Defaults)
         ApplyGraphicsCVar("RAIDsettingsEnabled", 0)
 
         -- 2. Apply Primary & Raid Wrapper Graphics CVars identically via Settings + C_CVar (0-based indices)
@@ -1248,12 +1279,13 @@ end
 -- Item #13: Apply Starter Preset and update DynamicFPSDB.activePresets[zoneKey]
 local function ApplyStarterPresetToZone(zoneKey, presetKey)
     EnsureDBInitialized()
+    local db = _G.DynamicFPSDB
     local template = STARTER_PRESETS[presetKey]
-    if not template or not zoneKey or not DynamicFPSDB.zones[zoneKey] then return end
+    if not template or not zoneKey or not db.zones[zoneKey] then return end
 
-    DynamicFPSDB.activePresets[zoneKey] = presetKey
+    db.activePresets[zoneKey] = presetKey
 
-    local z = DynamicFPSDB.zones[zoneKey]
+    local z = db.zones[zoneKey]
     z.overallQuality        = template.overallQuality
     z.shadowQuality         = template.shadowQuality
     z.liquidDetail          = template.liquidDetail
@@ -1288,19 +1320,20 @@ DynamicFPS.ApplyStarterPresetToZone = ApplyStarterPresetToZone
 
 local function CopyZoneSettings(srcZoneKey, dstZoneKey)
     EnsureDBInitialized()
+    local db = _G.DynamicFPSDB
     if not srcZoneKey or not dstZoneKey then return false end
-    local src = DynamicFPSDB.zones and DynamicFPSDB.zones[srcZoneKey]
+    local src = db.zones and db.zones[srcZoneKey]
     if not src then return false end
-    DynamicFPSDB.zones[dstZoneKey] = DynamicFPSDB.zones[dstZoneKey] or {}
-    local dst = DynamicFPSDB.zones[dstZoneKey]
+    db.zones[dstZoneKey] = db.zones[dstZoneKey] or {}
+    local dst = db.zones[dstZoneKey]
     for k, v in pairs(src) do
         dst[k] = v
     end
     dst.projectedTexturesLocked = true
 
-    local srcPreset = (DynamicFPSDB.activePresets and DynamicFPSDB.activePresets[srcZoneKey]) or "CUSTOM"
-    DynamicFPSDB.activePresets = DynamicFPSDB.activePresets or {}
-    DynamicFPSDB.activePresets[dstZoneKey] = DetectMatchingPresetKey(dst, dstZoneKey, srcPreset)
+    local srcPreset = (db.activePresets and db.activePresets[srcZoneKey]) or "CUSTOM"
+    db.activePresets = db.activePresets or {}
+    db.activePresets[dstZoneKey] = DetectMatchingPresetKey(dst, dstZoneKey, srcPreset)
 
     if dstZoneKey == GetCurrentZoneContext() then
         ApplyZoneGraphicsConfig(dstZoneKey, true)
@@ -1319,21 +1352,29 @@ DynamicFPS.CopyZoneSettings = CopyZoneSettings
 
 local function ApplyZoneToAllZones(srcZoneKey)
     EnsureDBInitialized()
-    if not srcZoneKey or not (DynamicFPSDB.zones and DynamicFPSDB.zones[srcZoneKey]) then return false end
-    local src = DynamicFPSDB.zones[srcZoneKey]
-    local srcPreset = (DynamicFPSDB.activePresets and DynamicFPSDB.activePresets[srcZoneKey]) or "CUSTOM"
-    DynamicFPSDB.activePresets = DynamicFPSDB.activePresets or {}
+    local db = _G.DynamicFPSDB
+    if not srcZoneKey or not (db.zones and db.zones[srcZoneKey]) then return false end
+    local src = db.zones[srcZoneKey]
+    local srcPreset = (db.activePresets and db.activePresets[srcZoneKey]) or "CUSTOM"
+    db.activePresets = db.activePresets or {}
+
+    -- Store 1-step in-memory undo snapshot of all 6 zones before overwriting
+    lastApplyAllUndoSnapshot = {
+        srcZone       = srcZoneKey,
+        zones         = DeepCopyTable(db.zones),
+        activePresets = DeepCopyTable(db.activePresets),
+    }
 
     for _, tInfo in ipairs(LEFT_ZONE_TABS) do
         local zKey = tInfo.id
         if zKey ~= srcZoneKey then
-            DynamicFPSDB.zones[zKey] = DynamicFPSDB.zones[zKey] or {}
-            local dst = DynamicFPSDB.zones[zKey]
+            db.zones[zKey] = db.zones[zKey] or {}
+            local dst = db.zones[zKey]
             for k, v in pairs(src) do
                 dst[k] = v
             end
             dst.projectedTexturesLocked = true
-            DynamicFPSDB.activePresets[zKey] = DetectMatchingPresetKey(dst, zKey, srcPreset)
+            db.activePresets[zKey] = DetectMatchingPresetKey(dst, zKey, srcPreset)
         end
     end
 
@@ -1342,17 +1383,43 @@ local function ApplyZoneToAllZones(srcZoneKey)
         DynamicFPS.RefreshWorkspaceUI()
     end
     local srcName = ZONE_NAMES[srcZoneKey] or srcZoneKey
-    print(string.format("%s: Replicated |cFF10B981%s|r graphics settings across |cFFFFFFFFall 6 zones|r.", ADDON_TITLE_COLORED, srcName))
+    if _G.DynamicSuite and type(_G.DynamicSuite.ShowToast) == "function" then
+        pcall(_G.DynamicSuite.ShowToast, "DynamicFPS", string.format("Applied %s settings to all 6 zones.", srcName), 3.0)
+    end
+    print(string.format("%s: Applied |cFF10B981%s|r graphics settings across |cFFFFFFFFall 6 zones|r.", ADDON_TITLE_COLORED, srcName))
     return true
 end
 DynamicFPS.ApplyZoneToAllZones = ApplyZoneToAllZones
 
+local function UndoApplyZoneToAll()
+    EnsureDBInitialized()
+    if type(lastApplyAllUndoSnapshot) ~= "table" or type(lastApplyAllUndoSnapshot.zones) ~= "table" then
+        return false
+    end
+    local db = _G.DynamicFPSDB
+    db.zones = DeepCopyTable(lastApplyAllUndoSnapshot.zones)
+    db.activePresets = DeepCopyTable(lastApplyAllUndoSnapshot.activePresets or DEFAULT_DB.activePresets)
+    lastApplyAllUndoSnapshot = nil
+
+    ApplyZoneGraphicsConfig(GetCurrentZoneContext(), true)
+    if DynamicFPS.RefreshWorkspaceUI then
+        DynamicFPS.RefreshWorkspaceUI()
+    end
+    print(string.format("%s: Restored previous zone profiles (undid Apply to All).", ADDON_TITLE_COLORED))
+    return true
+end
+DynamicFPS.UndoApplyZoneToAll = UndoApplyZoneToAll
+DynamicFPS.HasApplyAllUndo = function()
+    return (type(lastApplyAllUndoSnapshot) == "table" and type(lastApplyAllUndoSnapshot.zones) == "table")
+end
+
 local function RestoreBaselineGraphics(targetZoneKey)
     EnsureDBInitialized()
-    local snap = DynamicFPSDB.savedBaselineCVars
-    local zKey = targetZoneKey or (DynamicFPSDB and DynamicFPSDB.activeTab ~= "GUARD_QUEUE" and DynamicFPSDB.activeTab) or GetCurrentZoneContext()
-    if zKey and DynamicFPSDB.zones and DynamicFPSDB.zones[zKey] and type(snap) == "table" then
-        local z = DynamicFPSDB.zones[zKey]
+    local db = _G.DynamicFPSDB
+    local snap = db.savedBaselineCVars
+    local zKey = targetZoneKey or (db and db.activeTab ~= "GUARD_QUEUE" and db.activeTab) or GetCurrentZoneContext()
+    if zKey and db.zones and db.zones[zKey] and type(snap) == "table" then
+        local z = db.zones[zKey]
         z.shadowQuality     = math.max(0, math.min(4, _SafeNum(snap["graphicsShadowQuality"], z.shadowQuality)))
         z.liquidDetail      = math.max(0, math.min(3, _SafeNum(snap["graphicsLiquidDetail"], z.liquidDetail)))
         z.particleDensity   = math.max(1, math.min(5, _SafeNum(snap["graphicsParticleDensity"], z.particleDensity)))
@@ -1366,12 +1433,18 @@ local function RestoreBaselineGraphics(targetZoneKey)
         z.environmentDetail = math.max(1, math.min(10, _SafeNum(snap["graphicsEnvironmentDetail"], (z.environmentDetail or 5) - 1) + 1))
         z.groundClutter     = math.max(1, math.min(10, _SafeNum(snap["graphicsGroundClutter"], (z.groundClutter or 3) - 1) + 1))
         z.projectedTexturesLocked = true
-        DynamicFPSDB.activePresets[zKey] = "SAVED_BASE"
+        db.activePresets[zKey] = "SAVED_BASE"
     end
     if type(snap) == "table" and next(snap) ~= nil and (not targetZoneKey or targetZoneKey == GetCurrentZoneContext()) then
-        for k, v in pairs(snap) do
-            SafeSetCVar(k, v)
-        end
+        BumpExternalCVarSyncSuppression(1.5)
+        local prev = isApplyingGraphicsCVars
+        isApplyingGraphicsCVars = true
+        pcall(function()
+            for k, v in pairs(snap) do
+                SafeSetCVar(k, v)
+            end
+        end)
+        isApplyingGraphicsCVars = prev
     end
     EnforceProjectedTexturesLock()
     print(ADDON_TITLE_COLORED .. ": Restored saved baseline graphics (Boss Telegraph Safety Lock remains ON).")
@@ -1381,6 +1454,96 @@ local function RestoreBaselineGraphics(targetZoneKey)
 end
 DynamicFPS.RestoreBaselineGraphics = RestoreBaselineGraphics
 
+-- Patch 12.1.7 Flicker & Graphics Check helpers (no raw CVar names exposed to UI)
+local function GetGraphicsStabilityStatus()
+    local rawMSAA = tostring(SafeGetCVar("MSAAQuality", "0") or "0")
+    local msaaLevel = tonumber(rawMSAA:match("^(%d+)")) or 0
+    local isMultisample = (msaaLevel > 0)
+
+    local rawFFX = _SafeNum(SafeGetCVar("ffxAntiAliasingMode", 0), 0)
+    local rawAPI = tostring(SafeGetCVar("GxApi", "D3D12") or "D3D12")
+    local upAPI = string.upper(rawAPI)
+    local isDX11 = (upAPI:find("D3D11", 1, true) ~= nil)
+
+    local apiLabel = "DirectX 12"
+    if isDX11 then
+        apiLabel = "DirectX 11"
+    elseif upAPI:find("MTL", 1, true) then
+        apiLabel = "Metal"
+    elseif upAPI:find("D3D12", 1, true) then
+        apiLabel = "DirectX 12"
+    elseif rawAPI ~= "" then
+        apiLabel = rawAPI
+    end
+
+    local aaLabel = "None"
+    if isMultisample then
+        local msaaText = (msaaLevel == 1 and "2x") or (msaaLevel == 2 and "4x") or (msaaLevel == 3 and "8x") or (tostring(msaaLevel) .. "x")
+        aaLabel = "Multisample (" .. msaaText .. ")"
+    elseif rawFFX == 1 then
+        aaLabel = "Image-Based (FXAA Low)"
+    elseif rawFFX == 2 then
+        aaLabel = "Image-Based (FXAA High)"
+    elseif rawFFX == 3 then
+        aaLabel = "Image-Based (CMAA)"
+    elseif rawFFX >= 4 then
+        aaLabel = "Image-Based (CMAA 2)"
+    end
+
+    return {
+        isMultisample = isMultisample,
+        isDX11        = isDX11,
+        hasWarning    = (isMultisample or isDX11),
+        aaLabel       = aaLabel,
+        apiLabel      = apiLabel,
+        ffxMode       = rawFFX,
+        msaaLevel     = msaaLevel,
+    }
+end
+DynamicFPS.GetGraphicsStabilityStatus = GetGraphicsStabilityStatus
+
+local function ApplySafeAntiAliasing(mode)
+    EnsureDBInitialized()
+    if InCombatLockdown and InCombatLockdown() then
+        print(ADDON_TITLE_COLORED .. ": Finish combat before changing Anti-Aliasing.")
+        return false, "COMBAT"
+    end
+    CaptureBaselineCVars()
+    local snap = _G.DynamicFPSDB.savedBaselineCVars
+    if type(snap) == "table" then
+        if snap["MSAAQuality"] == nil then
+            local curM = SafeGetCVar("MSAAQuality", nil)
+            if curM ~= nil then snap["MSAAQuality"] = tostring(curM) end
+        end
+        if snap["ffxAntiAliasingMode"] == nil then
+            local curF = SafeGetCVar("ffxAntiAliasingMode", nil)
+            if curF ~= nil then snap["ffxAntiAliasingMode"] = tostring(curF) end
+        end
+    end
+
+    local useImageBased = (mode == "IMAGE_BASED")
+    BumpExternalCVarSyncSuppression(1.5)
+    local prev = isApplyingGraphicsCVars
+    isApplyingGraphicsCVars = true
+    pcall(function()
+        SafeSetCVar("MSAAQuality", 0)
+        if useImageBased then
+            ApplyGraphicsCVar("ffxAntiAliasingMode", 4, "CMAA 2")
+        else
+            ApplyGraphicsCVar("ffxAntiAliasingMode", 0, "None")
+        end
+    end)
+    isApplyingGraphicsCVars = prev
+
+    if DynamicFPS.RefreshWorkspaceUI then
+        DynamicFPS.RefreshWorkspaceUI()
+    end
+    print(string.format("%s: Anti-Aliasing switched to |cFF34D399%s|r (previous setting saved for Restore Defaults).",
+        ADDON_TITLE_COLORED, useImageBased and "Image-Based Techniques" or "None"))
+    return true
+end
+DynamicFPS.ApplySafeAntiAliasing = ApplySafeAntiAliasing
+
 -- ============================================================================
 -- 5. ENGINE 2: DYNAMIC EMERGENCY FPS GUARD (COMBAT-ONLY TICKER)
 -- ============================================================================
@@ -1388,27 +1551,33 @@ local combatGovernorTicker = nil
 local currentGovernorStep = 0
 
 local function ApplyGovernorStepDown(step)
-    if DynamicFPSDB then
-        DynamicFPSDB._governorDirty = true
+    if _G.DynamicFPSDB then
+        _G.DynamicFPSDB._governorDirty = true
     end
-    EnforceProjectedTexturesLock()
-    if step >= 1 then
-        SafeSetCVar("graphicsSpellDensity", 0)
-        SafeSetCVar("RAIDgraphicsSpellDensity", 0)
-        SafeSetCVar("spellClutter", 1)
-        SafeSetCVar("graphicsGroundClutter", 1)
-        SafeSetCVar("RAIDgroundEffectDensity", 1)
-        SafeSetCVar("graphicsParticleDensity", 1)
-        SafeSetCVar("RAIDgraphicsParticleDensity", 1)
-    end
-    if step >= 2 then
-        SafeSetCVar("farclip", 700)
-        SafeSetCVar("RAIDfarclip", 700)
-        SafeSetCVar("horizonClip", 700)
-        SafeSetCVar("graphicsViewDistance", 2)
-        SafeSetCVar("RAIDgraphicsViewDistance", 2)
-    end
-    EnforceProjectedTexturesLock()
+    BumpExternalCVarSyncSuppression(1.5)
+    local prev = isApplyingGraphicsCVars
+    isApplyingGraphicsCVars = true
+    pcall(function()
+        EnforceProjectedTexturesLock()
+        if step >= 1 then
+            SafeSetCVar("graphicsSpellDensity", 0)
+            SafeSetCVar("RAIDgraphicsSpellDensity", 0)
+            SafeSetCVar("spellClutter", 1)
+            SafeSetCVar("graphicsGroundClutter", 1)
+            SafeSetCVar("RAIDgroundEffectDensity", 1)
+            SafeSetCVar("graphicsParticleDensity", 1)
+            SafeSetCVar("RAIDgraphicsParticleDensity", 1)
+        end
+        if step >= 2 then
+            SafeSetCVar("farclip", 700)
+            SafeSetCVar("RAIDfarclip", 700)
+            SafeSetCVar("horizonClip", 700)
+            SafeSetCVar("graphicsViewDistance", 2)
+            SafeSetCVar("RAIDgraphicsViewDistance", 2)
+        end
+        EnforceProjectedTexturesLock()
+    end)
+    isApplyingGraphicsCVars = prev
 end
 
 local function StartCombatFPSGovernor()
@@ -3024,15 +3193,15 @@ local function BuildZonePageView(scrollChild, RegisterRefresh, GetSelectedZoneKe
         zoneTitleLbl:SetJustifyH("LEFT")
         zoneTitleLbl:SetWordWrap(false)
 
-        -- Row 2 (Bottom half: 1-Click Direct Zone Copy Pills & 2-Tap Apply to All)
+        -- Row 2 (Bottom half: 1-Click Direct Zone Copy Pills, 1-Click Apply to All & Inline Undo)
         local copyHintLbl = zoneToolbar:CreateFontString(nil, "OVERLAY")
         copyHintLbl:SetPoint("LEFT", zoneToolbar, "BOTTOMLEFT", 12, 17)
         copyHintLbl:SetJustifyH("LEFT")
         copyHintLbl:SetWordWrap(false)
         SetStyledFont(copyHintLbl, 10.5, "", PALETTE.TEXT_SEC.r, PALETTE.TEXT_SEC.g, PALETTE.TEXT_SEC.b, 0.95)
 
-        local confirmApplyAllZoneKey = nil
-        local confirmApplyAllToken = 0
+        local appliedAllFeedbackZone = nil
+        local appliedAllFeedbackToken = 0
 
         local btnApplyAllZones = CreateFrame("Button", nil, zoneToolbar)
         btnApplyAllZones:SetSize(148, 22)
@@ -3046,6 +3215,23 @@ local function BuildZonePageView(scrollChild, RegisterRefresh, GetSelectedZoneKe
         btnApplyAllZones.lbl:SetJustifyH("CENTER")
         btnApplyAllZones.lbl:SetWordWrap(false)
         SetStyledFont(btnApplyAllZones.lbl, 10.5, "", PALETTE.TEXT_PRI.r, PALETTE.TEXT_PRI.g, PALETTE.TEXT_PRI.b, 0.95)
+        DynamicFPS._uiApplyAllBtn = btnApplyAllZones
+
+        local btnUndoApplyAll = CreateFrame("Button", nil, zoneToolbar)
+        btnUndoApplyAll:SetSize(48, 22)
+        btnUndoApplyAll:SetPoint("RIGHT", btnApplyAllZones, "LEFT", -4, 0)
+        btnUndoApplyAll.bg = CreateSolidTex(btnUndoApplyAll, "BACKGROUND", 1, 0.14, 0.10, 0.05, 0.96)
+        btnUndoApplyAll.bg:SetAllPoints()
+        Create1PxBorder(btnUndoApplyAll, 0.96, 0.65, 0.14, 0.80)
+        btnUndoApplyAll.lbl = btnUndoApplyAll:CreateFontString(nil, "OVERLAY")
+        btnUndoApplyAll.lbl:SetPoint("LEFT", btnUndoApplyAll, "LEFT", 3, 0)
+        btnUndoApplyAll.lbl:SetPoint("RIGHT", btnUndoApplyAll, "RIGHT", -3, 0)
+        btnUndoApplyAll.lbl:SetJustifyH("CENTER")
+        btnUndoApplyAll.lbl:SetWordWrap(false)
+        SetStyledFont(btnUndoApplyAll.lbl, 10, "", 0.98, 0.84, 0.44, 1.0)
+        btnUndoApplyAll.lbl:SetText("Undo")
+        btnUndoApplyAll:Hide()
+        DynamicFPS._uiUndoApplyAllBtn = btnUndoApplyAll
 
         local function IsToolbarCompact()
             local w = zoneToolbar:GetWidth() or 0
@@ -3056,13 +3242,10 @@ local function BuildZonePageView(scrollChild, RegisterRefresh, GetSelectedZoneKe
             local _, zKey = GetSelectedZoneTable()
             local zName = ZONE_NAMES[zKey] or zKey
             local isCompact = IsToolbarCompact()
-            if confirmApplyAllZoneKey and confirmApplyAllZoneKey ~= zKey then
-                confirmApplyAllZoneKey = nil
-            end
-            if confirmApplyAllZoneKey == zKey then
-                btnApplyAllZones.bg:SetColorTexture(0.28, 0.08, 0.10, 0.96)
-                btnApplyAllZones:SetBorderColor(1.0, 0.27, 0.27, 0.95)
-                btnApplyAllZones.lbl:SetText(isCompact and "|cFFFF4444Confirm All?|r" or "|cFFFF4444Click to Confirm All|r")
+            if appliedAllFeedbackZone and appliedAllFeedbackZone == zKey then
+                btnApplyAllZones.bg:SetColorTexture(0.06, 0.30, 0.20, 0.96)
+                btnApplyAllZones:SetBorderColor(0.20, 0.83, 0.60, 0.98)
+                btnApplyAllZones.lbl:SetText(isCompact and "|cFF34D399Applied All!|r" or "|cFF34D399Applied to All 6|r")
             else
                 btnApplyAllZones.bg:SetColorTexture(PALETTE.CELL_NEUTRAL.r, PALETTE.CELL_NEUTRAL.g, PALETTE.CELL_NEUTRAL.b, 1.0)
                 if isHover then
@@ -3073,7 +3256,32 @@ local function BuildZonePageView(scrollChild, RegisterRefresh, GetSelectedZoneKe
                 end
                 btnApplyAllZones.lbl:SetText(isCompact and "Apply to All" or string.format("Apply %s to All", zName))
             end
+            btnUndoApplyAll:SetShown(DynamicFPS.HasApplyAllUndo and DynamicFPS.HasApplyAllUndo() or false)
         end
+
+        btnUndoApplyAll:SetScript("OnEnter", function(self)
+            self.bg:SetColorTexture(0.24, 0.16, 0.06, 0.98)
+            self:SetBorderColor(0.98, 0.75, 0.24, 1.0)
+            if GameTooltip then
+                GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
+                GameTooltip:ClearLines()
+                GameTooltip:AddLine("Undo Apply to All", 1.0, 1.0, 1.0)
+                GameTooltip:AddLine("Restores all 6 zone profiles to how they were immediately before your last Apply to All click.", 0.78, 0.84, 0.92, true)
+                GameTooltip:Show()
+            end
+        end)
+        btnUndoApplyAll:SetScript("OnLeave", function(self)
+            self.bg:SetColorTexture(0.14, 0.10, 0.05, 0.96)
+            self:SetBorderColor(0.96, 0.65, 0.14, 0.80)
+            if GameTooltip then GameTooltip:Hide() end
+        end)
+        btnUndoApplyAll:SetScript("OnClick", function()
+            CloseActiveDropdownMenu()
+            appliedAllFeedbackZone = nil
+            appliedAllFeedbackToken = appliedAllFeedbackToken + 1
+            UndoApplyZoneToAll()
+            UpdateApplyAllButtonVisual(btnApplyAllZones:IsMouseOver())
+        end)
 
         btnApplyAllZones:SetScript("OnEnter", function(self)
             UpdateApplyAllButtonVisual(true)
@@ -3085,9 +3293,9 @@ local function BuildZonePageView(scrollChild, RegisterRefresh, GetSelectedZoneKe
                 GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
                 GameTooltip:ClearLines()
                 GameTooltip:AddLine(string.format("Apply %s to All Zones", zName), 1.0, 1.0, 1.0)
-                GameTooltip:AddLine("Copies this zone's exact graphics settings across Outdoor, Cities, Delves, Dungeons, Raid, and PvP.", 0.78, 0.84, 0.92, true)
+                GameTooltip:AddLine("Immediately copies this zone's exact graphics settings across Outdoor, Cities, Delves, Dungeons, Raid, and PvP, with a 1-click Undo button if you change your mind.", 0.78, 0.84, 0.92, true)
                 GameTooltip:AddLine(" ")
-                GameTooltip:AddLine(string.format("|cFF34D399Left-Click:|r |cFFE2E8F0Copy|r |cFF%s%s|r |cFFE2E8F0graphics settings to all 6 zone profiles.|r", accentHex, zName), 0.886, 0.910, 0.941)
+                GameTooltip:AddLine(string.format("|cFF34D399Left-Click:|r |cFFE2E8F0Apply|r |cFF%s%s|r |cFFE2E8F0settings to all 6 zones now.|r", accentHex, zName), 0.886, 0.910, 0.941)
                 GameTooltip:Show()
             end
         end)
@@ -3098,20 +3306,16 @@ local function BuildZonePageView(scrollChild, RegisterRefresh, GetSelectedZoneKe
         btnApplyAllZones:SetScript("OnClick", function(self)
             CloseActiveDropdownMenu()
             local _, zKey = GetSelectedZoneTable()
-            if confirmApplyAllZoneKey == zKey then
-                confirmApplyAllZoneKey = nil
-                confirmApplyAllToken = confirmApplyAllToken + 1
-                ApplyZoneToAllZones(zKey)
+            if ApplyZoneToAllZones(zKey) then
+                appliedAllFeedbackZone = zKey
+                appliedAllFeedbackToken = appliedAllFeedbackToken + 1
+                local myToken = appliedAllFeedbackToken
                 UpdateApplyAllButtonVisual(self:IsMouseOver())
-            else
-                confirmApplyAllZoneKey = zKey
-                confirmApplyAllToken = confirmApplyAllToken + 1
-                local myToken = confirmApplyAllToken
-                UpdateApplyAllButtonVisual(self:IsMouseOver())
+                if RefreshStarterPresetHighlight then RefreshStarterPresetHighlight() end
                 if C_Timer and C_Timer.After then
-                    C_Timer.After(3.0, function()
-                        if confirmApplyAllToken == myToken then
-                            confirmApplyAllZoneKey = nil
+                    C_Timer.After(3.5, function()
+                        if appliedAllFeedbackToken == myToken then
+                            appliedAllFeedbackZone = nil
                             UpdateApplyAllButtonVisual(btnApplyAllZones:IsMouseOver())
                         end
                     end)
@@ -3263,7 +3467,11 @@ local function BuildZonePageView(scrollChild, RegisterRefresh, GetSelectedZoneKe
             end
 
             local applyW = isCompact and 104 or 148
+            local hasUndo = (DynamicFPS.HasApplyAllUndo and DynamicFPS.HasApplyAllUndo()) and true or false
+            local undoW = hasUndo and (isCompact and 44 or 50) or 0
             btnApplyAllZones:SetSize(applyW, 22)
+            btnUndoApplyAll:SetSize(math.max(44, undoW), 22)
+            btnUndoApplyAll:SetShown(hasUndo)
             copyHintLbl:ClearAllPoints()
             copyHintLbl:SetPoint("LEFT", zoneToolbar, "BOTTOMLEFT", isCompact and 10 or 12, 17)
             copyHintLbl:SetText(isCompact and "Copy From:" or string.format("Copy Into |cFFFFFFFF%s|r From:", zName))
@@ -3274,7 +3482,8 @@ local function BuildZonePageView(scrollChild, RegisterRefresh, GetSelectedZoneKe
             end
 
             local pillGap = isCompact and 3 or 4
-            local maxRight = math.max(xStart + 120, toolbarW - 8 - applyW - 8)
+            local rightReserve = 8 + applyW + (hasUndo and (undoW + 4) or 0) + 8
+            local maxRight = math.max(xStart + 100, toolbarW - rightReserve)
             local availForPills = math.max(120, maxRight - xStart)
             local pillData = {}
             local naturalSum = 0
@@ -3630,22 +3839,25 @@ local function RenderFPSEmbedded(parent)
     end
 
     local function GetSelectedZoneKey()
-        local t = DynamicFPSDB.activeTab or "RAID"
+        EnsureDBInitialized()
+        local t = _G.DynamicFPSDB.activeTab or "RAID"
         if t == "GUARD_QUEUE" then return "RAID" end
         return t
     end
 
     local function GetSelectedZoneTable()
+        EnsureDBInitialized()
         local zKey = GetSelectedZoneKey()
-        DynamicFPSDB.zones[zKey] = DynamicFPSDB.zones[zKey] or DeepCopyTable(DEFAULT_DB.zones[zKey] or DEFAULT_DB.zones.RAID)
-        return DynamicFPSDB.zones[zKey], zKey
+        _G.DynamicFPSDB.zones[zKey] = _G.DynamicFPSDB.zones[zKey] or DeepCopyTable(DEFAULT_DB.zones[zKey] or DEFAULT_DB.zones.RAID)
+        return _G.DynamicFPSDB.zones[zKey], zKey
     end
 
-    -- Helper called when user manually modifies any row in a zone -> sets activePresets[zoneKey] = "CUSTOM" and applies immediately (Item #13)
+    -- Helper called when user manually modifies any row in a zone -> updates activePresets[zoneKey] and applies immediately
     local RefreshStarterPresetHighlight = nil
     local function MarkZonePresetCustom(zKey)
         EnsureDBInitialized()
-        DynamicFPSDB.activePresets[zKey] = "CUSTOM"
+        local zTbl = _G.DynamicFPSDB.zones and _G.DynamicFPSDB.zones[zKey]
+        _G.DynamicFPSDB.activePresets[zKey] = DetectMatchingPresetKey(zTbl, zKey, "CUSTOM")
         if RefreshStarterPresetHighlight then
             RefreshStarterPresetHighlight()
         end
@@ -3713,9 +3925,61 @@ local function RenderFPSEmbedded(parent)
         btn.label:SetWordWrap(false)
         SetStyledFont(btn.label, 10.5, "", PALETTE.TEXT_SEC.r, PALETTE.TEXT_SEC.g, PALETTE.TEXT_SEC.b, 0.92)
         btn.label:SetText(tInfo.label)
+        btn.zoneInfo = tInfo
+
+        btn:SetScript("OnEnter", function(self)
+            EnsureDBInitialized()
+            local isSelected = (_G.DynamicFPSDB and _G.DynamicFPSDB.activeTab == tInfo.id)
+            local curAr, curAg, curAb = GetSuiteAccentColor()
+            if not isSelected then
+                self:SetBorderColor(curAr, curAg, curAb, 0.90)
+                SetStyledFont(self.label, 10.5, "", 1.0, 1.0, 1.0, 1.0)
+            end
+            if GameTooltip then
+                local zTbl = (_G.DynamicFPSDB.zones and _G.DynamicFPSDB.zones[tInfo.id]) or DEFAULT_DB.zones[tInfo.id] or DEFAULT_DB.zones.RAID
+                local storedPreset = _G.DynamicFPSDB.activePresets and _G.DynamicFPSDB.activePresets[tInfo.id]
+                local presetKey = DetectMatchingPresetKey(zTbl, tInfo.id, storedPreset)
+                local presetName = "Custom"
+                if presetKey == "SAVED_BASE" then
+                    presetName = "Saved Base"
+                elseif STARTER_PRESETS[presetKey] then
+                    presetName = STARTER_PRESETS[presetKey].label
+                end
+                local shadowLbl   = SHADOW_LABELS[math.max(0, math.min(4, _SafeNum(zTbl.shadowQuality, 0)))] or "Low"
+                local particleLbl = PARTICLE_LABELS[math.max(1, math.min(5, _SafeNum(zTbl.particleDensity, 3)))] or "Good"
+                local viewDist    = math.max(1, math.min(10, _SafeNum(zTbl.viewDistance, 5)))
+                local spellLbl    = SPELL_LABELS[NormalizeSpellDensityToken(zTbl.spellDensity)] or "Reduced"
+                local isActiveZone = (GetCurrentZoneContext() == tInfo.id)
+
+                GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
+                GameTooltip:ClearLines()
+                if isActiveZone then
+                    GameTooltip:AddLine(tInfo.fullLabel .. "  |cFF34D399(Active Now)|r", 1.0, 1.0, 1.0)
+                else
+                    GameTooltip:AddLine(tInfo.fullLabel, 1.0, 1.0, 1.0)
+                end
+                GameTooltip:AddDoubleLine("Profile:", presetName, 0.64, 0.72, 0.84, curAr, curAg, curAb)
+                GameTooltip:AddDoubleLine("Shadow Quality:", shadowLbl, 0.64, 0.72, 0.84, 0.95, 0.97, 1.0)
+                GameTooltip:AddDoubleLine("Particle Density:", particleLbl, 0.64, 0.72, 0.84, 0.95, 0.97, 1.0)
+                GameTooltip:AddDoubleLine("View Distance:", string.format("%d / 10", viewDist), 0.64, 0.72, 0.84, 0.95, 0.97, 1.0)
+                GameTooltip:AddDoubleLine("Spell Density:", spellLbl, 0.64, 0.72, 0.84, 0.95, 0.97, 1.0)
+                GameTooltip:AddLine(" ")
+                GameTooltip:AddLine("|cFF34D399Left-Click:|r |cFFE2E8F0Edit this zone profile|r", 0.886, 0.910, 0.941)
+                GameTooltip:Show()
+            end
+        end)
+        btn:SetScript("OnLeave", function(self)
+            local isSelected = (_G.DynamicFPSDB and _G.DynamicFPSDB.activeTab == tInfo.id)
+            if not isSelected then
+                self:SetBorderColor(1, 1, 1, 0.07)
+                SetStyledFont(self.label, 10.5, "", PALETTE.TEXT_SEC.r, PALETTE.TEXT_SEC.g, PALETTE.TEXT_SEC.b, 0.92)
+            end
+            if GameTooltip then GameTooltip:Hide() end
+        end)
 
         tabButtons[tInfo.id] = btn
     end
+    DynamicFPS._uiZoneTabButtons = tabButtons
 
     local function LayoutLeftZoneTrack()
         local trackW = leftZoneTrack:GetWidth() or 540
@@ -4033,6 +4297,112 @@ local function RenderFPSEmbedded(parent)
     slSQPadding:SetPoint("RIGHT", g1SubSQPadding, "RIGHT", -14, 0)
     g1SubSQPadding:ClampDescToControl(slSQPadding)
 
+    local g1RowFlicker = CreateCardRow(gSec1, -290, 62, "12.1.7 Flicker & Graphics Check", "Checks Anti-Aliasing and Graphics API for known Patch 12.1.7 flicker triggers.")
+    local btnAAImage = CreateFrame("Button", nil, g1RowFlicker)
+    btnAAImage:SetSize(96, 24)
+    btnAAImage:SetPoint("RIGHT", g1RowFlicker, "RIGHT", -14, 0)
+    btnAAImage.bg = CreateSolidTex(btnAAImage, "BACKGROUND", 1, PALETTE.CELL_NEUTRAL.r, PALETTE.CELL_NEUTRAL.g, PALETTE.CELL_NEUTRAL.b, 1.0)
+    btnAAImage.bg:SetAllPoints()
+    Create1PxBorder(btnAAImage, PALETTE.BORDER_CELL.r, PALETTE.BORDER_CELL.g, PALETTE.BORDER_CELL.b, 1.0)
+    btnAAImage.lbl = btnAAImage:CreateFontString(nil, "OVERLAY")
+    btnAAImage.lbl:SetPoint("LEFT", btnAAImage, "LEFT", 4, 0)
+    btnAAImage.lbl:SetPoint("RIGHT", btnAAImage, "RIGHT", -4, 0)
+    btnAAImage.lbl:SetJustifyH("CENTER")
+    btnAAImage.lbl:SetWordWrap(false)
+    SetStyledFont(btnAAImage.lbl, 10, "", PALETTE.TEXT_PRI.r, PALETTE.TEXT_PRI.g, PALETTE.TEXT_PRI.b, 0.95)
+    btnAAImage.lbl:SetText("Image-Based")
+
+    local btnAANone = CreateFrame("Button", nil, g1RowFlicker)
+    btnAANone:SetSize(96, 24)
+    btnAANone:SetPoint("RIGHT", btnAAImage, "LEFT", -6, 0)
+    btnAANone.bg = CreateSolidTex(btnAANone, "BACKGROUND", 1, PALETTE.CELL_NEUTRAL.r, PALETTE.CELL_NEUTRAL.g, PALETTE.CELL_NEUTRAL.b, 1.0)
+    btnAANone.bg:SetAllPoints()
+    Create1PxBorder(btnAANone, PALETTE.BORDER_CELL.r, PALETTE.BORDER_CELL.g, PALETTE.BORDER_CELL.b, 1.0)
+    btnAANone.lbl = btnAANone:CreateFontString(nil, "OVERLAY")
+    btnAANone.lbl:SetPoint("LEFT", btnAANone, "LEFT", 4, 0)
+    btnAANone.lbl:SetPoint("RIGHT", btnAANone, "RIGHT", -4, 0)
+    btnAANone.lbl:SetJustifyH("CENTER")
+    btnAANone.lbl:SetWordWrap(false)
+    SetStyledFont(btnAANone.lbl, 10, "", PALETTE.TEXT_PRI.r, PALETTE.TEXT_PRI.g, PALETTE.TEXT_PRI.b, 0.95)
+    btnAANone.lbl:SetText("Set AA: None")
+    g1RowFlicker:ClampDescToControl(btnAANone)
+    g1RowFlicker.btnAANone = btnAANone
+    g1RowFlicker.btnAAImage = btnAAImage
+    DynamicFPS._uiFlickerCard = g1RowFlicker
+
+    local function RefreshFlickerCheckCard()
+        local st = GetGraphicsStabilityStatus()
+        local curAr, curAg, curAb = GetSuiteAccentColor()
+        local fillAlpha = (_G.DynamicSuiteDB and _G.DynamicSuiteDB.global and _G.DynamicSuiteDB.global.pillFillAlpha) or 0.42
+        local inCombat = (InCombatLockdown and InCombatLockdown()) and true or false
+
+        if st.isMultisample and st.isDX11 then
+            g1RowFlicker.desc:SetText("|cFFF59E0BWarning:|r Multisample Anti-Aliasing + DirectX 11 detected. Switch Anti-Aliasing here and consider DirectX 12 in WoW's System menu.")
+            g1RowFlicker:SetBorderColor(0.96, 0.65, 0.14, 0.78)
+        elseif st.isMultisample then
+            g1RowFlicker.desc:SetText("|cFFF59E0BWarning:|r " .. st.aaLabel .. " active (" .. st.apiLabel .. "). Switch to None or Image-Based Techniques to prevent 12.1.7 flickering.")
+            g1RowFlicker:SetBorderColor(0.96, 0.65, 0.14, 0.78)
+        elseif st.isDX11 then
+            g1RowFlicker.desc:SetText("|cFFF59E0BNotice:|r DirectX 11 active (AA: " .. st.aaLabel .. "). Consider DirectX 12 in WoW's System menu for smoother 12.1.7 stability.")
+            g1RowFlicker:SetBorderColor(0.96, 0.65, 0.14, 0.55)
+        else
+            g1RowFlicker.desc:SetText("|cFF34D399All Clear:|r Anti-Aliasing is " .. st.aaLabel .. " on " .. st.apiLabel .. ". No Patch 12.1.7 flicker triggers detected.")
+            g1RowFlicker:SetBorderColor(PALETTE.BORDER_CELL.r, PALETTE.BORDER_CELL.g, PALETTE.BORDER_CELL.b, 0.95)
+        end
+
+        local isNone = (not st.isMultisample) and (st.ffxMode == 0)
+        local isImg  = (not st.isMultisample) and (st.ffxMode > 0)
+        local function StyleAABtn(btn, isActive)
+            if inCombat then
+                btn.bg:SetColorTexture(PALETTE.CELL_NEUTRAL.r, PALETTE.CELL_NEUTRAL.g, PALETTE.CELL_NEUTRAL.b, 0.50)
+                btn:SetBorderColor(PALETTE.BORDER_CELL.r, PALETTE.BORDER_CELL.g, PALETTE.BORDER_CELL.b, 0.45)
+                SetStyledFont(btn.lbl, 10, "", 0.50, 0.56, 0.64, 0.85)
+            elseif isActive then
+                btn.bg:SetColorTexture(curAr * fillAlpha, curAg * fillAlpha, curAb * fillAlpha, 0.98)
+                btn:SetBorderColor(curAr, curAg, curAb, 0.95)
+                SetStyledFont(btn.lbl, 10, "", 1.0, 1.0, 1.0, 1.0)
+            else
+                btn.bg:SetColorTexture(PALETTE.CELL_NEUTRAL.r, PALETTE.CELL_NEUTRAL.g, PALETTE.CELL_NEUTRAL.b, 1.0)
+                btn:SetBorderColor(PALETTE.BORDER_CELL.r, PALETTE.BORDER_CELL.g, PALETTE.BORDER_CELL.b, 1.0)
+                SetStyledFont(btn.lbl, 10, "", PALETTE.TEXT_SEC.r, PALETTE.TEXT_SEC.g, PALETTE.TEXT_SEC.b, 0.94)
+            end
+        end
+        StyleAABtn(btnAANone, isNone)
+        StyleAABtn(btnAAImage, isImg)
+    end
+
+    local function SetupAAButtonScripts(btn, modeKey, titleStr, bodyStr)
+        btn:SetScript("OnEnter", function(self)
+            local curAr, curAg, curAb = GetSuiteAccentColor()
+            if not (InCombatLockdown and InCombatLockdown()) then
+                self:SetBorderColor(curAr, curAg, curAb, 0.95)
+            end
+            if GameTooltip then
+                GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
+                GameTooltip:ClearLines()
+                GameTooltip:AddLine(titleStr, 1.0, 1.0, 1.0)
+                GameTooltip:AddLine(bodyStr, 0.78, 0.84, 0.92, true)
+                if InCombatLockdown and InCombatLockdown() then
+                    GameTooltip:AddLine("|cFFF87171Unavailable during combat.|r", 1, 1, 1)
+                else
+                    GameTooltip:AddLine("|cFF34D399Left-Click:|r |cFFE2E8F0Apply now (previous setting saved for Restore Defaults).|r", 0.886, 0.910, 0.941, true)
+                end
+                GameTooltip:Show()
+            end
+        end)
+        btn:SetScript("OnLeave", function()
+            RefreshFlickerCheckCard()
+            if GameTooltip then GameTooltip:Hide() end
+        end)
+        btn:SetScript("OnClick", function()
+            CloseActiveDropdownMenu()
+            ApplySafeAntiAliasing(modeKey)
+            RefreshFlickerCheckCard()
+        end)
+    end
+    SetupAAButtonScripts(btnAANone, "NONE", "Set Anti-Aliasing to None", "Turns off Multisample Anti-Aliasing cleanly to eliminate Patch 12.1.7 screen flickering and maximise FPS.")
+    SetupAAButtonScripts(btnAAImage, "IMAGE_BASED", "Switch to Image-Based Techniques", "Disables Multisample Anti-Aliasing and enables smooth Image-Based edge smoothing with minimal GPU cost.")
+
     local function RefreshGuardTelemetry()
         local rawFPS = (GetFramerate and GetFramerate()) or 60
         local liveFPS = math.floor(_SafeNum(rawFPS, 60) + 0.5)
@@ -4059,6 +4429,7 @@ local function RenderFPSEmbedded(parent)
             profileSummary = "Blizzard Default (400 ms)"
         end
         g1SubSQTelemetry.txt:SetText(string.format("Ping: |cFFFFFFFF%dms|r W / |cFFFFFFFF%dms|r H  |cFF475569|||r  Profile: |cFFFFFFFF%s|r  |cFF475569|||r  Queue: |cFF10B981%dms|r %s", _SafeNum(wMS, _dfpsCachedPing), _SafeNum(hMS, _dfpsCachedPing), profileSummary, liveCVar, syncBadge))
+        RefreshFlickerCheckCard()
     end
     DynamicFPS.RefreshGuardTelemetry = RefreshGuardTelemetry
 
@@ -4238,6 +4609,13 @@ local function RenderFPSEmbedded(parent)
             btnTuneAutoSQ:Show()
             btnTuneAutoSQ:RefreshValue(btnTuneAutoSQ:IsMouseOver())
         end
+
+        -- Row 4: Patch 12.1.7 Flicker & Graphics Check Card
+        g1RowFlicker:ClearAllPoints()
+        g1RowFlicker:SetPoint("TOPLEFT", gSec1, "TOPLEFT", 14, yCursor)
+        g1RowFlicker:SetPoint("TOPRIGHT", gSec1, "TOPRIGHT", -14, yCursor)
+        g1RowFlicker:ClampDescToControl(btnAANone)
+        yCursor = yCursor - 68
 
         RefreshGuardTelemetry()
 
@@ -4797,13 +5175,13 @@ _G.DynamicSuite.modules["DynamicFPS"] = moduleEntry
 
 DynamicFPS.CHANGELOG = {
     version = ADDON_VERSION or "2.12.0",
-    date = "25/11/2026",
+    date = "08/12/2026",
     entries = {
+        { type = "FIX",     text = "Zone Persistence Fix, 1-Click Apply to All & 12.1.7 Graphics Check (08/12/2026): Fixed a /reload and zone-in feedback bug where baseline CVar restoration overwrote saved zone profiles, replaced the silent 2-click Apply to All trap with 1-click apply plus green Applied confirmation and 1-step inline Undo, added summary hover tooltips to all 6 zone tabs, and added the plain-English 12.1.7 Flicker & Graphics Check card in FPS Guard & Queue." },
         { type = "UI",      text = "Pass 5 800x520 Layout Sweep, Standalone Resize Grip & Copy Hygiene (25/11/2026): Made the Zone Profile & 1-Click Copy toolbar dynamically reflow below 740px so all 5 presets, source copy pills, and Apply to All fit cleanly at 800x520 with zero overlap; added proportional 6-zone tab sizing and clamping in the top navigation bar; right-clamped all section headers, card titles, and recessed sub-drawer labels; added the standard 14x14 bottom-right corner resize grip (slate at rest, live Suite Accent on hover) to the standalone /dfps window; and cleaned up Australian English spelling and plain-English Spell Queue Timing wording." },
         { type = "UI",      text = "v2.7.0 Layout & Contrast Polish (21/11/2026): Anchored row titles directly to the left of right-hand switches and sliders in ClampDescToControl so labels never clip at the 800x520 minimum window width." },
         { type = "FIX",     text = "1:1 Blizzard Graphics CVar & SettingsPanel Synchronisation (13/11/2026): Fixed 0-based index offsets for Texture Resolution (0..2), View Distance / Environment Detail / Ground Clutter (0..9 CVars mapped to 1..10 UI sliders), and Particle Density; added runtime Settings.GetSetting label resolution + Settings.SetValue synchronisation alongside C_CVar.SetCVar; disabled RAIDsettingsEnabled split override and graphicsQuality cascade so every setting matches Blizzard's Graphics menu 1:1; and added CVAR_UPDATE two-way sync." },
         { type = "FEATURE", text = "External Addon Conflict Detector & Auto-Yield Engine (12/11/2026): Registered Hyperframe as a HARD graphics CVar conflict and AutoCombatLogger, LoggerHead, RaiderIO_AutoCombatLog, and !ArchonLogger as SOFT auto-yield overlaps in DynamicSuite." },
-        { type = "FIX",     text = "Fixed RAIDsettingsEnabled CVar toggling (1 in instances, 0 in outdoor/cities), added PLAYER_LOGOUT and module-disable baseline CVar restoration without mutating saved zone tables, wired DynamicFPSDB.yieldHooks AUTO_YIELD checks across all CVar/declutter engines, and attached scrollThumb OnUpdate strictly during active mouse drag." },
     },
 }
 _G.DynamicSuite.Changelogs["DynamicFPS"] = DynamicFPS.CHANGELOG
@@ -4844,12 +5222,19 @@ local CVAR_SYNC_MAP = {
 }
 
 local function SyncActiveZoneFromExternalCVar(cvarName, cvarVal)
-    if isApplyingGraphicsCVars or not (DynamicFPSDB and DynamicFPSDB.enabled) then return end
+    if isApplyingGraphicsCVars or isLoggingOut or not (_G.DynamicFPSDB and _G.DynamicFPSDB.enabled) then return end
     if InCombatLockdown and InCombatLockdown() then return end
+    local now = (type(_G.GetTime) == "function" and _G.GetTime()) or 0
+    if now < suppressExternalCVarSyncUntil then return end
+    -- Only mirror external CVar changes into saved zone profiles when Blizzard's System Settings window is actually open.
+    -- This prevents engine startup, zone-in, or logout CVar noise from silently overwriting user profiles.
+    if not (_G.SettingsPanel and _G.SettingsPanel.IsShown and _G.SettingsPanel:IsShown()) then
+        return
+    end
     local spec = CVAR_SYNC_MAP[cvarName]
     if not spec then return end
     local activeZone = GetCurrentZoneContext()
-    local z = DynamicFPSDB.zones and DynamicFPSDB.zones[activeZone]
+    local z = _G.DynamicFPSDB.zones and _G.DynamicFPSDB.zones[activeZone]
     if type(z) ~= "table" then return end
 
     local raw = cvarVal ~= nil and not _IsSecret(cvarVal) and cvarVal or SafeGetCVar(cvarName, nil)
@@ -4888,6 +5273,9 @@ local function SyncActiveZoneFromExternalCVar(cvarName, cvarVal)
         end
     end
 
+    if _G.DynamicFPSDB.activePresets then
+        _G.DynamicFPSDB.activePresets[activeZone] = DetectMatchingPresetKey(z, activeZone, "CUSTOM")
+    end
     if DynamicFPS.RefreshWorkspaceUI then
         DynamicFPS.RefreshWorkspaceUI()
     end
@@ -4926,6 +5314,8 @@ evtFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
         end
 
     elseif event == "PLAYER_LOGIN" then
+        isLoggingOut = false
+        BumpExternalCVarSyncSuppression(1.5)
         EnsureDBInitialized()
         _G.DynamicSuite = _G.DynamicSuite or {}
         _G.DynamicSuite.modules = _G.DynamicSuite.modules or {}
@@ -4941,8 +5331,8 @@ evtFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
         end
         CaptureBaselineCVars()
         EnforceProjectedTexturesLock()
-        if DynamicFPSDB._governorDirty then
-            DynamicFPSDB._governorDirty = false
+        if _G.DynamicFPSDB._governorDirty then
+            _G.DynamicFPSDB._governorDirty = false
             ApplyZoneGraphicsConfig(GetCurrentZoneContext(), true)
         else
             ApplyZoneGraphicsConfig(GetCurrentZoneContext(), false)
@@ -4953,6 +5343,7 @@ evtFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
         EnsureSpellQueuePeriodicTicker()
 
     elseif event == "PLAYER_ENTERING_WORLD" or event == "ZONE_CHANGED_NEW_AREA" then
+        BumpExternalCVarSyncSuppression(1.5)
         EnforceProjectedTexturesLock()
         -- Coalesce & defer heavy graphics CVar writes slightly after zone-in so back-to-back
         -- PLAYER_ENTERING_WORLD + ZONE_CHANGED_NEW_AREA (e.g. entering a Delve) never stall
@@ -5019,6 +5410,7 @@ evtFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
         ApplySpellQueueWindow(false)
 
     elseif event == "PLAYER_LOGOUT" then
+        isLoggingOut = true
         RestoreBaselineCVarsOnly()
     end
 end)
