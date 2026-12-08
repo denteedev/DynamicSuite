@@ -196,7 +196,19 @@ try {
 }
 Write-Host "[STATIC AUDIT OK] Verified 0 undefined table methods, 0 unsafe Blizzard frame hooks, and all secret/fade guards across $($luaFiles.Count) Lua file(s)" -ForegroundColor Green
 
-# 2d. Permanent Headless Lua 5.1 Regression Suites (includes the suite-wide mouseover / tooltip hover budget test)
+# 2d. Permanent Headless Lua 5.1 Regression Suites (includes save/reload persistence, embedded render, hover budget & secret chaos)
+$requiredHeadlessGates = @(
+    "test_all_modules_embedded_render.lua",
+    "test_suite_persistence_and_contracts.lua",
+    "test_hover_budget_suite.lua",
+    "test_secret_value_chaos.lua"
+)
+foreach ($reqGate in $requiredHeadlessGates) {
+    $reqPath = Join-Path $PSScriptRoot $reqGate
+    if (-not (Test-Path -LiteralPath $reqPath)) {
+        throw "Required headless contract gate missing: $reqPath"
+    }
+}
 $headlessSuites = @(Get-ChildItem -LiteralPath $PSScriptRoot -Filter "test_*.lua" -File |
     Where-Object { $_.Name -ne "test_static_taint_and_nil_audit.lua" } |
     Sort-Object Name)
@@ -217,7 +229,7 @@ try {
 } finally {
     Pop-Location
 }
-Write-Host "[HEADLESS SUITES OK] $($headlessSuites.Count) headless Lua 5.1 suite(s) passed (incl. test_hover_budget_suite.lua)" -ForegroundColor Green
+Write-Host "[HEADLESS SUITES OK] $($headlessSuites.Count) headless Lua 5.1 suite(s) passed (incl. test_suite_persistence_and_contracts.lua, test_all_modules_embedded_render.lua, test_hover_budget_suite.lua)" -ForegroundColor Green
 
 # 3. Mirror CHANGELOG.md and verify Pure ASCII & No-BOM
 $changelogPath = Join-Path $RepoRoot "CHANGELOG.md"

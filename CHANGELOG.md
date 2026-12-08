@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+### 13-Module Save/Reload Persistence & Cross-Module Contract Gate (08/12/2026)
+- **Added - Automated 13-Module Save/Reload & Cross-Module Verification (`DynamicSuite`, All 13 Modules):** Added an automated pre-release verification gate covering Save and `/reload` SavedVariables persistence across `DynamicSuiteDB` and all 13 modules (including logout guards), dual-format (`[1..4]` and `r, g, b, a`) Hub surface and theme colours under default Obsidian and Pitch OLED, `SelectSubTab` / `SelectTab` deep-link safety across all 12 tabbed modules, `DynamicBags` Warband Bank gold flowing into `DynamicVault` Account Gold totals, and standalone `DynamicMarker` boot, reload persistence, and lockstep version parity.
+- **Fixed - Pitch OLED Surface Palette Parity (`DynamicZoom`):** Added the missing `PITCH_OLED` surface palette entry to `DynamicZoom` so selecting **Pitch OLED** in Suite Studio renders `DynamicZoom`'s workspace in true Pitch OLED instead of falling back to `MIDNIGHT_BLACK`.
+
 ### DynamicMail Mailbox Usability, Event-Driven Clear Empty Queue & Blizzard Recovery Notices (08/12/2026)
 - **Fixed - Duplicate Blizzard `Open All` Button (`DynamicMail`):** Cleanly hides Blizzard's native `OpenAllMail` button inside `InboxFrame` via `hooksecurefunc` whenever DynamicMail's Mailbox Quick Action Bar is active (zero Blizzard global/method overwrites and zero custom fields on Blizzard frames), and restores `OpenAllMail` cleanly if the Quick Action Bar is turned off or `DynamicMail` is disabled in DynamicSuite.
 - **Fixed - Event-Driven Single-Click `Clear Empty` Queue (`DynamicMail`):** Replaced the fixed-timer loop and colliding sender/subject attempt key (which could stall after 2-3 identical notices) with a back-to-front, `MAIL_INBOX_UPDATE`-driven deletion queue that pre-fetches unread text via `GetInboxText` before `DeleteInboxItem`, retries dropped deletes with a `0.35s` watchdog and bounded max-retry guard per mail, shows live `Clearing (N)...` progress directly on the `Clear Empty` button (click again to cancel), stops cleanly on `MAIL_CLOSED` or combat, and prints a concise completion summary.
