@@ -10,7 +10,7 @@ local addonName = ...
 local ADDON_FOLDER = (type(addonName) == "string" and addonName ~= "") and addonName or "DynamicSuite"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.12.0"
+    local fb = fallback or "2.13.0"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -59,7 +59,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     end
     if addonFolder ~= "DynamicSuite" then
         if type(globalTbl) == "table" and globalTbl._loadedBySuite then
-            local suiteVer = globalTbl._loadedVersion or globalTbl.version or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.12.0"
+            local suiteVer = globalTbl._loadedVersion or globalTbl.version or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.0"
             if CompareSemVer(thisVersion, suiteVer) <= 0 then
                 return true
             end
@@ -91,7 +91,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     return false
 end
 
-local ADDON_VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.12.0")
+local ADDON_VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.0")
 if ShouldYieldToOtherInstall(ADDON_FOLDER, "DynamicFPS", ADDON_VERSION, _G.DynamicFPS) then
     return
 end
@@ -5194,10 +5194,10 @@ _G.DynamicSuite.modules["fps"] = moduleEntry
 _G.DynamicSuite.modules["DynamicFPS"] = moduleEntry
 
 DynamicFPS.CHANGELOG = {
-    version = ADDON_VERSION or "2.12.0",
-    date = "08/12/2026",
+    version = ADDON_VERSION or "2.13.0",
+    date = "09/12/2026",
     entries = {
-        { type = "FIX",     text = "Zone Persistence Fix, 1-Click Apply to All & 12.1.7 Graphics Check (08/12/2026): Fixed a /reload and zone-in feedback bug where baseline CVar restoration overwrote saved zone profiles, replaced the silent 2-click Apply to All trap with 1-click apply plus green Applied confirmation and 1-step inline Undo, added summary hover tooltips to all 6 zone tabs, and added the plain-English 12.1.7 Flicker & Graphics Check card in FPS Guard & Queue." },
+        { type = "FIX",     text = "Release v2.13.0 - Zone Persistence Fix, 1-Click Apply to All & 12.1.7 Graphics Check (09/12/2026): Fixed a /reload and zone-in feedback bug where baseline CVar restoration overwrote saved zone profiles, replaced the silent 2-click Apply to All trap with 1-click apply plus green Applied confirmation and 1-step inline Undo, added summary hover tooltips to all 6 zone tabs, added the plain-English 12.1.7 Flicker & Graphics Check card in FPS Guard & Queue, standardised 3-stat Obsidian header telemetry, and eliminated phantom scrollbars." },
         { type = "UI",      text = "Pass 5 800x520 Layout Sweep, Standalone Resize Grip & Copy Hygiene (25/11/2026): Made the Zone Profile & 1-Click Copy toolbar dynamically reflow below 740px so all 5 presets, source copy pills, and Apply to All fit cleanly at 800x520 with zero overlap; added proportional 6-zone tab sizing and clamping in the top navigation bar; right-clamped all section headers, card titles, and recessed sub-drawer labels; added the standard 14x14 bottom-right corner resize grip (slate at rest, live Suite Accent on hover) to the standalone /dfps window; and cleaned up Australian English spelling and plain-English Spell Queue Timing wording." },
         { type = "UI",      text = "v2.7.0 Layout & Contrast Polish (21/11/2026): Anchored row titles directly to the left of right-hand switches and sliders in ClampDescToControl so labels never clip at the 800x520 minimum window width." },
         { type = "FIX",     text = "1:1 Blizzard Graphics CVar & SettingsPanel Synchronisation (13/11/2026): Fixed 0-based index offsets for Texture Resolution (0..2), View Distance / Environment Detail / Ground Clutter (0..9 CVars mapped to 1..10 UI sliders), and Particle Density; added runtime Settings.GetSetting label resolution + Settings.SetValue synchronisation alongside C_CVar.SetCVar; disabled RAIDsettingsEnabled split override and graphicsQuality cascade so every setting matches Blizzard's Graphics menu 1:1; and added CVAR_UPDATE two-way sync." },

@@ -1,9 +1,9 @@
 # DynamicMarker Changelog
-*Author: Dentee-Frostmourne  |  Release: v2.12.0 (06/12/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
+*Author: Dentee-Frostmourne  |  Release: v2.13.0 (09/12/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
 
 ---
 
-## [Unreleased]
+## DynamicMarker v2.13.0 (09/12/2026)
 
 ### Fixed
 * **Zero Phantom Scrollbars on Dropdowns & Modals (`09/12/2026`):** Fixed dropdown popovers and standalone Profiles/Changelog scroll panels showing a stray scrollbar on initial open when content fits without overflowing by calculating overflow deterministically (`totalH > viewH + 2`), explicitly hiding both track and thumb when `viewH <= 1` or `maxScroll <= 2`, calling `UpdateScrollChildRect()`, and scheduling a deferred frame-0 scrollbar refresh after show.

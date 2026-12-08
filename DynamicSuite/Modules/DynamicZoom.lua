@@ -8,7 +8,7 @@ local addonName = ...
 local ADDON_FOLDER = (type(addonName) == "string" and addonName ~= "") and addonName or "DynamicSuite"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.12.0"
+    local fb = fallback or "2.13.0"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -57,7 +57,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     end
     if addonFolder ~= "DynamicSuite" then
         if type(globalTbl) == "table" and globalTbl._loadedBySuite then
-            local suiteVer = globalTbl._loadedVersion or globalTbl.VERSION or globalTbl.version or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.12.0"
+            local suiteVer = globalTbl._loadedVersion or globalTbl.VERSION or globalTbl.version or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.0"
             if CompareSemVer(thisVersion, suiteVer) <= 0 then
                 return true
             end
@@ -89,7 +89,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     return false
 end
 
-local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.12.0")
+local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.0")
 if ShouldYieldToOtherInstall(ADDON_FOLDER, "DynamicZoom", VERSION, _G.DynamicZoom) then
     return
 end
@@ -3398,13 +3398,13 @@ local function RegisterWithDynamicSuite()
 
     DynamicZoom.CHANGELOG = {
         version = DynamicZoom.VERSION or VERSION,
-        date = "24/11/2026",
+        date = "09/12/2026",
         entries = {
+            { type = "IMPROVED", text = "Release v2.13.0 - Pitch OLED Surface Parity, Obsidian Header Telemetry & Scrollbar Polish (09/12/2026): Added the Pitch OLED surface palette entry so DynamicZoom renders in true Pitch OLED when selected in Suite Studio, standardised the top header telemetry to a crisp 3-stat Obsidian format, and eliminated phantom scrollbars with uniform 4px accent hover and smooth thumb dragging." },
             { type = "FIX",     text = "Fixed the Tab 2 dropdown nil error on Indoors & Capital Cities menus so opening and closing dropdowns updates live Suite Accent chevron tinting cleanly." },
             { type = "UI",      text = "Decluttered Tab 2 by folding the 5 zone target distance sliders into a persisted Sub-Settings (5) drawer under Automatic Zone Zoom (default collapsed on fresh profiles), added a persisted Sub-Settings (1) NPC Dialogue Distance slider (15-25 yds) under Opt-In NPC Dialogue & Quest Framing, kept Base Mousewheel Zoom Glide Speed solely in Tab 3, synced Suite Studio surface themes, added an Obsidian reload prompt modal, and clamped all card and section titles for 800x520 windows." },
             { type = "UI",      text = "Release v2.7.0 (21/11/2026): Updated the standalone window corner resize grip hover highlight to track the active Suite Accent colour instead of hardcoded Blaze Orange." },
             { type = "FEATURE", text = "External Addon Conflict Detector & Auto-Yield Engine (12/11/2026): Added DynamicCam, MaxCam, and ActionCamPlus to the curated HARD conflict registry and automatically yielded NPC dialogue camera framing when DialogueUI, Immersion, or Storyline is active." },
-            { type = "FIX",     text = "Eliminated StaticPopupDialogs and UIParent experimental CVar event taint by gating popup suppression to a hooksecurefunc post-hook during active CVar writes." },
         },
     }
     _G.DynamicSuite.Changelogs = _G.DynamicSuite.Changelogs or {}

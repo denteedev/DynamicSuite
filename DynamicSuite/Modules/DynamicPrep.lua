@@ -195,7 +195,7 @@ local ADDON_NAME = ...
 local ADDON_FOLDER = (type(ADDON_NAME) == "string" and ADDON_NAME ~= "") and ADDON_NAME or "DynamicSuite"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.12.0"
+    local fb = fallback or "2.13.0"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -244,7 +244,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     end
     if addonFolder ~= "DynamicSuite" then
         if type(globalTbl) == "table" and globalTbl._loadedBySuite then
-            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.12.0"
+            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.0"
             if CompareSemVer(thisVersion, suiteVer) <= 0 then
                 return true
             end
@@ -277,7 +277,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
 end
 
 
-local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.12.0")
+local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.0")
 if ShouldYieldToOtherInstall(ADDON_FOLDER, "DynamicPrep", VERSION, _G.DynamicPrep) then
     return
 end
@@ -740,13 +740,13 @@ Suite.CONFLICT_REGISTRY.DynamicPrep = {
 -- ============================================================================
 DynamicPrep.CHANGELOG = {
     version = VERSION,
-    date = "06/12/2026",
+    date = "09/12/2026",
     entries = {
+        { type = "NEW",     text = "Release v2.13.0 - 1:1 Live Previews, Seen-Only Cutscenes, Fleeting-First Sorting & Header Telemetry (09/12/2026): Upgraded Top Info Bar and Raid Buffs previews to true 1:1 top-anchored live previews (fixing the Augment Rune icon and auto-dismissing on navigation), added Seen-Only first-time cutscene protection with Clear Seen History, unified Fleeting-first consumable rank sorting across Raid Buffs and DynamicHeal, folded 9 Bar Style rows into Customise (9), fixed exact Edit HUD targeting and 2-way Back to Suite jumps, and streamlined 3-stat Obsidian header telemetry." },
         { type = "FIX",     text = "Release v2.12.0 - Mythic+ Keystone Secret-Value Hardening (06/12/2026): Guarded Mythic+ keystone level, map ID, and dungeon name lookups in GetKeystoneData() with issecretvalue() / canaccessvalue() and strict numeric/string checks so restricted Patch 12.1.7 values fall back cleanly without affecting normal keystone display." },
         { type = "FIX",     text = "Catalyst & Quest Window Isolation Fix (28/11/2026): Moved Catalyst window hook tracking into private internal tables using safe post-hooks and removed an unnecessary write to Blizzard's quest reward window when auto-completing single-reward quests." },
         { type = "FIX",     text = "Secret-Value Tooltip & Popup Guard Hardening (28/11/2026): Added secret-value checks around consumable tooltip quality/augment scanning and death-release popup name lookups so protected Blizzard values never cause string conversion errors." },
         { type = "FIX",     text = "Top Info Bar & Clickable Raid Buffs Shift-Drag Reload Persistence Fix (28/11/2026): Fixed the Top Info Bar and Clickable Raid Buffs bar reverting after reloading when moved directly with Shift + Left-Drag; both bars now save cleanly to module settings and all suite layout tables (including character-scoped layouts) and skip premature clamping during initial frame setup." },
-        { type = "FIX",     text = "StaticPopup Death Release Hook Hardening (27/11/2026): Replaced direct HookScript hooks and frame-field flags on Blizzard StaticPopup1..4 frames with weak-table state tracking, secret-guarded dialog.which checks, and hooksecurefunc post-hooks across StaticPopup_Show, StaticPopup_OnUpdate, StaticPopup_OnShow, StaticPopup_OnHide, and StaticPopupMixin across both DynamicSuite and standalone DynamicPrep." },
     },
 }
 Suite.Changelogs["DynamicPrep"] = DynamicPrep.CHANGELOG

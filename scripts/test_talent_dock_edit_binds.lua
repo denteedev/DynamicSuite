@@ -559,5 +559,77 @@ RunTest("T05_CreateVsUpdateAndInlineDelete", function()
     assertEqual(pane.saveBtn.txt:GetText(), "Save New Build", "Returns to Create mode after deletion")
 end)
 
+-- Test 6: Headless floating capture, Loadouts + auto-capture, context-aware labels & zero-taint guarantee
+RunTest("T06_FloatingHeadlessCaptureQuickAddAndZeroTaint", function()
+    local env, dt, dock, pane = BuildEnv()
+    local toggleCalls, showPanelCalls = 0, 0
+    env.TogglePlayerSpellsFrame = function() toggleCalls = toggleCalls + 1 end
+    env.ShowUIPanel = function(fr)
+        if fr == env.PlayerSpellsFrame then showPanelCalls = showPanelCalls + 1 end
+    end
+
+    local activeApiStr = "CYEAAAAAAAAAAAAAAAAAAAAAAAAAAAAQzY2mZmZmtZmZmxMAAAAAAzMzyMzsMzMzMjxMzsNAAAAAWmZmZbmZ2mZmtLIVE"
+    local openTreeStr  = "CYEAAAAAAAAAAAAAAAAAAAAAAAAAAAAQzY2mZmZmtZmZmxMAAAAAAzMzyMzsMzMzMjxMzsNAAAAAWmZmZbmZ2mZmtTREE"
+    env.C_Traits.GenerateImportString = function(cfgID)
+        assertEqual(cfgID, 101, "GenerateImportString called with active configID 101")
+        return activeApiStr
+    end
+
+    -- 1. Close/nil PlayerSpellsFrame -> open floating dock (zero taint: never calls TogglePlayerSpellsFrame / ShowUIPanel)
+    local savedPSF = env.PlayerSpellsFrame
+    env.PlayerSpellsFrame = nil
+    dt:OpenTalentEditDock(nil, { mode = "EDIT", forceNew = true })
+    assertEqual(toggleCalls, 0, "OpenTalentEditDock never calls TogglePlayerSpellsFrame (zero taint)")
+    assertEqual(showPanelCalls, 0, "OpenTalentEditDock never calls ShowUIPanel(PlayerSpellsFrame) (zero taint)")
+    assertEqual(dock.isFloatingMode, true, "Dock enters floating mode when PlayerSpellsFrame is nil")
+    assertTrue(dock.floatHint and dock.floatHint:IsShown(), "Floating hint line shown when floating")
+    assertEqual(pane.capBtn.txt:GetText(), "Capture Active Build", "Floating capture button labelled 'Capture Active Build'")
+
+    -- 2. Click Capture Active Build while PlayerSpellsFrame is nil -> populates strEB via C_Traits.GenerateImportString
+    pane.strEB:SetText("")
+    pane.capBtn:GetScript("OnClick")(pane.capBtn)
+    assertEqual(pane.strEB:GetText(), activeApiStr, "Capture Active Build populates import box headlessly")
+    assertTrue(pane.saveStatus:GetText():find("Captured active build string", 1, true) ~= nil, "Inline confirmation shown after headless capture")
+
+    -- 3. Switch to Loadouts tab and click '+' (btnQuickAdd) while PlayerSpellsFrame is nil
+    dt:OpenTalentEditDock(nil, { mode = "LIST" })
+    assertEqual(toggleCalls, 0, "Opening Loadouts mode never calls TogglePlayerSpellsFrame")
+    assertEqual(dock.dockMode, "LIST", "Dock switched to LIST mode")
+    pane.strEB:SetText("")
+    pane.nameEB:SetText("Stale Name")
+    dock.btnQuickAdd:GetScript("OnClick")(dock.btnQuickAdd)
+    assertEqual(dock.dockMode, "EDIT", "Clicking + switches to EDIT mode")
+    assertEqual(dock.dockEditEntry, nil, "Clicking + enters Create mode (dockEditEntry == nil)")
+    assertEqual(pane.saveBtn.txt:GetText(), "Save New Build", "Create mode displays Save New Build")
+    assertEqual(pane.nameEB:GetText(), "", "Clicking + clears build name ready for input")
+    assertEqual(pane.nameEB:HasFocus(), true, "Clicking + focuses build name EditBox")
+    assertEqual(pane.strEB:GetText(), activeApiStr, "Clicking + automatically populates import string via headless capture")
+
+    -- 4. Restore and show PlayerSpellsFrame.TalentsFrame with GetLoadoutExportString -> docks cleanly & prefers tree string
+    env.PlayerSpellsFrame = savedPSF
+    savedPSF:Show()
+    savedPSF.TalentsFrame:Show()
+    savedPSF.TalentsFrame.GetLoadoutExportString = function() return openTreeStr end
+    dt:RefreshTalentDock()
+    assertEqual(dock.isFloatingMode, false, "Dock attaches when PlayerSpellsFrame is open")
+    assertEqual(dock.floatHint:IsShown(), false, "Floating hint hidden when docked beside Blizzard's Talent Tree")
+    assertEqual(pane.capBtn.txt:GetText(), "Capture Current Tree", "Docked capture button labelled 'Capture Current Tree'")
+    pane.strEB:SetText("")
+    pane.capBtn:GetScript("OnClick")(pane.capBtn)
+    assertEqual(pane.strEB:GetText(), openTreeStr, "Docked Capture Current Tree prefers TalentsFrame:GetLoadoutExportString()")
+    assertTrue(pane.saveStatus:GetText():find("Captured current talent tree", 1, true) ~= nil, "Docked capture shows tree confirmation")
+
+    -- 5. Secret-value / unavailable fallback displays plain-English status line cleanly without Lua error
+    env.PlayerSpellsFrame = nil
+    local secretVal = {}
+    env.issecretvalue = function(v) return v == secretVal end
+    env.C_Traits.GenerateImportString = function() return secretVal end
+    dt:InvalidateActiveTalentStringCache()
+    pane.strEB:SetText("")
+    pane.capBtn:GetScript("OnClick")(pane.capBtn)
+    assertEqual(pane.strEB:GetText(), "", "Secret capture value is rejected safely")
+    assertTrue(pane.saveStatus:GetText():find("No active talent build", 1, true) ~= nil, "Unavailable capture prints plain-English status line")
+end)
+
 print(string.format("\nSummary: %d passed, %d failed", passed, failed))
 if failed > 0 then os.exit(1) end

@@ -24,7 +24,7 @@ local ADDON_NAME = ...
 local ADDON_FOLDER = (type(ADDON_NAME) == "string" and ADDON_NAME ~= "") and ADDON_NAME or "DynamicSuite"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.12.0"
+    local fb = fallback or "2.13.0"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -73,7 +73,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     end
     if addonFolder ~= "DynamicSuite" then
         if type(globalTbl) == "table" and globalTbl._loadedBySuite then
-            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.12.0"
+            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.0"
             if CompareSemVer(thisVersion, suiteVer) <= 0 then
                 return true
             end
@@ -105,7 +105,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     return false
 end
 
-local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.12.0")
+local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.0")
 if ShouldYieldToOtherInstall(ADDON_FOLDER, "DynamicBags", VERSION, _G.DynamicBags) then
     return
 end
@@ -14512,9 +14512,9 @@ end
 
 DynamicBags.CHANGELOG = {
     version = VERSION,
-    date = "08/12/2026",
+    date = "09/12/2026",
     entries = {
-        { type = "ADD",     text = "Midnight Endgame & Upgrade-Track Enhancements (08/12/2026): Added cached fixed-corner Upgrade Track badges (E/A/V/C/H/M + rank at bottom-right, compact EQ at top-right, zero extra hover scans) and search tokens (myth, hero, champ, vet, adv, exp, midnight, decor), real Personal and Warband Bank tab names and icons via C_Bank.FetchPurchasedBankTabData with clean Tab N fallback, accurate Guild Bank Gold Withdraw / Repairs Only footer states with live GUILDBANK_UPDATE_WITHDRAWMONEY updates, a combat-safe one-click Deposit Warbound button alongside Deposit Reagents, lifted the 18-currency cap in the searchable Currency Picker, and added an optional Housing Decor category sub-split preserving Open (N) compatibility." },
+        { type = "ADD",     text = "Release v2.13.0 - Upgrade Track Badges, Real Bank Names, Deposit Warbound & Housing Decor (09/12/2026): Added cached fixed-corner Upgrade Track badges (M6/6, H4/6, V2/6) and search tokens with a context-aware Equipment Set pip, real Personal & Warband Bank tab names, 1-click Deposit Warbound, accurate Guild Bank withdraw/repair allowance footer, lifted Currency Picker cap, optional Housing Decor sub-group, Fleeting-first consumable rank sorting, dual-format surface hardening, and streamlined 3-stat Obsidian header telemetry." },
         { type = "FIX",     text = "Release v2.12.0 - Bag Slot Lock Secret-Value Hardening & EUI 10.0 Merchant Coexistence (06/12/2026): Guarded ITEM_LOCK_CHANGED / ITEM_UNLOCKED slot lock updates and MERCHANT_SHOW / C_MerchantFrame automation calls against Patch 12.1.7 secret values, while preserving clean non-yielding coexistence with EllesmereUI 10.0+ Blizzard Skins+ Merchant redesign." },
         { type = "PERF",    text = "Bag Item Hover Speed-Up (28/11/2026): Hovering over bag items now reuses the saved Alt + Right-Click pin hint instead of rebuilding it on every hover, and a new automated check confirms item tooltips make no bag scans and rebuild the alt-character count list only once." },
         { type = "FIX",     text = "Secret-Value Tooltip & Pre-Warm Safety Hardening (28/11/2026): Guarded item tooltip hooks, delete confirmation dialogs, and character/realm lookups against protected Blizzard secret values, and added nil-safe vault checks for early alt and warband tooltip count lookups before deferred bag pre-warming completes." },

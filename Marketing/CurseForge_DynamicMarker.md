@@ -46,7 +46,7 @@ Open `/dm` and go to the **Macro Setup** tab (or click **Guided Setup** in the s
 
 * **Optional One-Key Ground Flares:** Bind custom hotkeys (Unbound by default so your existing action bar bindings stay untouched) to cycle world markers at your cursor or clear all active flares in Guided Setup or **World Flare Keys** (`/dm flares`), with Right-click to unbind.
 * **Customisable Flare Cycle:** Drag and reorder any of the 8 world markers in the **World Flare Keys** tab and toggle individual markers on or off.
-* **Floating Focus & Flare Bars:** Show each bar Always, in Group only, or Off; switch between Horizontal and Vertical layouts; and customise border styles, Scale, and Opacity. Both bars also auto-hide cleanly during Pet Battles (aborting any active drag safely) and restore their configured visibility when the battle ends.
+* **Floating Focus & Flare Bars, Zone Rules & 1:1 Live Previews:** Show each bar Always, in Group only, or Off; configure **Show Focus Icons by Zone** (`Open World`, `Dungeons`, `Raids`, `PvP`, and `Delves` -- hiding Focus Icons in raids by default while keeping Dungeons and Delves active); switch between Horizontal and Vertical layouts; test styles live with top-anchored **1:1 Live Previews** (with zone simulation); and customise border styles, Scale, and Opacity. Both bars also auto-hide cleanly during Pet Battles (aborting any active drag safely) and restore their configured visibility when the battle ends.
 
 ---
 
@@ -57,14 +57,14 @@ Move either bar directly in the world or open `/dm hud` (or **Edit Mode (HUDs)**
 * **Direct In-World Shift + Left-Drag:** Out of combat, hold **Shift + Left-Drag** on either bar (even directly across icon buttons) to snap-move it smoothly anywhere on screen with magnetic edge and bar snapping, live alignment guides, `Alt` to bypass snapping for fine-tuning, and strict `0 px` screen clamping. Right-Click empty bar space or **Shift + Right-Click** any icon/flare to jump straight into `/dm hud`.
 * **Smooth Scale-Aware Dragging:** Drag the Icon Bar and Flare Bar cleanly at any bar scale (60%-150%) with live X, Y, and Scale readouts.
 * **Magnetic Edge & Bar Snapping:** In `/dm hud` Edit Mode, bars snap cleanly to screen edges, screen centres, and neighbouring bars with alignment guides (hold Shift to fine-tune freely), and stay clamped inside your screen bounds.
-* **Mousewheel Scaling & Precision Controls:** Scroll over a bar in Edit Mode to scale it (60%-150% in 5% steps), nudge by 1px or 10px, type exact X/Y coordinates, or reset anytime with `/dm resethud`.
+* **Mousewheel Scaling, Precision Controls & 2-Way `Back to Settings`:** Scroll over a bar in Edit Mode to scale it (60%-150% in 5% steps), nudge by 1px or 10px, type exact X/Y coordinates, click **Back to Settings** to jump straight back to that bar's settings card with a highlight pulse, or reset anytime with `/dm resethud`.
 
 ---
 
 ## Obsidian Theme Studio, `?` Quick Guide & `!DS1!` Profile Sharing
 
-* **Custom Colours, Surfaces & Fonts:** Pick from 5 built-in accent themes (including Player Class Colour), 4 dark surface palettes, automatic font discovery from LibSharedMedia-3.0, DBM, EXBOSS, BigWigs, WeakAuras, and ElvUI, and adjustable font scaling.
-* **`!DS1!` Profile Import & Export (`/dm export`, `/dm import`, `/dm profiles`):** Share or back up your DynamicMarker profile, HUD bar positions, and Theme & Font settings with full bidirectional **DynamicSuite** compatibility, `Replace Selected` vs `Merge` import modes, and persistent 1-slot `Undo Last Import` rollback across `/reload`.
+* **Custom Colours, Surfaces, Readability & Fonts:** Pick from 5 built-in accent themes (including Player Class Colour), 5 dark surface palettes (including **Pitch OLED**), **Readability (+1pt)** larger text, **Slider World-Peek**, automatic font discovery from LibSharedMedia-3.0, DBM, EXBOSS, BigWigs, WeakAuras, and ElvUI, and adjustable font scaling.
+* **`!DS1!` Profile Sharing & Rolling 5-Slot Automatic Backups (`/dm export`, `/dm import`, `/dm profiles`):** Share or back up your DynamicMarker profile, HUD bar positions, and Theme & Font settings with full bidirectional **DynamicSuite** compatibility, `Replace Selected` vs `Merge` import modes, and rolling **5-slot Automatic Profile Backups** (with manual `Save Backup Now` and safe `Pre-Restore` undo across `/reload`).
 * **Quick Window Controls & `?` Quick Guide:** Adjust standalone window Opacity (50%-100%) and Scale (80%-120%), trigger Reload UI from the bottom-right dock, or click **`?`** in the header for starter tips and keybind reminders.
 
 ---

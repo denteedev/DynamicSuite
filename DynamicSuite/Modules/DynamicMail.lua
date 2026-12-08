@@ -8,7 +8,7 @@ local addonName = ...
 local ADDON_FOLDER = (type(addonName) == "string" and addonName ~= "") and addonName or "DynamicSuite"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.12.0"
+    local fb = fallback or "2.13.0"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -57,7 +57,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     end
     if addonFolder ~= "DynamicSuite" then
         if type(globalTbl) == "table" and globalTbl._loadedBySuite then
-            local suiteVer = globalTbl._loadedVersion or globalTbl.VERSION or globalTbl.version or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.12.0"
+            local suiteVer = globalTbl._loadedVersion or globalTbl.VERSION or globalTbl.version or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.0"
             if CompareSemVer(thisVersion, suiteVer) <= 0 then
                 return true
             end
@@ -89,7 +89,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     return false
 end
 
-local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.12.0")
+local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.0")
 if ShouldYieldToOtherInstall(ADDON_FOLDER, "DynamicMail", VERSION, _G.DynamicMail) then
     return
 end
@@ -4288,9 +4288,9 @@ DynamicMail.SEARCH_ENTRIES = {
 DynamicMail.CHANGELOG = {
     {
         version = VERSION,
-        date = "08/12/2026",
+        date = "09/12/2026",
         entries = {
-            { type = "FIX", text = "Mailbox Usability & Reliable Clear Empty Queue (08/12/2026): Hid Blizzard's duplicate Open All button cleanly when DynamicMail's Quick Action Bar is active (restoring it if disabled); rebuilt Clear Empty as a back-to-front, event-driven MAIL_INBOX_UPDATE queue with GetInboxText pre-fetch, 0.35s retry watchdog, live Clearing (N)... progress, and click-to-cancel; and added Clear Empty Blizzard Recovery Notices (on by default) to clear empty Lost Currency and Postmaster notices while strictly protecting unread player letters, COD, gold, items, and pending invoices." },
+            { type = "FIX", text = "Release v2.13.0 - Event-Driven Clear Empty Queue, Recovery Notices & Shared Sound Picker (09/12/2026): Hid Blizzard's duplicate Open All button cleanly when DynamicMail's Quick Action Bar is active (restoring it if disabled); rebuilt Clear Empty as a back-to-front, event-driven MAIL_INBOX_UPDATE queue with GetInboxText pre-fetch, 0.35s retry watchdog, live Clearing (N)... progress, and click-to-cancel; added Clear Empty Blizzard Recovery Notices (on by default); wired Batch Finish chime to the shared searchable Sound Picker; hardened surface theme unpacking; and standardised 3-stat Obsidian header telemetry." },
             { type = "IMPROVED", text = "Release v2.12.0 - Full Declarative /ds Search Coverage (06/12/2026): Added complete declarative /ds search entries for inbox collection, quick-attach presets, COD protection, and recipient picker settings without breaking lazy workspace loading." },
             { type = "UI", text = "Release v2.10.2 - Pass 6 800x520 Clamping & Plain-English Copy Hygiene (25/11/2026): Clamped the standalone header status readout cleanly between brandTitle and closeBtn; right-clamped section headers, multi-pill cards, and slider titles against their controls; enabled 2-line wrapping on Tab 3's Lifetime Stats summary card; shortened long Tab 2 switch labels; and replaced raw internal names ('MailFrame', 'DynamicBagsDB', 'Sending QoL', 'Open & Del', 'Clear G') with plain Australian English ('the Mailbox window', 'DynamicBags Alt Vault', 'Quick Sending & Attachments', 'Clear Empty', and 'Reset')." },
             { type = "UI", text = "Release v2.7.0 (21/11/2026): Standardised binary Off/Enabled switches to 68px Off / 84px Enabled (156x26px) and clamped card titles directly to the left of right-hand switches for clean 800x520 framing." },

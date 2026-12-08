@@ -1,9 +1,13 @@
 # DynamicSuite Changelog
-*Author: Dentee-Frostmourne  |  Release: v2.12.0 (06/12/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
+*Author: Dentee-Frostmourne  |  Release: v2.13.0 (09/12/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
 
 ---
 
-## [Unreleased]
+## [2.13.0] - 09/12/2026
+
+### DynamicTalent Headless Active-Build Capture & Floating Dock UX (09/12/2026)
+- **Fixed - Headless Active-Build Capture & Loadouts `+` Auto-Capture (`DynamicTalent`):** Added a `pcall`- and secret-value-guarded `CaptureActiveBuildString` helper that prefers `PlayerSpellsFrame.TalentsFrame:GetLoadoutExportString()` when Blizzard's Talent Tree is open (capturing live/unapplied edits) and falls back directly to `C_Traits.GenerateImportString(C_ClassTalents.GetActiveConfigID())` when floating or before `PlayerSpellsFrame` has ever loaded (never programmatically calling `TogglePlayerSpellsFrame` or `ShowUIPanel`, preserving zero-taint compliance). Clicking `+` on the `Loadouts` header now switches to `Edit & Binds` in Create mode with the active build string pre-captured, default content group detected, and the build name field focused ready to save, with clear inline confirmation or plain-English fallback feedback.
+- **Improved - Context-Aware Floating vs. Docked Labelling (`DynamicTalent`):** Updated the capture button label and tooltip to show **Capture Active Build** (plus a compact muted hint line: `Floating mode - press N to dock beside Blizzard's Talent Tree`) when floating, and automatically switch to **Capture Current Tree** (hiding the hint) whenever attached beside Blizzard's Talent Tree.
 
 ### Phantom Scrollbar Fix Across Dropdowns & Scroll Panels (09/12/2026)
 - **Fixed - Phantom Scrollbars on Non-Overflowing Dropdowns (`DynamicSuite`, `DynamicMarker`, `DynamicBags`, `DynamicPrep`, `DynamicChat`, Standalone `DynamicMarker`):** Fixed dropdown menus (including Suite Studio's 5-item `Window Surface Theme` dropdown and standalone `DynamicMarker` dropdowns) showing a stray scrollbar on initial open that only vanished after scrolling or selecting an option. Dropdowns now compute overflow deterministically from `totalH > viewH + 2`, hide both track and thumb (resetting scroll offset to `0`) whenever content fits without relying on unresolved frame-1 `scrollFrame:GetHeight()` values, call `UpdateScrollChildRect()`, and run a deferred `C_Timer.After(0, ...)` plus `OnShow` / `OnSizeChanged` refresh.

@@ -8,7 +8,7 @@ local addonName = ...
 local ADDON_FOLDER = (type(addonName) == "string" and addonName ~= "") and addonName or "DynamicSuite"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.12.0"
+    local fb = fallback or "2.13.0"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -57,7 +57,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     end
     if addonFolder ~= "DynamicSuite" then
         if type(globalTbl) == "table" and globalTbl._loadedBySuite then
-            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.12.0"
+            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.0"
             if CompareSemVer(thisVersion, suiteVer) <= 0 then
                 return true
             end
@@ -89,7 +89,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     return false
 end
 
-local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.12.0")
+local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.0")
 if ShouldYieldToOtherInstall(ADDON_FOLDER, "DynamicGroup", VERSION, _G.DynamicGroup) then
     return
 end
@@ -9889,13 +9889,13 @@ local function RegisterWithDynamicSuite()
 
     DynamicGroup.CHANGELOG = {
         version = DynamicGroup.version or VERSION,
-        date = "29/11/2026",
+        date = "09/12/2026",
         entries = {
+            { type = "FIX",     text = "Release v2.13.0 - Zero-Taint Quick Sign-Up (Cursor Snap), Surface Hardening & Header Telemetry (09/12/2026): Retired blocked programmatic Sign-Up clicks in favour of zero-taint Quick Sign-Up (Cursor Snap) that pre-fills your role/note and snaps Blizzard's Sign Up button under your cursor, hardened dual-format surface theme unpacking, standardised 3-stat Obsidian header telemetry, and eliminated phantom scrollbars." },
             { type = "FIX",     text = "Release v2.11.4 - Dungeon Teleport Toast Button Click & Tooltip Fix (29/11/2026): Fixed the Teleport button on the Dungeon Teleport Toast becoming unclickable by marking it as a secure action button with its own tooltip and preventing the shared Alert Toast hover/drag helper from wrapping SecureActionButton_OnClick, overwriting RegisterForClicks('AnyUp', 'AnyDown'), or replacing the dungeon portal tooltip." },
             { type = "PERF",    text = "Premade Group Finder Hover Speed-Up (28/11/2026): Hovering over Premade Group listings no longer re-reads each group's members or rebuilds its tooltip every time the mouse moves over a row. Group details are now remembered for the current search and only refreshed when that group updates or you search again, the hover check does nothing at all while the Group Finder is closed or you are in combat, and your settings and the yield-to-other-addon check are no longer re-run on every hover." },
             { type = "FIX",     text = "Premade Group Finder Protected Text & Taint Isolation Fix (28/11/2026): Stopped modifying Blizzard's Premade Group Finder list, count, or selected group fields and stopped calling Blizzard's list refresh directly, eliminating protected text conversion errors while browsing groups. Client-side filters now cleanly dim and label non-matching rows instead of altering Blizzard's list, 1-Click Sign-Up leaves Blizzard's selected group untouched, dialog and list hooks use safe post-hooks, and every listing field is checked before any text formatting." },
             { type = "FIX",     text = "True 1-Click Sign-Up & Dungeon Teleport Toast Reliability Fix (28/11/2026): Clicking a Premade Group row with 1-Click Sign-Up enabled now selects your active role, fills your note, and submits your application immediately in a single click (falling back to positioning the Sign Up button under your cursor only if the box stays open), while holding Shift or Alt or clicking Blizzard's Sign Up button manually keeps the box open and centred; fixed the Dungeon Teleport Toast so it reliably shows the full dungeon name for group leaders, all joining players (including the 5th player when a group automatically delists), and players joining a new dungeon from inside a finished dungeon, without double-triggering sounds or notifications." },
-            { type = "FIX",     text = "1-Click Premade Group Sign-Up & Secret-String Protection Fix (28/11/2026): Hardened 1-Click Premade Group Sign-Up across both Blizzard click handlers with duplicate-click protection, late-load retries, stale-yield cleanup, already-applied skips, role validation (with mixin fallback), and Sign-Up box layering strictly above Group Finder; added secret-value guards across listing, realm, tooltip, and toast text, and left Blizzard's result list untouched when filtering is turned off." },
         },
     }
     _G.DynamicSuite.Changelogs = _G.DynamicSuite.Changelogs or {}

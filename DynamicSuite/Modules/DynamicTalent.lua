@@ -1,5 +1,5 @@
 -- ============================================================================
--- DynamicTalent v2.12.0 (/dt, /dynamictalent)
+-- DynamicTalent v2.13.0 (/dt, /dynamictalent)
 -- Talent Loadouts, Zone/Boss/M+/PvP Binds & Swap Alerts
 -- World of Warcraft Retail (12.1.5 / 12.1.7, Interface 120105, 120107)
 -- Pure ASCII Only (NonASCII: 0, HasBOM: False) | Zero-Taint Midnight Engine
@@ -9,7 +9,7 @@ local addonName = ...
 local ADDON_FOLDER = (type(addonName) == "string" and addonName ~= "") and addonName or "DynamicSuite"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.12.0"
+    local fb = fallback or "2.13.0"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -80,7 +80,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     end
     if addonFolder ~= "DynamicSuite" then
         if type(globalTbl) == "table" and globalTbl._loadedBySuite then
-            local suiteVer = globalTbl._loadedVersion or globalTbl.VERSION or globalTbl.version or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.12.0"
+            local suiteVer = globalTbl._loadedVersion or globalTbl.VERSION or globalTbl.version or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.0"
             if CompareSemVer(thisVersion, suiteVer) <= 0 then
                 return true
             end
@@ -112,7 +112,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     return false
 end
 
-local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.12.0")
+local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.0")
 if ShouldYieldToOtherInstall(ADDON_FOLDER, "DynamicTalent", VERSION, _G.DynamicTalent) then
     return
 end
@@ -769,6 +769,60 @@ function DynamicTalent:GetActiveTalentString(forceRefresh)
         return str
     end
     return nil
+end
+
+function DynamicTalent:CaptureActiveBuildString(forceRefresh)
+    local function SafeNonEmptyStr(val)
+        if val == nil or _IsSecret(val) then return nil end
+        if type(canaccessvalue) == "function" then
+            local okAcc, canAcc = pcall(canaccessvalue, val)
+            if okAcc and not canAcc then return nil end
+        end
+        if type(val) ~= "string" then return nil end
+        local trimmed = val:gsub("^%s+", ""):gsub("%s+$", "")
+        return (trimmed ~= "") and trimmed or nil
+    end
+
+    -- Priority 1: Open Blizzard Talent Tree (captures live/unapplied edits)
+    local psf = _G.PlayerSpellsFrame
+    local tf = psf and psf.TalentsFrame
+    local tfShown = (psf and psf.IsShown and psf:IsShown() and tf and tf.IsShown and tf:IsShown()) and true or false
+    if tfShown and type(tf.GetLoadoutExportString) == "function" then
+        local okT, treeStr = pcall(tf.GetLoadoutExportString, tf)
+        local cleanTree = okT and SafeNonEmptyStr(treeStr) or nil
+        if cleanTree then
+            return cleanTree, "TREE"
+        end
+    end
+
+    -- Priority 2: Headless Blizzard Traits API (works out of combat even when PlayerSpellsFrame is closed/unloaded)
+    if C_ClassTalents and type(C_ClassTalents.GetActiveConfigID) == "function"
+        and C_Traits and type(C_Traits.GenerateImportString) == "function" then
+        local okCfg, activeID = pcall(C_ClassTalents.GetActiveConfigID)
+        if okCfg and not _IsSecret(activeID) and type(activeID) == "number" and activeID > 0 then
+            local okStr, rawStr = pcall(C_Traits.GenerateImportString, activeID)
+            local cleanLive = okStr and SafeNonEmptyStr(rawStr) or nil
+            if cleanLive then
+                if not IsPlayerInCombat() then
+                    self._cachedActiveTalentStr = cleanLive
+                    self._cachedActiveTalentConfigID = activeID
+                    self._cachedActiveTalentSpecID = self:GetActiveSpecID()
+                end
+                return cleanLive, "ACTIVE"
+            end
+        end
+    end
+
+    -- Priority 3: Cached active talent string fallback when not force-refreshing
+    if not forceRefresh then
+        local fallback = self:GetActiveTalentString(false)
+        local cleanFb = SafeNonEmptyStr(fallback)
+        if cleanFb then
+            return cleanFb, "ACTIVE"
+        end
+    end
+
+    return nil, nil, "No active talent build available right now. Check your specialisation out of combat."
 end
 
 local function DetectCurrentZoneContext()
@@ -5330,6 +5384,7 @@ function DynamicTalent:RefreshTalentDock()
         f.btnQuickAdd:SetScript("OnClick", function()
             f.dockMode = "EDIT"
             f.dockEditEntry = nil
+            f._pendingQuickAddCapture = true
             DynamicTalent:HideTalentRowContextMenu()
             DynamicTalent:RefreshTalentDock()
         end)
@@ -5416,6 +5471,13 @@ function DynamicTalent:RefreshTalentDock()
             DynamicTalent:RefreshTalentDock()
         end)
         f.btnBoss:Hide()
+
+        f.floatHint = CreateText(f, "OVERLAY", "GameFontHighlightSmall", 9.5)
+        f.floatHint:SetPoint("TOPLEFT", f, "TOPLEFT", 10, -53)
+        f.floatHint:SetPoint("TOPRIGHT", f, "TOPRIGHT", -10, -53)
+        f.floatHint:SetJustifyH("LEFT")
+        f.floatHint:SetWordWrap(false)
+        f.floatHint:Hide()
 
         f.specBar = CreateFrame("Frame", nil, f, "BackdropTemplate")
         f.specBar:SetHeight(26)
@@ -5713,6 +5775,34 @@ function DynamicTalent:RefreshTalentDock()
         f.dockTabEdit:Show()
     end
 
+    local bodyTopY = f.isFloatingMode and -70 or -54
+    local listTopY = f.isFloatingMode and -101 or -85
+    if f.floatHint then
+        if f.isFloatingMode then
+            f.floatHint:SetText(isEditDock
+                and "|cFF94A3B8Floating mode - press |cFFFFFFFFN|r to dock beside Blizzard's Talent Tree|r"
+                or "|cFF94A3B8Floating - press |cFFFFFFFFN|r to dock|r")
+            f.floatHint:Show()
+        else
+            f.floatHint:Hide()
+        end
+    end
+    if f.specBar then
+        f.specBar:ClearAllPoints()
+        f.specBar:SetPoint("TOPLEFT", f, "TOPLEFT", 8, bodyTopY)
+        f.specBar:SetPoint("TOPRIGHT", f, "TOPRIGHT", -8, bodyTopY)
+    end
+    if f.scroll then
+        f.scroll:ClearAllPoints()
+        f.scroll:SetPoint("TOPLEFT", f, "TOPLEFT", 6, listTopY)
+        f.scroll:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -10, 8)
+    end
+    if f.track then
+        f.track:ClearAllPoints()
+        f.track:SetPoint("TOPRIGHT", f, "TOPRIGHT", -3, listTopY)
+        f.track:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -3, 10)
+    end
+
     if isEditDock then
         f.btnNewImport:Hide(); f.btnBoss:Hide()
         if f.btnQuickAdd then f.btnQuickAdd:Hide() end
@@ -5724,8 +5814,20 @@ function DynamicTalent:RefreshTalentDock()
             self:BuildDockEditPane(f)
         end
         if f.editPane then
+            f.editPane:ClearAllPoints()
+            f.editPane:SetPoint("TOPLEFT", f, "TOPLEFT", 8, bodyTopY)
+            f.editPane:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -8, 10)
             f.editPane:Show()
-            if f.editPane.Refresh then f.editPane:Refresh(f.dockEditEntry) end
+            if f._pendingQuickAddCapture then
+                f._pendingQuickAddCapture = nil
+                if f.editPane.EnterCreateModeWithCapture then
+                    f.editPane:EnterCreateModeWithCapture()
+                elseif f.editPane.Refresh then
+                    f.editPane:Refresh(nil)
+                end
+            elseif f.editPane.Refresh then
+                f.editPane:Refresh(f.dockEditEntry)
+            end
         end
         f:Show()
         if self.UpdateTalentDockCastBar then self:UpdateTalentDockCastBar() end
@@ -12494,16 +12596,20 @@ function DynamicTalent:BuildDockEditPane(dock)
         else
             thmTex:SetColorTexture(0.45, 0.52, 0.64, 0.68)
         end
-        local vh = sf:GetHeight() or 320
-        local ch = sc:GetHeight() or 540
+        if sf.UpdateScrollChildRect then pcall(sf.UpdateScrollChildRect, sf) end
+        local vh = sf:GetHeight() or 0
+        local ch = sc:GetHeight() or 0
         local maxS = math.max(0, ch - vh)
-        if maxS <= 1 then
+        if vh <= 1 or maxS <= 2 then
             trk:Hide()
+            thm:Hide()
             sf:SetVerticalScroll(0)
             return
         end
         trk:Show()
-        local trH = trk:GetHeight() or vh
+        thm:Show()
+        local rawTrH = trk:GetHeight() or 0
+        local trH = (rawTrH > 1) and rawTrH or vh
         local tbH = math.max(22, math.floor(trH * (vh / ch)))
         thm:SetHeight(tbH)
         local cur = math.max(0, math.min(maxS, sf:GetVerticalScroll() or 0))
@@ -12651,7 +12757,47 @@ function DynamicTalent:BuildDockEditPane(dock)
     SetPixelBackdrop(capBtn, COLORS.BgElevated, { ar, ag, ab, 0.72 }, 1)
     capBtn.txt = CreateText(capBtn, "OVERLAY", "GameFontHighlightSmall", 10)
     capBtn.txt:SetPoint("CENTER")
-    capBtn.txt:SetText("Capture Current Tree")
+    capBtn.txt:SetText("Capture Active Build")
+    pane.capBtn = capBtn
+
+    local function IsDockedToOpenTree()
+        local psf = _G.PlayerSpellsFrame
+        local tf = psf and psf.TalentsFrame
+        return (not dock.isFloatingMode)
+            and (psf and psf.IsShown and psf:IsShown() and tf and tf.IsShown and tf:IsShown()) and true or false
+    end
+
+    local function UpdateCaptureButtonContext()
+        local r2, g2, b2 = GetActiveAccentRGB()
+        local docked = IsDockedToOpenTree()
+        capBtn.txt:SetText(docked and "Capture Current Tree" or "Capture Active Build")
+        SetPixelBackdrop(capBtn, COLORS.BgElevated, { r2, g2, b2, 0.72 }, 1)
+        capBtn.txt:SetTextColor(0.95, 0.97, 1.0, 1)
+    end
+    pane.UpdateCaptureButtonContext = UpdateCaptureButtonContext
+
+    capBtn:SetScript("OnEnter", function(s)
+        local r2, g2, b2 = GetActiveAccentRGB()
+        SetPixelBackdrop(s, { r2 * 0.30, g2 * 0.30, b2 * 0.30, 0.96 }, { r2, g2, b2, 0.95 }, 1)
+        s.txt:SetTextColor(1, 1, 1, 1)
+        if GameTooltip then
+            local docked = IsDockedToOpenTree()
+            GameTooltip:SetOwner(s, "ANCHOR_RIGHT")
+            GameTooltip:ClearLines()
+            if docked then
+                GameTooltip:AddLine("Capture Current Tree", r2, g2, b2)
+                GameTooltip:AddLine("Captures your live Blizzard Talent Tree layout, including any unapplied edits.", 0.85, 0.89, 0.95, true)
+            else
+                GameTooltip:AddLine("Capture Active Build", r2, g2, b2)
+                GameTooltip:AddLine("Snapshots your currently equipped talent build without opening Blizzard's Talent Tree. Press N to view or edit individual talent nodes.", 0.85, 0.89, 0.95, true)
+            end
+            GameTooltip:Show()
+        end
+    end)
+    capBtn:SetScript("OnLeave", function(s)
+        UpdateCaptureButtonContext()
+        if GameTooltip then GameTooltip:Hide() end
+    end)
 
     local nameEB = CreateFrame("EditBox", nil, saveBox, "BackdropTemplate")
     nameEB:SetHeight(24)
@@ -12808,17 +12954,54 @@ function DynamicTalent:BuildDockEditPane(dock)
         if nameEB.SetFocus then nameEB:SetFocus() end
     end)
 
-    capBtn:SetScript("OnClick", function()
-        local liveStr = DynamicTalent:GetActiveTalentString() or ""
-        if liveStr ~= "" then
+    local function RunActiveBuildCapture(captureOpts)
+        captureOpts = type(captureOpts) == "table" and captureOpts or {}
+        local liveStr, source, errMsg = DynamicTalent:CaptureActiveBuildString(true)
+        if liveStr and liveStr ~= "" then
             strEB:SetText(liveStr)
-            if (nameEB:GetText() or "") == "" then
+            if captureOpts.detectGroup then
+                local okG, cg = pcall(DynamicTalent.GetActiveContentGroup, DynamicTalent)
+                if okG and (cg == "Raid" or cg == "M+" or cg == "PvP" or cg == "Delves") then
+                    selCat = cg
+                else
+                    selCat = "Raid"
+                end
+            end
+            if not captureOpts.keepNameBlank and (nameEB:GetText() or "") == "" then
                 nameEB:SetText("My Build")
             end
-            saveStatus:SetText("|cFF34D399Captured current talent tree.|r")
+            local okH, heroAcr, heroName = pcall(DynamicTalent.GetLiveHeroTreeInfo, DynamicTalent)
+            local heroTag = (okH and type(heroName) == "string" and heroName ~= "") and (" (" .. heroName .. ")")
+                or ((okH and type(heroAcr) == "string" and heroAcr ~= "") and (" (" .. heroAcr .. ")") or "")
+            if source == "TREE" then
+                saveStatus:SetText("|cFF34D399Captured current talent tree" .. heroTag .. ".|r")
+            else
+                saveStatus:SetText("|cFF34D399Captured active build string" .. heroTag .. ".|r")
+            end
+            return true, liveStr, source
         else
-            saveStatus:SetText("|cFFFBBF24Open Talents tree to capture.|r")
+            local msg = errMsg or "Could not read your active talent build right now."
+            saveStatus:SetText("|cFFFACC15" .. tostring(msg) .. "|r")
+            return false, nil, nil
         end
+    end
+    pane.RunActiveBuildCapture = RunActiveBuildCapture
+
+    function pane:EnterCreateModeWithCapture()
+        if DynamicTalent.CloseDockBuildDropdown then DynamicTalent:CloseDockBuildDropdown() end
+        if DynamicTalent.CloseDockTargetDropdown then DynamicTalent:CloseDockTargetDropdown() end
+        ResetDeleteConfirm()
+        dock.dockEditEntry = nil
+        nameEB:SetText("")
+        strEB:SetText("")
+        selCat = "Raid"
+        RunActiveBuildCapture({ detectGroup = true, keepNameBlank = true })
+        pane:Refresh(nil, true)
+        if nameEB.SetFocus then nameEB:SetFocus() end
+    end
+
+    capBtn:SetScript("OnClick", function()
+        RunActiveBuildCapture({ keepNameBlank = false })
     end)
 
     saveBtn:SetScript("OnClick", function()
@@ -12826,7 +13009,7 @@ function DynamicTalent:BuildDockEditPane(dock)
         local nm = SafeTrim(nameEB:GetText() or "")
         local st = SafeTrim(strEB:GetText() or "")
         if st == "" then
-            st = DynamicTalent:GetActiveTalentString() or ""
+            st = DynamicTalent:CaptureActiveBuildString(true) or ""
             strEB:SetText(st)
         end
         if nm == "" then
@@ -13626,6 +13809,7 @@ function DynamicTalent:BuildDockEditPane(dock)
         SetPixelBackdrop(saveBtn, { r2 * 0.42, g2 * 0.42, b2 * 0.42, 0.98 }, { r2, g2, b2, 0.95 }, 1)
         SetPixelBackdrop(newBuildBtn, COLORS.BgElevated, { r2, g2, b2, 0.65 }, 1)
         newBuildBtn.txt:SetTextColor(r2, g2, b2, 1.0)
+        UpdateCaptureButtonContext()
         if targetBtn.chev then
             targetBtn.chev:SetVertexColor(r2, g2, b2, targetBtn._dropOpen and 1.0 or 0.90)
         end
@@ -15762,13 +15946,13 @@ DynamicTalent.Reset               = function() return DynamicTalent:ResetModuleD
 DynamicTalent.CHANGELOG = {
     {
         version = VERSION,
-        date = "08/12/2026",
+        date = "09/12/2026",
         entries = {
+            { type = "NEW",   text = "Release v2.13.0 - Unified Edit & Binds Dock, Headless Build Capture & Apex Talent Fixes (09/12/2026): Unified Loadouts and Edit & Binds into a single left-side dock (220px <-> 352px) with headless active-build capture (plus + auto-capture and floating vs docked labels), Obsidian searchable Build and multi-select Target checkbox dropdowns, + New and inline 2-click Delete, compact ? Quick Guide button, Midnight Apex & Hero Talent apply fixes, and upgraded 3-stat Obsidian header telemetry." },
             { type = "UI",    text = "Edit & Binds Multi-Select Target Dropdown, Scannable Bind List & Build Flow (08/12/2026): Replaced the click-to-cycle target bar and + Assign Bind button with an Obsidian Core multi-select checkbox dropdown (Select All, Clear, instant auto-save without closing, Raid partial N/H/M indicators, muted reassignment tags, and fixed Zone keys), added compact [N/H/M] Raid tags and cleaner This Build vs All Spec Binds rows, and added + New (Save New Build) and inline two-click Delete confirmation." },
             { type = "UI",    text = "Edit & Binds Build Selector Dropdown & Prep Bar Tooltip Clarity (08/12/2026): Replaced the click-to-cycle build bar in the Edit & Binds dock pane with a proper Obsidian Core dropdown list matching your Loadouts tab group order, [Group-Hero] Name badges, bind summary tags, Live Suite Accent highlights, downward chevron indicator, and automatic search box when a specialisation has more than 10 builds; also clarified the Top Info Bar talent Right-Click tooltip." },
             { type = "PERF",  text = "Mouseover Boss Check Speed-Up (28/11/2026): Moving the mouse over enemies, nameplates or other players now stops straight away when you are in combat, resting, hovering a player, have no boss binds saved, or no bind applies to the zone, before any name, ID or Encounter Journal lookups run. Boss-name matching is also remembered, so repeat hovers in a raid never rescan the boss list." },
             { type = "PERF",  text = "Mouseover & Target Fast-Exit Hardening (27/11/2026): Restricted Encounter Journal boss enrichment strictly to explicit Talent Manager opens or Blizzard_EncounterJournal loads (never on passive mouseover, nameplate, or soft-enemy events), and added instant non-raid and resting-zone fast-exits to UPDATE_MOUSEOVER_UNIT and PLAYER_TARGET_CHANGED." },
-            { type = "FIXED", text = "Release v2.10.3 - Patch 12.1.7 Combat, Secret-Value & Unspecialised Hardening (25/11/2026): Guarded talent dock refreshes on Blizzard's Talent window during combat (deferring updates until combat ends), protected import string decoding and loadout switching against secret values, active Mythic+ runs, and unspecialised or Lorewalking characters, and tightened Encounter Journal, Mythic+ dungeon list, raid difficulty, Hero medallion, and specialisation-change checks." },
         },
     },
 }
