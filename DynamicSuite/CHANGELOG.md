@@ -1,9 +1,16 @@
 # DynamicSuite Changelog
-*Author: Dentee-Frostmourne  |  Release: v2.13.0 (09/12/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
+*Author: Dentee-Frostmourne  |  Release: v2.13.1 (09/12/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
 
 ---
 
 ## [Unreleased]
+
+---
+
+## [2.13.1] - 09/12/2026
+
+### DynamicBags Native Bag Slot Clicks & Spell-On-Item Targeting Fix (09/12/2026)
+- **Fixed - Native Bag Slot Clicks, Left-Click Gear Equip & Spell-On-Item Targeting (`DynamicBags`):** Switched `U.CreateSlotButton` to Blizzard's pure native `ContainerFrameItemButtonTemplate` (removing the `SecureActionButtonTemplate` overlay, attribute overrides, and duplicate `PostClick` handlers) so Left-Clicking picks up or moves items and targets them cleanly for Disenchant, Enchanting, Milling, Prospecting, and Pick Lock instead of equipping gear, while keeping Right-Click item use, equipping, merchant selling, personal/Warband/sub-tab bank deposits, `Alt + Right-Click` category pinning, and `DynamicMail` `Alt + Left-Click` attaching intact and combat-safe.
 
 ### Delve Companion Window Support & Safe Blizzard UIPanel Auto-Discovery (09/12/2026)
 - **Added - Delve Companion & Missing Retail 12.1.5 / 12.1.7 Blizzard Panels (`DynamicSuite`):** Expanded `DesktopWindows`'s `SUPPORTED_BLIZZ_FRAMES` and load-on-demand addon triggers to include `DelvesCompanionConfigurationFrame` and `DelvesCompanionAbilityListFrame` (`Blizzard_DelvesCompanionConfiguration`), plus `GuildBankFrame`, `FlightMapFrame`, `HeroTalentsSelectionDialog`, `HousingDashboardFrame`, `ChannelFrame`, `StableFrame`, `ClickBindingFrame`, `GarrisonLandingPage`, `CovenantRenownFrame`, `ChallengesKeystoneFrame`, `ScrappingMachineFrame`, `BlackMarketFrame`, `ChromieTimeFrame`, `TabardFrame`, `GuildRegistrarFrame`, `PetitionFrame`, `InspectRecipeFrame`, `QuestLogPopupDetailFrame`, and `HelpFrame`.

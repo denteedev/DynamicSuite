@@ -15,6 +15,13 @@
 --   5. Optional Housing Decor sub-split routes unopened Housing Decor into
 --      "misc:decor" ("Housing Decor") when enabled, falls back to "misc" when
 --      disabled, and keeps Open (N) (EvaluateBagSlotOpenable) intact.
+--   6. U.CreateSlotButton uses pure native ContainerFrameItemButtonTemplate
+--      without SecureActionButtonTemplate, never sets type1/item1/type2/item2
+--      attributes or overwrites OnClick, delegates normal and spell-targeting
+--      Left-Clicks cleanly to Blizzard's native OnClick without double-calling
+--      PickupContainerItem or equipping gear, and keeps Alt + Right-Click Pin
+--      Menu, Alt + Left-Click DynamicMail attach, and live Warband/sub-tab
+--      Right-Click bank deposits working cleanly and combat-safely.
 -- Pure ASCII Only.
 -- ============================================================================
 
@@ -49,6 +56,7 @@ local function CreateHarness(opts)
         tooltipScanCalls = 0,
         pickupCalls = {},
         useContainerCalls = {},
+        nativeOnClickCalls = {},
         secretMarkers = {},
         bagSlots = {},       -- [bagID] = { numSlots = N, items = { [slot] = info } }
         bagTooltips = {},    -- ["bag:slot"] = { lines = { ... } }
@@ -64,6 +72,7 @@ local function CreateHarness(opts)
     env.IsShiftKeyDown = function() return false end
     env.IsAltKeyDown = function() return false end
     env.GetCursorInfo = function() return nil end
+    env.SpellIsTargeting = function() return false end
     env.ClearCursor = function() end
     env.GetMoney = function() return 123456 end
     env.GetTime = function() return 100 end
@@ -265,6 +274,7 @@ local function CreateHarness(opts)
             _shown = true, _alpha = 1, _scale = 1,
             _width = 560, _height = 420,
             _scripts = {}, _events = {}, _points = {},
+            _attrs = {}, _setAttrCalls = {},
             _text = "", _texture = nil,
             _textColor = nil, _borderColor = nil,
         }
@@ -290,7 +300,11 @@ local function CreateHarness(opts)
         function w:SetUserPlaced() end
         function w:RegisterForDrag() end
         function w:RegisterForClicks() end
-        function w:SetAttribute() end
+        function w:SetAttribute(k, v)
+            self._attrs[k] = v
+            table.insert(self._setAttrCalls, { key = k, value = v, inCombat = state.inCombat })
+        end
+        function w:GetAttribute(k) return self._attrs[k] end
         function w:StartMoving() end
         function w:StopMovingOrSizing() end
         function w:SetClipsChildren() end
@@ -400,8 +414,20 @@ local function CreateHarness(opts)
     env.UIParent = NewWidget("Frame", "UIParent", nil)
     env.UIParent._width = 1920
     env.UIParent._height = 1080
-    env.CreateFrame = function(wType, name, parent)
-        return NewWidget(wType, name, parent)
+    env.CreateFrame = function(wType, name, parent, template)
+        local w = NewWidget(wType, name, parent)
+        w._template = template
+        if type(template) == "string" and template:find("ContainerFrameItemButtonTemplate", 1, true) then
+            local nativeOnClick = function(self, button)
+                local p = self:GetParent()
+                local bID = (p and p.GetBagID and p:GetBagID()) or (p and p.GetID and p:GetID()) or self.dbBag
+                local sID = self:GetID()
+                table.insert(state.nativeOnClickCalls, { bag = bID, slot = sID, button = button })
+            end
+            w._nativeOnClick = nativeOnClick
+            w._scripts["OnClick"] = nativeOnClick
+        end
+        return w
     end
     env.GameTooltip = NewWidget("GameTooltip", "GameTooltip", env.UIParent)
     env.GameTooltip.SetOwner = function(self) self._lines = {} end
@@ -955,6 +981,157 @@ for _, mode in ipairs({ { label = "Suite", withSuite = true }, { label = "Standa
         gbState.limit = 500000 -- 50g
         h.FireEvent("GUILDBANK_UPDATE_WITHDRAWMONEY")
         assertTrue(bw.footer.goldText:GetText():find("Repairs Only:", 1, true) ~= nil, "GUILDBANK_UPDATE_WITHDRAWMONEY immediately refreshes footer")
+    end)
+
+    -- ------------------------------------------------------------------------
+    -- Test 7: Pure native ContainerFrameItemButtonTemplate slot clicks in
+    --         U.CreateSlotButton (Left-Click pickup/spell-targeting, no equip
+    --         regression, Pin Menu, DynamicMail attach, live Warband deposit)
+    -- ------------------------------------------------------------------------
+    RunTest(mode.label .. ": Native ContainerFrameItemButtonTemplate slot clicks in U.CreateSlotButton", function()
+        local h = CreateHarness({ withSuite = mode.withSuite })
+        local dbag = h.env.DynamicBags
+        local U = dbag.U
+        dbag.InitDB()
+
+        local btn = U.CreateSlotButton(2, 7)
+        assertTrue(btn ~= nil, "CreateSlotButton returns slot button")
+
+        -- (a) Pure native ContainerFrameItemButtonTemplate without SecureActionButtonTemplate,
+        --     zero SetAttribute overrides, and OnClick never overwritten.
+        assertEqual(btn._template, "ContainerFrameItemButtonTemplate", "Slot button uses pure ContainerFrameItemButtonTemplate")
+        assertTrue(btn._template:find("SecureActionButtonTemplate", 1, true) == nil, "Slot button never mixes SecureActionButtonTemplate")
+        assertEqual(btn:GetID(), 7, "Slot button ID matches slotID")
+        assertEqual(btn.dbBag, 2, "Slot button tracks dbBag")
+        assertEqual(btn.dbSlot, 7, "Slot button tracks dbSlot")
+        assertEqual(#btn._setAttrCalls, 0, "CreateSlotButton never calls SetAttribute")
+        assertEqual(btn:GetAttribute("type1"), nil, "type1 is never set")
+        assertEqual(btn:GetAttribute("item1"), nil, "item1 is never set")
+        assertEqual(btn:GetAttribute("type2"), nil, "type2 is never set")
+        assertEqual(btn:GetAttribute("item2"), nil, "item2 is never set")
+        assertTrue(type(btn._nativeOnClick) == "function", "Template provided native OnClick")
+        assertEqual(btn:GetScript("OnClick"), btn._nativeOnClick, "CreateSlotButton never overwrites native OnClick")
+
+        local preClick = btn:GetScript("PreClick")
+        local onClick = btn:GetScript("OnClick")
+        local postClick = btn:GetScript("PostClick")
+        assertTrue(type(preClick) == "function", "Slot button has PreClick hook")
+        assertTrue(type(postClick) == "function", "Slot button has PostClick hook")
+
+        local function simulateClick(button)
+            preClick(btn, button, false)
+            onClick(btn, button, false)
+            postClick(btn, button, false)
+        end
+
+        -- (b) Normal Left-Click and SpellIsTargeting() == true Left-Click both delegate
+        --     cleanly to Blizzard's native OnClick without double-calling PickupContainerItem
+        --     or calling UseContainerItem / equipping gear.
+        h.state.inCombat = false
+        h.env.SpellIsTargeting = function() return false end
+        h.state.pickupCalls = {}
+        h.state.useContainerCalls = {}
+        h.state.nativeOnClickCalls = {}
+
+        simulateClick("LeftButton")
+        assertEqual(#h.state.nativeOnClickCalls, 1, "Normal Left-Click runs native OnClick once")
+        assertEqual(h.state.nativeOnClickCalls[1].bag, 2, "Normal Left-Click resolves bag 2")
+        assertEqual(h.state.nativeOnClickCalls[1].slot, 7, "Normal Left-Click resolves slot 7")
+        assertEqual(h.state.nativeOnClickCalls[1].button, "LeftButton", "Normal Left-Click passes LeftButton")
+        assertEqual(#h.state.pickupCalls, 0, "PostClick does not double-call PickupContainerItem on normal Left-Click")
+        assertEqual(#h.state.useContainerCalls, 0, "Normal Left-Click never calls UseContainerItem / equips gear")
+        assertEqual(#btn._setAttrCalls, 0, "Normal Left-Click never calls SetAttribute")
+
+        h.env.SpellIsTargeting = function() return true end
+        h.state.pickupCalls = {}
+        h.state.useContainerCalls = {}
+        h.state.nativeOnClickCalls = {}
+
+        simulateClick("LeftButton")
+        assertEqual(#h.state.nativeOnClickCalls, 1, "Spell-targeting Left-Click runs native OnClick once")
+        assertEqual(h.state.nativeOnClickCalls[1].bag, 2, "Spell-targeting Left-Click resolves bag 2")
+        assertEqual(h.state.nativeOnClickCalls[1].slot, 7, "Spell-targeting Left-Click resolves slot 7")
+        assertEqual(btn:GetAttribute("type1"), nil, "Spell-targeting Left-Click never sets type1")
+        assertEqual(btn:GetAttribute("item1"), nil, "Spell-targeting Left-Click never sets item1")
+        assertEqual(#h.state.pickupCalls, 0, "PostClick does not double-call PickupContainerItem during spell targeting")
+        assertEqual(#h.state.useContainerCalls, 0, "Spell-targeting Left-Click never equips/uses gear via addon")
+        assertEqual(#btn._setAttrCalls, 0, "Spell-targeting Left-Click never calls SetAttribute")
+
+        -- Modified Shift+Left-Click does not double-fire ContainerFrameItemButton_OnModifiedClick from PostClick
+        local modClickCalls = 0
+        h.env.IsShiftKeyDown = function() return true end
+        h.env.IsModifiedClick = function() return true end
+        h.env.ContainerFrameItemButton_OnModifiedClick = function() modClickCalls = modClickCalls + 1 end
+        h.state.pickupCalls = {}
+        simulateClick("LeftButton")
+        assertEqual(modClickCalls, 0, "PostClick does not double-call ContainerFrameItemButton_OnModifiedClick")
+        assertEqual(#h.state.pickupCalls, 0, "Shift+Left-Click does not manually call PickupContainerItem")
+        h.env.IsShiftKeyDown = function() return false end
+        h.env.IsModifiedClick = function() return false end
+
+        -- (c) Alt + Right-Click opens the Pin Menu in PreClick
+        local pinMenuCalls = {}
+        local origShowPinMenu = U.ShowPinMenu
+        U.ShowPinMenu = function(targetBtn)
+            table.insert(pinMenuCalls, targetBtn)
+        end
+        h.env.IsAltKeyDown = function() return true end
+        simulateClick("RightButton")
+        assertEqual(#pinMenuCalls, 1, "Alt + Right-Click opens Pin Menu once")
+        assertEqual(pinMenuCalls[1], btn, "Alt + Right-Click passes clicked slot button to ShowPinMenu")
+        U.ShowPinMenu = origShowPinMenu
+        h.env.IsAltKeyDown = function() return false end
+
+        -- (d) Alt + Left-Click at open Send Mail window triggers DynamicMail.HandleBagSlotAltClick
+        local mailAttachCalls = {}
+        h.env.IsAltKeyDown = function() return true end
+        h.env.MailFrame = { IsShown = function() return true end }
+        h.env.SendMailFrame = { IsShown = function() return true end }
+        h.env.DynamicMail = {
+            HandleBagSlotAltClick = function(_, b, s)
+                table.insert(mailAttachCalls, { bag = b, slot = s })
+            end,
+        }
+        simulateClick("LeftButton")
+        assertEqual(#mailAttachCalls, 1, "Alt + Left-Click triggers DynamicMail.HandleBagSlotAltClick")
+        assertEqual(mailAttachCalls[1].bag, 2, "DynamicMail Alt + Left-Click receives bag 2")
+        assertEqual(mailAttachCalls[1].slot, 7, "DynamicMail Alt + Left-Click receives slot 7")
+        -- Debounce prevents double-trigger on same timestamp
+        simulateClick("LeftButton")
+        assertEqual(#mailAttachCalls, 1, "DynamicMail Alt + Left-Click debounce prevents duplicate trigger")
+        -- Combat lockdown blocks DynamicMail Alt + Left-Click
+        h.env.GetTime = function() return 200 end
+        h.state.inCombat = true
+        simulateClick("LeftButton")
+        assertEqual(#mailAttachCalls, 1, "Combat lockdown skips DynamicMail Alt + Left-Click")
+        h.state.inCombat = false
+        h.env.IsAltKeyDown = function() return false end
+
+        -- (e) Unmodified Right-Click at live Warband Bank runs U.DepositBagItemToActiveBank in PreClick
+        local depositCalls = {}
+        local origDeposit = U.DepositBagItemToActiveBank
+        U.DepositBagItemToActiveBank = function(b, s)
+            table.insert(depositCalls, { bag = b, slot = s })
+            return true
+        end
+        h.FireEvent("BANKFRAME_OPENED")
+        U.OpenCompanionBank("WARBAND", nil, true)
+        local bw = U.EnsureCompanionBankWindow()
+        bw:Show()
+
+        simulateClick("RightButton")
+        assertEqual(#depositCalls, 1, "Live Warband Right-Click calls U.DepositBagItemToActiveBank in PreClick")
+        assertEqual(depositCalls[1].bag, 2, "Warband Right-Click passes bag 2")
+        assertEqual(depositCalls[1].slot, 7, "Warband Right-Click passes slot 7")
+        assertEqual(#btn._setAttrCalls, 0, "Live Warband Right-Click never calls SetAttribute")
+
+        -- Combat lockdown skips live Warband Right-Click deposit and never calls SetAttribute
+        h.state.inCombat = true
+        simulateClick("RightButton")
+        assertEqual(#depositCalls, 1, "Combat lockdown skips live Warband Right-Click deposit")
+        assertEqual(#btn._setAttrCalls, 0, "Combat lockdown never calls SetAttribute")
+        h.state.inCombat = false
+        U.DepositBagItemToActiveBank = origDeposit
     end)
 end
 

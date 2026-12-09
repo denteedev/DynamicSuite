@@ -24,7 +24,7 @@ local ADDON_NAME = ...
 local ADDON_FOLDER = (type(ADDON_NAME) == "string" and ADDON_NAME ~= "") and ADDON_NAME or "DynamicSuite"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.13.0"
+    local fb = fallback or "2.13.1"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -73,7 +73,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     end
     if addonFolder ~= "DynamicSuite" then
         if type(globalTbl) == "table" and globalTbl._loadedBySuite then
-            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.0"
+            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.1"
             if CompareSemVer(thisVersion, suiteVer) <= 0 then
                 return true
             end
@@ -105,7 +105,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     return false
 end
 
-local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.0")
+local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.1")
 if ShouldYieldToOtherInstall(ADDON_FOLDER, "DynamicBags", VERSION, _G.DynamicBags) then
     return
 end
@@ -3993,18 +3993,17 @@ end
 function U.CreateSlotButton(bagID, slotID)
     local parent = S.bagFrames[bagID]
     local btn
-    local ok, res = pcall(CreateFrame, "ItemButton", nil, parent, "ContainerFrameItemButtonTemplate,SecureActionButtonTemplate")
+    -- Use pure native ContainerFrameItemButtonTemplate (without SecureActionButtonTemplate)
+    -- so Blizzard's untainted ContainerFrameItemButtonMixin:OnClick handles all Left-Click
+    -- (pickup, drag, split, Disenchant, Enchanting, Milling, Prospecting, Pick Lock) and
+    -- Right-Click (use, equip, sell, personal bank deposit) actions cleanly via bag/slot IDs.
+    local ok, res = pcall(CreateFrame, "ItemButton", nil, parent, "ContainerFrameItemButtonTemplate")
     if ok and res then
         btn = res
     else
-        ok, res = pcall(CreateFrame, "Button", nil, parent, "ItemButtonTemplate,SecureActionButtonTemplate")
+        ok, res = pcall(CreateFrame, "Button", nil, parent, "ItemButtonTemplate")
         if ok and res then
             btn = res
-        else
-            ok, res = pcall(CreateFrame, "ItemButton", nil, parent, "ContainerFrameItemButtonTemplate")
-            if ok and res then
-                btn = res
-            end
         end
     end
     if not btn then return nil end
@@ -4012,81 +4011,40 @@ function U.CreateSlotButton(bagID, slotID)
     btn.dbBag, btn.dbSlot = bagID, slotID
     if btn.RegisterForClicks then btn:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
     if btn.RegisterForDrag then btn:RegisterForDrag("LeftButton") end
-    if btn.SetAttribute then
-        -- Route Right-Click through Blizzard's secure C++ SecureActionButton_OnClick
-        -- so UseContainerItem runs untainted for consumables, toys, quest items, Decor, and combat.
-        btn:SetAttribute("useOnKeyDown", false)
-        btn:SetAttribute("type2", "item")
-        btn:SetAttribute("bag", bagID)
-        btn:SetAttribute("slot", slotID)
-        btn:SetAttribute("item2", bagID .. " " .. slotID)
-        -- Neutralise modifier + Right-Click chords so Alt+Right-Click pin menu and modified clicks never use the item.
-        btn:SetAttribute("alt-type2", "macro")
-        btn:SetAttribute("alt-macrotext2", "")
-        btn:SetAttribute("shift-type2", "macro")
-        btn:SetAttribute("shift-macrotext2", "")
-        btn:SetAttribute("ctrl-type2", "macro")
-        btn:SetAttribute("ctrl-macrotext2", "")
-    end
-    btn._origType2 = "item"
     U.BuildOverlay(btn)
     btn:HookScript("PreClick", function(self, button, down)
         if U.ClearDecorUseConfirmWindow then
             U.ClearDecorUseConfirmWindow()
         end
-        if button == "RightButton" and IsAltKeyDown() then
+        if button == "RightButton" and IsAltKeyDown and IsAltKeyDown() then
             U.ShowPinMenu(self)
             return
         end
         -- When at a live Banker with Warband Bank (or a specific sub-tab T1..TN) active in DynamicBank,
-        -- route Right-Click deposits cleanly to Enum.BankType.Account / selected tab without tainting BankFrame!
+        -- move the item in PreClick before Blizzard's native OnClick sees the now-empty slot so
+        -- deposits land cleanly in the active Warband or selected bank tab without tainting BankFrame.
         if not InCombatLockdown() and button == "RightButton"
             and not (IsAltKeyDown and IsAltKeyDown())
             and not (IsShiftKeyDown and IsShiftKeyDown())
             and not (IsControlKeyDown and IsControlKeyDown())
             and S.atBank and S.bankWindow and S.bankWindow:IsShown()
             and (S.companionMode == "WARBAND" or (S.companionSubTab or 0) > 0) then
-            self._bankIntercepted = true
-            self:SetAttribute("type2", "macro")
-            self:SetAttribute("macrotext2", "")
             U.DepositBagItemToActiveBank(self.dbBag, self.dbSlot)
         end
     end)
     btn:HookScript("PostClick", function(self, button, down)
-        if self._bankIntercepted and not InCombatLockdown() then
-            self._bankIntercepted = nil
-            self:SetAttribute("type2", self._origType2 or "item")
-            self:SetAttribute("macrotext2", nil)
-        end
-        if button == "LeftButton" then
-            if not InCombatLockdown()
-                and IsAltKeyDown and IsAltKeyDown()
-                and not (IsControlKeyDown and IsControlKeyDown())
-                and not (IsShiftKeyDown and IsShiftKeyDown())
-                and _G.MailFrame and _G.MailFrame:IsShown()
-                and _G.SendMailFrame and _G.SendMailFrame:IsShown()
-                and _G.DynamicMail and type(_G.DynamicMail.HandleBagSlotAltClick) == "function" then
-                local now = (type(GetTime) == "function" and GetTime()) or 0
-                if (now - (self._dmLastAltClick or 0)) > 0.08 then
-                    self._dmLastAltClick = now
-                    pcall(_G.DynamicMail.HandleBagSlotAltClick, _G.DynamicMail, self.dbBag, self.dbSlot)
-                end
-                return
-            end
-            if type(_G.IsModifiedClick) == "function" and _G.IsModifiedClick() then
-                if type(_G.ContainerFrameItemButton_OnModifiedClick) == "function" then
-                    pcall(_G.ContainerFrameItemButton_OnModifiedClick, self, button)
-                elseif type(_G.HandleModifiedItemClick) == "function" and C_Container and C_Container.GetContainerItemLink then
-                    local okL, link = pcall(C_Container.GetContainerItemLink, self.dbBag, self.dbSlot)
-                    if okL and link then pcall(_G.HandleModifiedItemClick, link) end
-                end
-            elseif C_Container and type(C_Container.PickupContainerItem) == "function" then
-                pcall(C_Container.PickupContainerItem, self.dbBag, self.dbSlot)
-            end
-        elseif button == "RightButton" and type(_G.IsModifiedClick) == "function" and _G.IsModifiedClick()
-            and not (IsAltKeyDown and IsAltKeyDown()) then
-            if type(_G.ContainerFrameItemButton_OnModifiedClick) == "function" then
-                pcall(_G.ContainerFrameItemButton_OnModifiedClick, self, button)
+        if button == "LeftButton"
+            and not InCombatLockdown()
+            and IsAltKeyDown and IsAltKeyDown()
+            and not (IsControlKeyDown and IsControlKeyDown())
+            and not (IsShiftKeyDown and IsShiftKeyDown())
+            and _G.MailFrame and _G.MailFrame:IsShown()
+            and _G.SendMailFrame and _G.SendMailFrame:IsShown()
+            and _G.DynamicMail and type(_G.DynamicMail.HandleBagSlotAltClick) == "function" then
+            local now = (type(GetTime) == "function" and GetTime()) or 0
+            if (now - (self._dmLastAltClick or 0)) > 0.08 then
+                self._dmLastAltClick = now
+                pcall(_G.DynamicMail.HandleBagSlotAltClick, _G.DynamicMail, self.dbBag, self.dbSlot)
             end
         end
     end)
@@ -14514,11 +14472,11 @@ DynamicBags.CHANGELOG = {
     version = VERSION,
     date = "09/12/2026",
     entries = {
+        { type = "FIX",     text = "Release v2.13.1 - Native Bag Slot Clicks & Spell-On-Item Targeting (09/12/2026): Switched live bag slots to Blizzard's native bag item button template so Left-Clicking picks up or moves items and targets them cleanly for Disenchant, Enchanting, Milling, Prospecting, and Pick Lock instead of equipping gear, while Right-Click item use, Alt + Right-Click category pinning, Warband and bank-tab deposits, and DynamicMail Alt + Left-Click attaching continue working cleanly and combat-safely." },
         { type = "ADD",     text = "Release v2.13.0 - Upgrade Track Badges, Real Bank Names, Deposit Warbound & Housing Decor (09/12/2026): Added cached fixed-corner Upgrade Track badges (M6/6, H4/6, V2/6) and search tokens with a context-aware Equipment Set pip, real Personal & Warband Bank tab names, 1-click Deposit Warbound, accurate Guild Bank withdraw/repair allowance footer, lifted Currency Picker cap, optional Housing Decor sub-group, Fleeting-first consumable rank sorting, dual-format surface hardening, and streamlined 3-stat Obsidian header telemetry." },
         { type = "FIX",     text = "Release v2.12.0 - Bag Slot Lock Secret-Value Hardening & EUI 10.0 Merchant Coexistence (06/12/2026): Guarded ITEM_LOCK_CHANGED / ITEM_UNLOCKED slot lock updates and MERCHANT_SHOW / C_MerchantFrame automation calls against Patch 12.1.7 secret values, while preserving clean non-yielding coexistence with EllesmereUI 10.0+ Blizzard Skins+ Merchant redesign." },
         { type = "PERF",    text = "Bag Item Hover Speed-Up (28/11/2026): Hovering over bag items now reuses the saved Alt + Right-Click pin hint instead of rebuilding it on every hover, and a new automated check confirms item tooltips make no bag scans and rebuild the alt-character count list only once." },
         { type = "FIX",     text = "Secret-Value Tooltip & Pre-Warm Safety Hardening (28/11/2026): Guarded item tooltip hooks, delete confirmation dialogs, and character/realm lookups against protected Blizzard secret values, and added nil-safe vault checks for early alt and warband tooltip count lookups before deferred bag pre-warming completes." },
-        { type = "PERF",    text = "O(1) Alt & Warband Item Tooltip Count Cache (27/11/2026): Stopped current-character bag snapshots from invalidating the cross-character count cache, pre-sorted and pre-formatted alt and warband tooltip lines inside BuildCountIndex, and seeded the index during pre-warm so item tooltip hovers execute in O(1) with zero per-hover table allocations or sorting." },
     },
 }
 _G.DynamicSuite = _G.DynamicSuite or {}

@@ -6143,7 +6143,7 @@ local function BuildSuiteStudioProfilesTab(tvChild, updateScrollFn, mainWin)
                     row.reasonPill.txt:SetTextColor(1, 1, 1, 0.98)
                 end
                 row.metaFS:SetText(string.format("|cFFFFFFFF%s|r   |cFF475569|||r   v%s   |cFF475569|||r   %d sections",
-                    tostring(bk.date or "Unknown"), tostring(bk.version or addonTable.ADDON_VERSION or "2.13.0"), tonumber(bk.moduleCount) or 0))
+                    tostring(bk.date or "Unknown"), tostring(bk.version or addonTable.ADDON_VERSION or "2.13.1"), tonumber(bk.moduleCount) or 0))
                 row.restoreBtn.label:SetText("Restore")
                 row.restoreBtn.label:SetTextColor(0.88, 0.91, 0.96, 1.0)
                 row.restoreBtn.dsBorder:SetColor(0.24, 0.28, 0.36, 0.90)
@@ -14060,7 +14060,7 @@ function addonTable.CreateMainConfigUI()
     f.supportView = supportView
 
     do
-    local DS_LIVE_VER = tostring(addonTable.ADDON_VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.0"):gsub("^[vV]", "")
+    local DS_LIVE_VER = tostring(addonTable.ADDON_VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.1"):gsub("^[vV]", "")
     local DS_LIVE_VER_TAG = "v" .. DS_LIVE_VER
     local DS_CHANGELOG_MODULES = {
         {
@@ -14073,11 +14073,11 @@ function addonTable.CreateMainConfigUI()
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_load.tga",
             openView = "DYNAMICLOAD",
             items = {
+                { badge = "NEW",      title = "v2.13.1 Release (09/12/2026): Delve Companion Window Support, Safe UIPanel Auto-Discovery & Native Bag Slot Clicks", desc = "Expanded DesktopWindows with Delve Companion and 19 additional Retail 12.1.5 / 12.1.7 Blizzard panels plus safe out-of-combat Blizzard UIPanel auto-discovery and portrait-aware header/background dragging without blocking interactive controls; and switched DynamicBags live slots to Blizzard's pure native bag item button template so Left-Clicking picks up items and targets spells cleanly instead of equipping gear." },
                 { badge = "NEW",      title = "v2.13.0 Release (09/12/2026): Pitch OLED, Shared Sound Picker, 1:1 Live Previews, Safe Resets & 13-Module Polish", desc = "Locked in the always-on 4/3/3/3 Left Suite Rail with single-line rows and slim icon toggle; added Pitch OLED surface theme, Comfortable Readability (+1pt), Slider World-Peek, and a shared searchable Sound Picker (10 chimes + 7 Blizzard sounds + external packs) with per-module alert toggles; added guarded Safe Resets & Uninstall Cleanup (Reset Module, Reset Suite with auto-backup, Restore Blizzard Defaults); added exact Edit HUD targeting, 2-way Back to Suite jumps, centralised Live Preview auto-dismissal, standardised 3-stat Obsidian header telemetry across all 13 modules, and zero phantom scrollbars." },
                 { badge = "NEW",      title = "v2.12.0 Release (06/12/2026): 4/3/3/3 Collapsible Rail, 5-Slot Auto Backups & EUI 10.0 Coexistence", desc = "Rebalanced the Left Suite Rail into 4/3/3/3 collapsible categories with live rail search filtering, full 13-module search coverage, Reset Sort hover guidance and active accent highlight, and compact YIELD badges; upgraded !DS1! import rollback into rolling 5-slot Automatic Profile Backups with dedicated Backups card status messages and clean version-upgrade stamping; added smart EllesmereUI 10.0+ Blizzard Skins+ Quest/Gossip coexistence; and added automated secret-value chaos regression coverage." },
                 { badge = "FIXED",    title = "v2.11.6 Release (29/11/2026): Raid & Whisper Secret-String / HistoryKeeper Zero-Taint Fixes", desc = "Eliminated remaining Midnight 12.1.5 / 12.1.7 raid secret-string and HistoryKeeper taint errors across DynamicChat (removed auto-reopen of whisper tabs, inline General replay, and per-frame ChatFrame/EditBox instance/mixin hooks while keeping all saved history in Copy Chat), DynamicBags (safe StaticPopup_OnShow post-hooks instead of StaticPopupDialogs), DynamicFPS (Sound_EnableErrorSpeech only without hijacking UIErrorsFrame, plus combat-guarded BossBanner), and DynamicPrep (secret-guarded popup/unit name checks)." },
                 { badge = "FIXED",    title = "v2.11.5 Release (29/11/2026): Raid Secret-String Fix, Post-/ds Mouseover Lag Fix & /ww Whisper Fix", desc = "Fixed raid combat UI_ERROR_MESSAGE secret-string taint errors in DynamicFPS and DynamicPrep; stopped hidden embedded module workspaces from rebuilding in the background after closing /ds (IsVisible guards) and cached hot-path addon checks across DynamicChat, DynamicLoad, DynamicSuite, and DynamicFPS; and restored /ww target whispering and reopened character whisper tab typing with zero EditBox instance hooks." },
-                { badge = "FIXED",    title = "v2.11.4 Release (29/11/2026): Dungeon Teleport Toast Click Fix, Docked Chat Typing/Scrollbars & Opt-In General History Replay", desc = "Fixed the unclickable Dungeon Teleport button by keeping SecureActionButtonTemplate toast buttons completely untainted (preserving OnClick, RegisterForClicks, and button tooltips); fixed blank typing and unresponsive scrollbars in newly created docked and undocked chat windows; and added an opt-in 'Show Saved History in General Tab' toggle (Off by default) in DynamicChat with divider stripping and Copy Chat de-duplication." },
             },
         },
         {
@@ -14090,11 +14090,11 @@ function addonTable.CreateMainConfigUI()
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_marker.tga",
             openModule = "DynamicMarker",
             items = {
+                { badge = "IMPROVED", title = "v2.13.1 Release (09/12/2026): Version & Coexistence Lockstep Parity", desc = "Synchronised standalone DynamicMarker metadata and coexistence checks to lockstep v2.13.1 for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
                 { badge = "NEW",      title = "v2.13.0 Release (09/12/2026): Zone Focus Icons, 1:1 Live Previews, Pitch OLED & Standalone Parity", desc = "Added Show Focus Icons by Zone (Open World, Dungeons, Raids, PvP, Delves) in a clean 2-row card, true 1:1 top-anchored Focus Icons and World Flares previews with per-tab auto-dismissal and full zone pill labels, 2-way Back to Settings jump with highlight pulse, Pitch OLED surface theme, Readability (+1pt), Slider World-Peek, smooth Hub Window Scale drag, standardised 3-stat Obsidian header telemetry, and zero phantom scrollbars." },
                 { badge = "NEW",      title = "v2.12.0 Release (06/12/2026): Rolling 5-Slot Automatic Profile Backups & Lockstep Parity", desc = "Upgraded single-slot !DS1! rollback into a rolling 5-snapshot Automatic Profile Backups history with dedicated Backups section status messages, clean version-upgrade version stamping, manual Save Backup Now, safe Pre-Restore undo, and lockstep v2.12.0 coexistence parity for Retail 12.1.5 / 12.1.7." },
                 { badge = "IMPROVED", title = "v2.11.6 Release (29/11/2026): Version & Coexistence Lockstep Parity", desc = "Synchronised standalone DynamicMarker metadata and coexistence checks to lockstep v2.11.6 for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
                 { badge = "FIXED",    title = "v2.11.5 Release (29/11/2026): Hidden Workspace Visibility Guard & Lockstep Parity", desc = "Updated settings workspace reflow and action-bar/macro refresh guards to check actual on-screen visibility (IsVisible) and synchronised standalone DynamicMarker metadata to lockstep v2.11.5 for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
-                { badge = "IMPROVED", title = "v2.11.4 Release (29/11/2026): Version & Coexistence Lockstep Parity", desc = "Synchronised standalone DynamicMarker metadata and coexistence checks to lockstep v2.11.4 for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
             },
         },
         {
@@ -14207,11 +14207,11 @@ function addonTable.CreateMainConfigUI()
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_bags.tga",
             openModule = "DynamicBags",
             items = {
+                { badge = "FIXED",    title = "v2.13.1 Release (09/12/2026): Native Bag Slot Clicks & Spell-On-Item Targeting", desc = "Switched live bag slots to Blizzard's pure native bag item button template so Left-Clicking picks up or moves items and targets them cleanly for Disenchant, Enchanting, Milling, Prospecting, and Pick Lock instead of equipping gear, while Right-Click item use, Alt + Right-Click category pinning, Warband and bank-tab deposits, and DynamicMail Alt + Left-Click attaching continue working cleanly and combat-safely." },
                 { badge = "NEW",      title = "v2.13.0 Release (09/12/2026): Upgrade Track Badges, Real Bank Names, Deposit Warbound & Housing Decor", desc = "Added cached fixed-corner Upgrade Track badges (M6/6, H4/6, V2/6) and search tokens with a context-aware Equipment Set pip, real Personal & Warband Bank tab names, 1-click Deposit Warbound, accurate Guild Bank withdraw/repair allowance footer, lifted Currency Picker cap, optional Housing Decor sub-group, Fleeting-first consumable rank sorting, dual-format surface hardening, and streamlined 3-stat Obsidian header telemetry." },
                 { badge = "FIXED",    title = "v2.12.0 Release (06/12/2026): Bag Slot Lock Secret-Value Hardening & EUI 10.0 Merchant Coexistence", desc = "Guarded ITEM_LOCK_CHANGED / ITEM_UNLOCKED slot lock updates and MERCHANT_SHOW / C_MerchantFrame automation calls against Patch 12.1.7 secret values, while preserving clean non-yielding coexistence with EllesmereUI 10.0+ Blizzard Skins+ Merchant redesign." },
                 { badge = "FIXED",    title = "v2.3.2 Release (18/11/2026): 1-Click Housing Decor Non-Tradeable Confirmation & Smooth Mousewheel Scrolling", desc = "Clicking Open (N) or scrolling Alt+MouseWheel now uses and confirms refundable/trade-timer Housing Decor items in one click out of combat (supporting Retail 12.1.5 pooled StaticPopup dialogs, END_BOUND_TRADEABLE, and USE_NO_REFUND_CONFIRM while strictly ignoring manual bag clicks, dungeon/raid loot rolls, and non-Decor items); and restored smooth mousewheel scrolling across DynamicBags, DynamicBank, and settings scroll areas whenever Ctrl+Shift is not held." },
                 { badge = "FIXED",    title = "v2.3.1 Release (18/11/2026): Clean ESC & B Keybind Window Closing & Escape-First Search Clear", desc = "Fixed ESC and B keybind closing across DynamicBags and DynamicBank with top-most one-window-at-a-time Escape priority (DynamicBank -> DynamicBags -> Blizzard panels -> Game Menu), Escape-first search clearing when focused or unfocused, and reliable two-way B toggling." },
-                { badge = "UI",       title = "v2.3.0 Release: 3-Way Interactive Obsidian Scrollbars, Searchable Dropdowns & Central Popover Auto-Close", desc = "Upgraded U.CreateScrollArea across DynamicBagsFrame, DynamicBagsBankFrame, and the settings workspace with track click-to-jump and Suite Accent thumb hover/drag highlights; added live search filtering and 3-way scrolling to U.ShowMenu when entries exceed 12; and registered U.CloseMenu with UI.RegisterPopupCloser." },
             },
         },
         {
