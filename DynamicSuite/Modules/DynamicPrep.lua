@@ -195,7 +195,7 @@ local ADDON_NAME = ...
 local ADDON_FOLDER = (type(ADDON_NAME) == "string" and ADDON_NAME ~= "") and ADDON_NAME or "DynamicSuite"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.13.1"
+    local fb = fallback or "2.13.2"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -244,7 +244,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     end
     if addonFolder ~= "DynamicSuite" then
         if type(globalTbl) == "table" and globalTbl._loadedBySuite then
-            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.1"
+            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.2"
             if CompareSemVer(thisVersion, suiteVer) <= 0 then
                 return true
             end
@@ -277,7 +277,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
 end
 
 
-local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.1")
+local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.2")
 if ShouldYieldToOtherInstall(ADDON_FOLDER, "DynamicPrep", VERSION, _G.DynamicPrep) then
     return
 end
@@ -742,11 +742,11 @@ DynamicPrep.CHANGELOG = {
     version = VERSION,
     date = "09/12/2026",
     entries = {
+        { type = "FIX",     text = "Release v2.13.2 - Secret Action-Bar Cooldown EditMacro Deferral (09/12/2026): Added CanSafelyEditMacroNow() checks across action slots 1..180 (guarding combat, encounters, and secret action/charge/loss-of-control cooldowns), removed the redundant post-combat double-EditMacro reset, and added bounded deferred macro retries so [DynamicHeal] and [DynamicDrink] never trigger tainted ActionButton cooldown errors while still committing cleanly once safe." },
         { type = "NEW",     text = "Release v2.13.0 - 1:1 Live Previews, Seen-Only Cutscenes, Fleeting-First Sorting & Header Telemetry (09/12/2026): Upgraded Top Info Bar and Raid Buffs previews to true 1:1 top-anchored live previews (fixing the Augment Rune icon and auto-dismissing on navigation), added Seen-Only first-time cutscene protection with Clear Seen History, unified Fleeting-first consumable rank sorting across Raid Buffs and DynamicHeal, folded 9 Bar Style rows into Customise (9), fixed exact Edit HUD targeting and 2-way Back to Suite jumps, and streamlined 3-stat Obsidian header telemetry." },
         { type = "FIX",     text = "Release v2.12.0 - Mythic+ Keystone Secret-Value Hardening (06/12/2026): Guarded Mythic+ keystone level, map ID, and dungeon name lookups in GetKeystoneData() with issecretvalue() / canaccessvalue() and strict numeric/string checks so restricted Patch 12.1.7 values fall back cleanly without affecting normal keystone display." },
         { type = "FIX",     text = "Catalyst & Quest Window Isolation Fix (28/11/2026): Moved Catalyst window hook tracking into private internal tables using safe post-hooks and removed an unnecessary write to Blizzard's quest reward window when auto-completing single-reward quests." },
         { type = "FIX",     text = "Secret-Value Tooltip & Popup Guard Hardening (28/11/2026): Added secret-value checks around consumable tooltip quality/augment scanning and death-release popup name lookups so protected Blizzard values never cause string conversion errors." },
-        { type = "FIX",     text = "Top Info Bar & Clickable Raid Buffs Shift-Drag Reload Persistence Fix (28/11/2026): Fixed the Top Info Bar and Clickable Raid Buffs bar reverting after reloading when moved directly with Shift + Left-Drag; both bars now save cleanly to module settings and all suite layout tables (including character-scoped layouts) and skip premature clamping during initial frame setup." },
     },
 }
 Suite.Changelogs["DynamicPrep"] = DynamicPrep.CHANGELOG
@@ -7340,6 +7340,111 @@ function DynamicPrep:ScanHealingConsumables()
     return bestStoneID, stoneCount, bestPotID, potCount, secondaryPotID, secondaryPotCount
 end
 
+-- Guard EditMacro / CreateMacro against Retail 12.1.7 ACTIONBAR_SLOT_CHANGED taint:
+-- calling EditMacro synchronously dispatches ACTIONBAR_SLOT_CHANGED on the addon stack,
+-- which causes ActionButton*Cooldown:SetCooldown() to throw if any action bar slot
+-- currently has a secret cooldown value (combat, boss encounter, or combat-exit tick).
+function DynamicPrep:CanSafelyEditMacroNow()
+    if (InCombatLockdown and InCombatLockdown())
+        or (type(_G.UnitAffectingCombat) == "function" and _G.UnitAffectingCombat("player")) then
+        return false
+    end
+    if type(_G.IsEncounterInProgress) == "function" then
+        local okE, inEnc = pcall(_G.IsEncounterInProgress)
+        if not okE or _IsSecret(inEnc) or inEnc == true then
+            return false
+        end
+    end
+    if type(_G.C_Secrets) == "table" and type(_G.C_Secrets.ShouldActionCooldownsBeSecret) == "function" then
+        local okS, secCD = pcall(_G.C_Secrets.ShouldActionCooldownsBeSecret)
+        if not okS or _IsSecret(secCD) or secCD == true then
+            return false
+        end
+    end
+    local getCD = (_G.C_ActionBar and type(_G.C_ActionBar.GetActionCooldown) == "function" and _G.C_ActionBar.GetActionCooldown) or nil
+    local legacyGetCD = (type(_G.GetActionCooldown) == "function") and _G.GetActionCooldown or nil
+    local getCharges = (_G.C_ActionBar and type(_G.C_ActionBar.GetActionCharges) == "function" and _G.C_ActionBar.GetActionCharges) or nil
+    local getLocCD = (_G.C_ActionBar and type(_G.C_ActionBar.GetActionLossOfControlCooldown) == "function" and _G.C_ActionBar.GetActionLossOfControlCooldown) or nil
+    if getCD or legacyGetCD or getCharges or getLocCD then
+        local hasAction = (type(_G.HasAction) == "function") and _G.HasAction or nil
+        for slot = 1, 180 do
+            local occupied = true
+            if hasAction then
+                local okH, has = pcall(hasAction, slot)
+                if not okH or _IsSecret(has) then
+                    return false
+                end
+                occupied = (has == true)
+            end
+            if occupied then
+                if getCD then
+                    local okC, r1, r2, r3, r4 = pcall(getCD, slot)
+                    if not okC or _IsSecret(r1) or _IsSecret(r2) or _IsSecret(r3) or _IsSecret(r4) then
+                        return false
+                    end
+                    if type(r1) == "table" and (_IsSecret(r1.startTime) or _IsSecret(r1.duration) or _IsSecret(r1.isEnabled) or _IsSecret(r1.modRate)) then
+                        return false
+                    end
+                elseif legacyGetCD then
+                    local okC, r1, r2, r3, r4 = pcall(legacyGetCD, slot)
+                    if not okC or _IsSecret(r1) or _IsSecret(r2) or _IsSecret(r3) or _IsSecret(r4) then
+                        return false
+                    end
+                end
+                if getCharges then
+                    local okCh, c1, c2, c3, c4, c5 = pcall(getCharges, slot)
+                    if not okCh or _IsSecret(c1) or _IsSecret(c2) or _IsSecret(c3) or _IsSecret(c4) or _IsSecret(c5) then
+                        return false
+                    end
+                    if type(c1) == "table" and (_IsSecret(c1.currentCharges) or _IsSecret(c1.maxCharges) or _IsSecret(c1.cooldownStartTime) or _IsSecret(c1.cooldownDuration) or _IsSecret(c1.chargeModRate)) then
+                        return false
+                    end
+                end
+                if getLocCD then
+                    local okL, l1, l2 = pcall(getLocCD, slot)
+                    if not okL or _IsSecret(l1) or _IsSecret(l2) then
+                        return false
+                    end
+                end
+            end
+        end
+    end
+    return true
+end
+
+function DynamicPrep:ScheduleDeferredMacroRetry(kind, delaySec, attempt)
+    if kind == "HEAL" then
+        self.pendingHealMacroUpdate = true
+    elseif kind == "DRINK" then
+        self.pendingDrinkMacroUpdate = true
+    end
+    if self._deferredMacroRetryScheduled or not (C_Timer and type(C_Timer.After) == "function") then
+        return
+    end
+    local curAttempt = tonumber(attempt) or 1
+    self._deferredMacroRetryScheduled = true
+    C_Timer.After(delaySec or 0.50, function()
+        DynamicPrep._deferredMacroRetryScheduled = nil
+        if not DynamicPrep:CanSafelyEditMacroNow() then
+            local inCombatNow = (InCombatLockdown and InCombatLockdown())
+                or (type(_G.UnitAffectingCombat) == "function" and _G.UnitAffectingCombat("player"))
+            if not inCombatNow and curAttempt < 6 and (DynamicPrep.pendingHealMacroUpdate or DynamicPrep.pendingDrinkMacroUpdate) then
+                local nextDelay = math.min(0.50 * (curAttempt + 1), 3.0)
+                DynamicPrep:ScheduleDeferredMacroRetry(nil, nextDelay, curAttempt + 1)
+            end
+            return
+        end
+        if DynamicPrep.pendingHealMacroUpdate then
+            DynamicPrep.pendingHealMacroUpdate = nil
+            DynamicPrep:UpdateHealMacro(false, false)
+        end
+        if DynamicPrep.pendingDrinkMacroUpdate then
+            DynamicPrep.pendingDrinkMacroUpdate = nil
+            DynamicPrep:UpdateDrinkMacro(false)
+        end
+    end)
+end
+
 function DynamicPrep:UpdateHealMacro(pickupToCursor, forceReset)
     if InCombatLockdown and InCombatLockdown() then
         self.pendingHealMacroUpdate = true
@@ -7429,7 +7534,7 @@ function DynamicPrep:UpdateHealMacro(pickupToCursor, forceReset)
                     C_Timer.After(waitSec, function()
                         DynamicPrep._nextHealCooldownWakeup = nil
                         if not (InCombatLockdown and InCombatLockdown()) then
-                            DynamicPrep:UpdateHealMacro(false, true)
+                            DynamicPrep:UpdateHealMacro(false, false)
                         else
                             DynamicPrep.pendingHealMacroUpdate = true
                         end
@@ -7458,18 +7563,24 @@ function DynamicPrep:UpdateHealMacro(pickupToCursor, forceReset)
         if idx and idx > 0 then
             if EditMacro then
                 local _, _, curBody = GetMacroInfo(idx)
-                if curBody ~= body or forceReset then
-                    if curBody == body and forceReset and #finalChain >= 2 then
-                        -- Force C++ /castsequence step index reset back to Item 1 out of combat
-                        pcall(EditMacro, idx, "DynamicHeal", "INV_Misc_QuestionMark", body .. " ")
+                -- Only call EditMacro when the macro body genuinely changed (never force
+                -- redundant double-EditMacro passes that fire tainted ACTIONBAR_SLOT_CHANGED).
+                if not _IsSecret(curBody) and curBody ~= body then
+                    if self:CanSafelyEditMacroNow() then
+                        pcall(EditMacro, idx, "DynamicHeal", "INV_Misc_QuestionMark", body)
+                    else
+                        self:ScheduleDeferredMacroRetry("HEAL", 0.75)
                     end
-                    pcall(EditMacro, idx, "DynamicHeal", "INV_Misc_QuestionMark", body)
                 end
             end
         elseif CreateMacro then
             local numGlobal = GetNumMacros and select(1, GetNumMacros()) or 0
             if numGlobal < 120 then
-                pcall(CreateMacro, "DynamicHeal", "INV_Misc_QuestionMark", body, nil)
+                if self:CanSafelyEditMacroNow() then
+                    pcall(CreateMacro, "DynamicHeal", "INV_Misc_QuestionMark", body, nil)
+                else
+                    self:ScheduleDeferredMacroRetry("HEAL", 0.75)
+                end
             end
         end
     end
@@ -7943,14 +8054,22 @@ function DynamicPrep:UpdateDrinkMacro(pickupToCursor)
         if idx and idx > 0 then
             if EditMacro then
                 local _, _, curBody = GetMacroInfo(idx)
-                if curBody ~= body then
-                    pcall(EditMacro, idx, "DynamicDrink", "INV_Misc_QuestionMark", body)
+                if not _IsSecret(curBody) and curBody ~= body then
+                    if self:CanSafelyEditMacroNow() then
+                        pcall(EditMacro, idx, "DynamicDrink", "INV_Misc_QuestionMark", body)
+                    else
+                        self:ScheduleDeferredMacroRetry("DRINK", 0.75)
+                    end
                 end
             end
         elseif CreateMacro then
             local numGlobal = GetNumMacros and select(1, GetNumMacros()) or 0
             if numGlobal < 120 then
-                pcall(CreateMacro, "DynamicDrink", "INV_Misc_QuestionMark", body, nil)
+                if self:CanSafelyEditMacroNow() then
+                    pcall(CreateMacro, "DynamicDrink", "INV_Misc_QuestionMark", body, nil)
+                else
+                    self:ScheduleDeferredMacroRetry("DRINK", 0.75)
+                end
             end
         end
     end
@@ -15909,10 +16028,10 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
         end
         DynamicPrep:ScanEquippedGearEnchantsAndGems()
         DynamicPrep:RefreshBar()
-        DynamicPrep.pendingHealMacroUpdate = nil
-        DynamicPrep:UpdateHealMacro(false, true)
-        DynamicPrep.pendingDrinkMacroUpdate = nil
-        DynamicPrep:UpdateDrinkMacro(false)
+        -- Defer post-combat macro sync off the PLAYER_REGEN_ENABLED tick so combat-secret
+        -- action bar cooldowns settle before any EditMacro -> ACTIONBAR_SLOT_CHANGED fires.
+        DynamicPrep:ScheduleDeferredMacroRetry("HEAL", 0.25)
+        DynamicPrep:ScheduleDeferredMacroRetry("DRINK", 0.25)
         DynamicPrep:RequestMageFoodCheck("PLAYER_REGEN_ENABLED", 0.3)
         DynamicPrep:RequestDurabilityCheck("PLAYER_REGEN_ENABLED", 0.4)
         if DynamicPrep:CanSafelyAutoRelease(false) then
@@ -15942,6 +16061,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
             DynamicPrep._lastCutsceneContext = "E" .. tostring(arg1)
         end
     elseif event == "ENCOUNTER_END" then
+        if DynamicPrep.pendingHealMacroUpdate or DynamicPrep.pendingDrinkMacroUpdate then
+            DynamicPrep:ScheduleDeferredMacroRetry(DynamicPrep.pendingHealMacroUpdate and "HEAL" or "DRINK", 0.35)
+        end
         local success = arg5
         if not _IsSecret(success) and success == 0 and DynamicPrep:CanSafelyAutoRelease(false) then
             local mode = (DynamicPrep.db and DynamicPrep.db.autoReleaseMode) or "WIPE_AND_CTRL"

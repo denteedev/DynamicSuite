@@ -10,7 +10,7 @@ local addonName = ...
 local ADDON_FOLDER = (type(addonName) == "string" and addonName ~= "") and addonName or "DynamicSuite"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.13.1"
+    local fb = fallback or "2.13.2"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -59,7 +59,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     end
     if addonFolder ~= "DynamicSuite" then
         if type(globalTbl) == "table" and globalTbl._loadedBySuite then
-            local suiteVer = globalTbl._loadedVersion or globalTbl.version or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.1"
+            local suiteVer = globalTbl._loadedVersion or globalTbl.version or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.2"
             if CompareSemVer(thisVersion, suiteVer) <= 0 then
                 return true
             end
@@ -91,7 +91,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     return false
 end
 
-local ADDON_VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.1")
+local ADDON_VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.2")
 if ShouldYieldToOtherInstall(ADDON_FOLDER, "DynamicFPS", ADDON_VERSION, _G.DynamicFPS) then
     return
 end
@@ -5194,7 +5194,7 @@ _G.DynamicSuite.modules["fps"] = moduleEntry
 _G.DynamicSuite.modules["DynamicFPS"] = moduleEntry
 
 DynamicFPS.CHANGELOG = {
-    version = ADDON_VERSION or "2.13.1",
+    version = ADDON_VERSION or "2.13.2",
     date = "09/12/2026",
     entries = {
         { type = "FIX",     text = "Release v2.13.0 - Zone Persistence Fix, 1-Click Apply to All & 12.1.7 Graphics Check (09/12/2026): Fixed a /reload and zone-in feedback bug where baseline CVar restoration overwrote saved zone profiles, replaced the silent 2-click Apply to All trap with 1-click apply plus green Applied confirmation and 1-step inline Undo, added summary hover tooltips to all 6 zone tabs, added the plain-English 12.1.7 Flicker & Graphics Check card in FPS Guard & Queue, standardised 3-stat Obsidian header telemetry, and eliminated phantom scrollbars." },

@@ -1,9 +1,17 @@
 # DynamicSuite Changelog
-*Author: Dentee-Frostmourne  |  Release: v2.13.1 (09/12/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
+*Author: Dentee-Frostmourne  |  Release: v2.13.2 (09/12/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
 
 ---
 
 ## [Unreleased]
+
+---
+
+## [2.13.2] - 09/12/2026
+
+### Retail 12.1.7 ActionBar, StanceBar & ZoneAbility Zero-Taint Hardening (09/12/2026)
+- **Fixed - Shared UIPanel, EditMode & UISpecialFrames Taint Chains (`DynamicSuite`, `DynamicBags`, `DynamicChat`, `DynamicTalent`):** Stopped `DesktopWindows` and `DynamicBags` from deleting or rewriting `_G.UIPanelWindows` entries, mutating Blizzard `UIPanelLayout-*` frame attributes, calling `HideUIPanel(GameMenuFrame)` (using direct `GameMenuFrame:Hide()` instead), attaching `SecureHandlerStateTemplate` / `RegisterStateDriver` escape children onto Blizzard panels, writing custom fields onto `ContainerFrame*`, or wiping and shifting Blizzard's built-in `_G.UISpecialFrames` slots; replaced `DynamicChat`'s direct `EditModeManagerFrame` (`UpdateBottomActionBarPositions`, `UpdateSystems`, etc.) and `UIParent_ManageFramePositions` hooks with Blizzard's official `EventRegistry` `"EditMode.Exit"` callback and raw `ClearAllPointsBase` / `SetPointBase` / `SetScaleBase` geometry helpers (including direct Shift-drag and reset paths); replaced `DynamicBags`'s global `CooldownFrame_Set` call with secret-guarded direct `SetCooldown` / `Clear`; and added `ZoneAbilityFrame`, `ExtraAbilityContainer`, `StanceBar`, `PetActionBar`, `MainActionBar`, and `OverrideActionBar` to `DesktopWindows`'s strict auto-discovery denylist -- keeping side-by-side Blizzard windows, saved chat geometry, and single-window-per-press `Esc` dismissal intact with zero taint propagation into `ZoneAbilityFrame`, `StanceBar`, or `ActionBarController`.
+- **Fixed - Secret Action-Bar Cooldown `EditMacro` Taint (`DynamicPrep`, `DynamicMarker`):** Added `CanSafelyEditMacroNow()` checks (guarding combat, active boss encounters, `C_Secrets.ShouldActionCooldownsBeSecret`, and secret `HasAction`, action cooldown, charge cooldown, and loss-of-control cooldown values across slots `1..180`), removed `DynamicPrep`'s redundant double-`EditMacro` reset on `PLAYER_REGEN_ENABLED`, skipped unchanged macro writes on `TRAIT_CONFIG_UPDATED` / spec refreshes, and added bounded deferred macro retries after combat and encounters so `ACTIONBAR_SLOT_CHANGED` never triggers `ActionButton*Cooldown:SetCooldown()` under tainted execution while pending macro updates still commit cleanly once safe.
 
 ---
 

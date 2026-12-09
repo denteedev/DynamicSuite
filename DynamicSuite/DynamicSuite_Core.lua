@@ -17,7 +17,7 @@ DynamicSuite._isHubLoaded = true
 local ADDON_TITLE = "|cFFCBD5E1DynamicSuite|r"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.13.1"
+    local fb = fallback or "2.13.2"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -45,7 +45,7 @@ local function CompareSemVer(vA, vB)
     return 0
 end
 
-local ADDON_VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.1")
+local ADDON_VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.2")
 addonTable.ADDON_VERSION = ADDON_VERSION
 addonTable.ResolveAddonVersion = ResolveAddonVersion
 addonTable.CompareSemVer = CompareSemVer
@@ -9578,6 +9578,19 @@ do
         MinimapCluster = true,
         ObjectiveTrackerFrame = true,
         StatusTrackingBarManager = true,
+        ZoneAbilityFrame = true,
+        ExtraAbilityContainer = true,
+        ExtraActionBarFrame = true,
+        StanceBar = true,
+        PetActionBar = true,
+        PossessActionBar = true,
+        OverrideActionBar = true,
+        MainMenuBar = true,
+        MainActionBar = true,
+        ActionBarController = true,
+        MicroMenu = true,
+        MicroMenuContainer = true,
+        BagsBar = true,
         OpenMailFrame = true,
         SendMailFrame = true,
         StaticPopup1 = true,
@@ -9649,6 +9662,8 @@ do
         escapeProtectedReShow         = {},
         escapeClosedCount             = 0,
         escapeClosedFrame             = nil,
+        escapeHandledInCurrentPass    = false,
+        escapeRestoredOlderPanel      = false,
         inShowUIPanelPostHook         = false,
         inCloseSpecialWindowsPostHook = false,
         inEscapeRestorePostHook       = false,
@@ -9684,16 +9699,6 @@ do
     DesktopWindows.SUPPORTED_ADDON_TRIGGER = SUPPORTED_ADDON_TRIGGER
     DesktopWindows.EXCLUDED_BLIZZ_FRAMES   = EXCLUDED_BLIZZ_FRAMES
 
-    function W.SafeRemoveTableKey(tbl, key)
-        if type(tbl) ~= "table" or key == nil then return end
-        if _G.TextureLoadingGroupMixin and type(_G.TextureLoadingGroupMixin.RemoveTexture) == "function" then
-            pcall(_G.TextureLoadingGroupMixin.RemoveTexture, { textures = tbl }, key)
-        end
-        if tbl[key] ~= nil then
-            tbl[key] = nil
-        end
-    end
-
     function W.GetRawFrameMethod(frame, methodName)
         if not frame then return nil end
         local mt = getmetatable(frame)
@@ -9720,7 +9725,8 @@ do
 
     function W.RawClearAndSetPoint(frame, point, relTo, relPoint, x, y)
         if not frame then return false end
-        local clearFn = W.GetRawFrameMethod(frame, "ClearAllPoints")
+        local clearFn = (type(frame.ClearAllPointsBase) == "function" and frame.ClearAllPointsBase)
+            or W.GetRawFrameMethod(frame, "ClearAllPoints")
         local setPtFn = (type(frame.SetPointBase) == "function" and frame.SetPointBase)
             or W.GetRawFrameMethod(frame, "SetPoint")
         if type(clearFn) ~= "function" or type(setPtFn) ~= "function" then
@@ -9734,7 +9740,8 @@ do
 
     function W.RawSetScale(frame, s)
         if not frame then return false end
-        local fn = W.GetRawFrameMethod(frame, "SetScale")
+        local fn = (type(frame.SetScaleBase) == "function" and frame.SetScaleBase)
+            or W.GetRawFrameMethod(frame, "SetScale")
         if type(fn) ~= "function" then return false end
         return pcall(fn, frame, s)
     end
@@ -10703,7 +10710,9 @@ do
         "^Narcissus", "^Plumber", "^WIM", "^Postal", "^Prat", "^Altoholic",
         "^RaiderIO", "^OmniCD", "^Cell", "^VuhDo", "^Grid2", "^HealBot",
         "^Bartender", "^Dominos",
-        "^ActionBar", "^MultiBar", "^MainMenuBar", "^CompactRaid", "^CompactParty",
+        "^ActionBar", "^MultiBar", "^MainMenuBar", "^MainActionBar", "^CompactRaid", "^CompactParty",
+        "^StanceBar", "^StanceButton", "^PetActionBar", "^PossessActionBar", "^OverrideActionBar",
+        "^ZoneAbility", "^ExtraAbility", "^ExtraAction", "^MicroMenu", "^MicroButton", "^BagsBar", "^StatusTracking",
         "^UnitFrame", "^PlayerFrame", "^TargetFrame", "^FocusFrame", "^Boss%d",
         "^ArenaEnemy", "^NamePlate", "^ChatFrame", "^GameTooltip", "^DropDownList",
         "^Menu", "^Cinematic", "^Movie", "^Barber", "^CharCustomize", "^EditMode",
@@ -10846,6 +10855,11 @@ do
         return true
     end
 
+    -- Keep Blizzard's _G.UIPanelWindows table and UIPanelLayout-* frame attributes
+    -- 100% untouched/untainted: deleting or writing them taints ShowUIPanel,
+    -- UpdateUIPanelPositions, UIParentManageFramePositions, EditModeManagerFrame,
+    -- StanceBar, and ZoneAbilityFrame in Retail 12.1.7. Side-by-side coexistence
+    -- and saved positioning run purely via post-hooks + RestoreCoexistingPanels.
     function W.SyncPanelLayoutDetachment(frame, frameName)
         if InCombat() or not frame or not frameName or EXCLUDED_BLIZZ_FRAMES[frameName] then return end
         if IsHandledBySuiteReplacement(frameName) then
@@ -10853,74 +10867,17 @@ do
             W.pendingSlotEviction[frameName] = nil
             return
         end
-        local orig = SnapshotOrigUIPanelInfo(frame, frameName)
+        SnapshotOrigUIPanelInfo(frame, frameName)
         local db = GetDesktopWindowsDB()
         local yielding = DesktopWindows:IsYielding() or DesktopWindows:IsMasterDisabled()
         local sideBySide = (not yielding) and (db and db.sideBySide ~= false)
 
         if W.KEEP_UIPANEL_LAYOUT[frameName] then
-            if frameName == "WorldMapFrame" and type(frame.SetAttribute) == "function" then
-                local curDef = frame.GetAttribute and frame:GetAttribute("UIPanelLayout-defined")
-                local curMaxPt = frame.GetAttribute and frame:GetAttribute("UIPanelLayout-maximizePoint")
-                if not curDef then
-                    pcall(frame.SetAttribute, frame, "UIPanelLayout-defined", "1")
-                end
-                if not curMaxPt then
-                    pcall(frame.SetAttribute, frame, "UIPanelLayout-maximizePoint", "TOP")
-                end
-            end
             return
         end
 
         if sideBySide then
-            local st = GetFrameState(frame)
-            local function ClearDetachedLayoutAttributes(target)
-                if type(_G.UIPanelWindows) == "table" and _G.UIPanelWindows[frameName] ~= nil then
-                    W.SafeRemoveTableKey(_G.UIPanelWindows, frameName)
-                end
-                if type(target.SetAttribute) == "function" then
-                    for _, attrKey in ipairs({
-                        "UIPanelLayout-defined",
-                        "UIPanelLayout-enabled",
-                        "UIPanelLayout-area",
-                        "UIPanelLayout-pushable",
-                        "UIPanelLayout-whileDead",
-                        "UIPanelLayout-checkFit",
-                    }) do
-                        if target.GetAttribute == nil or target:GetAttribute(attrKey) ~= nil then
-                            pcall(target.SetAttribute, target, attrKey, nil)
-                        end
-                    end
-                end
-            end
-
-            ClearDetachedLayoutAttributes(frame)
-            local inSlot = false
-            if type(_G.GetUIPanel) == "function" then
-                for _, slotName in ipairs({ "left", "center", "right", "doublewide", "fullscreen" }) do
-                    local okG, slotFrame = pcall(_G.GetUIPanel, slotName)
-                    if okG and slotFrame == frame then
-                        inSlot = true
-                        break
-                    end
-                end
-            end
-            if inSlot then
-                local isShownNow = (frame.IsShown and frame:IsShown()) and true or false
-                if isShownNow then
-                    -- Never HideUIPanel an already-visible frame (it runs OnHide and releases Blizzard pools);
-                    -- mark it for slot cleanup once the user hides it naturally.
-                    W.pendingSlotEviction[frameName] = true
-                elseif type(_G.HideUIPanel) == "function" and not IsShowUIPanelOnStack() and not W.inShowUIPanelPostHook then
-                    if st then st.detachingFromUIPanel = true end
-                    pcall(_G.HideUIPanel, frame)
-                    ClearDetachedLayoutAttributes(frame)
-                    if st then st.detachingFromUIPanel = false end
-                    W.pendingSlotEviction[frameName] = nil
-                end
-            else
-                W.pendingSlotEviction[frameName] = nil
-            end
+            W.pendingSlotEviction[frameName] = nil
             W.detachedPanels[frameName] = true
             if type(frame.GetPoint) == "function" then
                 local okPt, p = pcall(frame.GetPoint, frame, 1)
@@ -10938,17 +10895,6 @@ do
             if W.detachedPanels[frameName] then
                 W.detachedPanels[frameName] = nil
                 W.pendingSlotEviction[frameName] = nil
-                if orig and orig.uipWindowEntry and type(_G.UIPanelWindows) == "table" then
-                    _G.UIPanelWindows[frameName] = orig.uipWindowEntry
-                end
-                if orig and type(frame.SetAttribute) == "function" then
-                    pcall(frame.SetAttribute, frame, "UIPanelLayout-defined", orig.defined)
-                    pcall(frame.SetAttribute, frame, "UIPanelLayout-enabled", orig.enabled)
-                    pcall(frame.SetAttribute, frame, "UIPanelLayout-area", orig.area)
-                    pcall(frame.SetAttribute, frame, "UIPanelLayout-pushable", orig.pushable)
-                    pcall(frame.SetAttribute, frame, "UIPanelLayout-whileDead", orig.rawWhileDead)
-                    pcall(frame.SetAttribute, frame, "UIPanelLayout-checkFit", orig.checkFit)
-                end
             end
         end
     end
@@ -10958,36 +10904,17 @@ do
         return (rf and rf.IsShown and rf:IsShown()) and true or false
     end
 
+    -- Never wipe, compact, or shift Blizzard's existing slots in _G.UISpecialFrames:
+    -- rewriting indices 1..N taints every Blizzard entry (and cascades into
+    -- CloseSpecialWindows -> CloseWindows -> UpdateUIPanelPositions -> EditMode).
+    -- Blizzard UIPanelWindows panels already dismiss natively via Blizzard's
+    -- untainted CloseWindows() + DesktopWindows's post-hooks.
     function W.CompactUISpecialFrames()
-        local t = _G.UISpecialFrames
-        if type(t) ~= "table" then return end
-        local keys = {}
-        for k, v in pairs(t) do
-            if type(k) == "number" and k >= 1 and math.floor(k) == k then
-                keys[#keys + 1] = k
-            end
-        end
-        table.sort(keys)
-        local clean = {}
-        local seen = {}
-        for _, k in ipairs(keys) do
-            local name = t[k]
-            if not W.SafeIsSecretVal(name) and type(name) == "string" and name ~= "" and not seen[name] then
-                seen[name] = true
-                clean[#clean + 1] = name
-            end
-        end
-        for _, k in ipairs(keys) do
-            t[k] = nil
-        end
-        for i = 1, #clean do
-            t[i] = clean[i]
-        end
+        return
     end
 
     function W.IsInUISpecialFrames(frameName)
         if type(_G.UISpecialFrames) ~= "table" or not frameName then return false, nil end
-        W.CompactUISpecialFrames()
         for i = 1, #_G.UISpecialFrames do
             if _G.UISpecialFrames[i] == frameName then
                 return true, i
@@ -10998,17 +10925,23 @@ do
 
     function W.AddToUISpecialFrames(frameName)
         if type(_G.UISpecialFrames) ~= "table" or not frameName or EXCLUDED_BLIZZ_FRAMES[frameName] then return end
+        if SUPPORTED_BY_NAME[frameName] then return end
         if not W.IsInUISpecialFrames(frameName) then
             table.insert(_G.UISpecialFrames, frameName)
         end
     end
 
     function W.RemoveFromUISpecialFrames(frameName)
-        if type(_G.UISpecialFrames) ~= "table" or not frameName then return end
-        W.CompactUISpecialFrames()
-        for i = #_G.UISpecialFrames, 1, -1 do
-            if _G.UISpecialFrames[i] == frameName then
-                table.remove(_G.UISpecialFrames, i)
+        if type(_G.UISpecialFrames) ~= "table" or not frameName or SUPPORTED_BY_NAME[frameName] then return end
+        local t = _G.UISpecialFrames
+        for i = #t, 1, -1 do
+            if t[i] == frameName then
+                if i == #t then
+                    t[i] = nil
+                else
+                    -- Clear only this DynamicSuite-owned slot without shifting higher Blizzard entries.
+                    t[i] = ""
+                end
             end
         end
     end
@@ -11299,45 +11232,10 @@ do
         return bestName
     end
 
+    -- Keep _G.UISpecialFrames untouched for Blizzard UIPanelWindows panels:
+    -- Blizzard's untainted CloseWindows() + DesktopWindows's post-hooks handle Esc cleanly.
     function W.SyncAllUISpecialFrames(forCombat)
-        if type(_G.UISpecialFrames) ~= "table" or InCombat() then return end
-        W.CompactUISpecialFrames()
-        for _, spec in ipairs(SUPPORTED_BLIZZ_FRAMES) do
-            if not (spec.name == "WorldMapFrame" and IsWorldMapMaximized(_G.WorldMapFrame, "WorldMapFrame")) then
-                W.RemoveFromUISpecialFrames(spec.name)
-            end
-        end
-        if DesktopWindows:IsYielding() then
-            return
-        end
-        -- When any DynamicBags or DynamicDialogue modal window is shown, keep Blizzard desktop frames out of
-        -- UISpecialFrames so ESC closes modals before Blizzard panels one at a time.
-        if forCombat ~= true and (IsDynamicBagsModalBlockingEscape() or IsDynamicDialogueModalBlockingEscape()) then
-            return
-        end
-        local db = GetDesktopWindowsDB()
-        if forCombat == true then
-            local topUnprot = W.GetTopMostShownWindowName(true)
-            if topUnprot then
-                W.AddToUISpecialFrames(topUnprot)
-            end
-            return
-        end
-        if db and db.sideBySide ~= false then
-            local topName = W.GetTopMostShownWindowName(false)
-            if topName then
-                W.AddToUISpecialFrames(topName)
-            end
-        else
-            for _, spec in ipairs(SUPPORTED_BLIZZ_FRAMES) do
-                if W.detachedPanels[spec.name] and not IsHandledBySuiteReplacement(spec.name) then
-                    local bf = _G[spec.name]
-                    if bf and bf.IsShown and bf:IsShown() and not IsWorldMapMaximized(bf, spec.name) then
-                        W.AddToUISpecialFrames(spec.name)
-                    end
-                end
-            end
-        end
+        return
     end
     DesktopWindows.CompactUISpecialFrames = W.CompactUISpecialFrames
     DesktopWindows.SyncAllUISpecialFrames = W.SyncAllUISpecialFrames
@@ -11402,90 +11300,19 @@ do
 
     W.combatEscList = W.combatEscList or {}
 
+    -- Because Blizzard panels stay untainted in _G.UIPanelWindows, Blizzard's native
+    -- CloseWindows() closes them in combat without attaching SecureHandlerStateTemplate
+    -- / RegisterStateDriver child frames onto Blizzard panels.
     function W.RebuildCombatEscapeRing()
-        if InCombat() then return end
-        local list = W.combatEscList
-        local n = #list
-        for i = 1, n do
-            local b = list[i]
-            local nxt = list[(i % n) + 1]
-            if b and type(b.SetFrameRef) == "function" then
-                pcall(b.SetFrameRef, b, "ringNext", (nxt ~= b) and nxt or nil)
-            end
-        end
+        return
     end
 
     function W.EnsureCombatEscapeButton(frame, frameName)
-        if InCombat() or not frame or not frameName then return nil end
-        if W.combatEscHandlers[frame] then return W.combatEscHandlers[frame] end
-        W.combatEscCounter = W.combatEscCounter + 1
-        local btnName = "DynamicSuiteDesktopEscBtn" .. tostring(W.combatEscCounter)
-        local ok, btn = pcall(CreateFrame, "Button", btnName, frame, "SecureHandlerShowHideTemplate,SecureHandlerClickTemplate,SecureHandlerStateTemplate")
-        if not ok or not btn then return nil end
-        W.combatEscHandlers[frame] = btn
-        table.insert(W.combatEscList, btn)
-        if type(btn.SetSize) == "function" then btn:SetSize(1, 1) end
-        if type(btn.SetPoint) == "function" then btn:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0) end
-        if type(btn.EnableMouse) == "function" then btn:EnableMouse(false) end
-        if type(btn.SetFrameRef) == "function" then
-            pcall(btn.SetFrameRef, btn, "panel", frame)
-        end
-        if type(btn.SetAttribute) == "function" then
-            pcall(btn.SetAttribute, btn, "dsCombatEscReady", false)
-            pcall(btn.SetAttribute, btn, "_onclick", [[
-                self:ClearBindings()
-                local p = self:GetFrameRef("panel")
-                if p and p:IsShown() then
-                    p:Hide()
-                end
-            ]])
-            pcall(btn.SetAttribute, btn, "_onstate-combat", [[
-                if newstate == 1 then
-                    if self:GetAttribute("dsCombatEscReady") and self:IsVisible() then
-                        self:SetBindingClick(true, "ESCAPE", self)
-                    end
-                else
-                    self:ClearBindings()
-                end
-            ]])
-            pcall(btn.SetAttribute, btn, "_onshow", [[
-                if PlayerInCombat() and self:GetAttribute("dsCombatEscReady") then
-                    self:SetBindingClick(true, "ESCAPE", self)
-                end
-            ]])
-            pcall(btn.SetAttribute, btn, "_onhide", [[
-                self:ClearBindings()
-                if PlayerInCombat() then
-                    local nxt = self:GetFrameRef("ringNext")
-                    local guard = 0
-                    while nxt and nxt ~= self and guard < 48 do
-                        guard = guard + 1
-                        if nxt:GetAttribute("dsCombatEscReady") and nxt:IsVisible() then
-                            nxt:SetBindingClick(true, "ESCAPE", nxt)
-                            break
-                        end
-                        nxt = nxt:GetFrameRef("ringNext")
-                    end
-                end
-            ]])
-        end
-        if type(_G.RegisterStateDriver) == "function" then
-            pcall(_G.RegisterStateDriver, btn, "combat", "[combat] 1; 0")
-        end
-        W.RebuildCombatEscapeRing()
-        return btn
+        return nil
     end
 
     function W.SyncCombatEscapeHandlers(enteringCombat)
-        if InCombat() then return end
-        for _, btn in pairs(W.combatEscHandlers) do
-            if type(_G.ClearOverrideBindings) == "function" then
-                pcall(_G.ClearOverrideBindings, btn)
-            end
-        end
-        if enteringCombat ~= true then
-            W.RebuildCombatEscapeRing()
-        end
+        return
     end
 
     local function RestorePlayerSpellsFrameState(psf)
@@ -12866,6 +12693,7 @@ do
                         if W.escapeClosedCount == 0 and not W.HasNewerShownPanel(frameName) then
                             W.escapeClosedCount = 1
                             W.escapeClosedFrame = frameName
+                            W.escapeHandledInCurrentPass = true
                             W.lastExplicitCloseAt[frameName] = now
                             W.openPanelsSnapshot[frameName] = nil
                             W.lastAutoHiddenAt[frameName] = nil
@@ -12874,6 +12702,7 @@ do
                             end
                         elseif not IsNonRestorablePanel(frameName) then
                             W.escapeProtectedReShow[frameName] = hiddenFrame
+                            W.escapeRestoredOlderPanel = true
                             W.openPanelsSnapshot[frameName] = true
                             return
                         end
@@ -12899,14 +12728,8 @@ do
                 W.sessionPositions[frameName] = nil
                 local hadSession = (W.sessionScales[frameName] ~= nil)
                 W.sessionScales[frameName] = nil
-        if InCombat() then return end
-                if W.pendingSlotEviction[frameName] and not (hiddenFrame.IsShown and hiddenFrame:IsShown())
-                    and type(_G.HideUIPanel) == "function" then
-                    W.pendingSlotEviction[frameName] = nil
-                    if fState then fState.detachingFromUIPanel = true end
-                    pcall(_G.HideUIPanel, hiddenFrame)
-                    if fState then fState.detachingFromUIPanel = false end
-                end
+                if InCombat() then return end
+                W.pendingSlotEviction[frameName] = nil
                 if hadSession and not DesktopWindows:IsYielding() then
                     local savedOrOrig = (db and db.scales and db.scales[frameName])
                         or GetDefaultFrameScale(frameName, hiddenFrame)
@@ -13295,16 +13118,30 @@ do
             end)
         end
 
-        local function FlushEscapeProtectedWindows()
+        local function ScheduleEscapePassFlagReset()
+            if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+                _G.C_Timer.After(0, function()
+                    W.escapeHandledInCurrentPass = false
+                    W.escapeRestoredOlderPanel = false
+                end)
+            end
+        end
+
+        local function FlushEscapeProtectedWindows(sourceTag)
             if InCombat() or DesktopWindows:IsYielding() then
                 W.escapeClosedCount = 0
                 W.escapeClosedFrame = nil
+                W.escapeHandledInCurrentPass = false
+                W.escapeRestoredOlderPanel = false
                 for k in pairs(W.escapeProtectedReShow) do W.escapeProtectedReShow[k] = nil end
                 return
             end
             W.inEscapeRestorePostHook = true
             W.inCloseSpecialWindowsPostHook = true
-            if W.escapeClosedCount == 0 then
+            if W.escapeClosedCount > 0 then
+                W.escapeHandledInCurrentPass = true
+                ScheduleEscapePassFlagReset()
+            elseif W.escapeClosedCount == 0 then
                 local newestName, newestFrame, newestSeq = nil, nil, -1
                 for fName, fObj in pairs(W.escapeProtectedReShow) do
                     local seq = W.lastShownAt[fName] or 0
@@ -13312,6 +13149,25 @@ do
                         newestSeq = seq
                         newestName = fName
                         newestFrame = fObj
+                    end
+                end
+                if not newestName and not W.escapeHandledInCurrentPass then
+                    local db = GetDesktopWindowsDB()
+                    local bagsHandledEsc = (_G.DynamicBags and _G.DynamicBags._escClosedBagOnThisToggle == true) and true or false
+                    local gameMenuShownNow = (_G.GameMenuFrame and _G.GameMenuFrame.IsShown and _G.GameMenuFrame:IsShown()) and true or false
+                    local shouldCloseTopCoexisting =
+                        (W.escapeRestoredOlderPanel == true and (sourceTag == "CloseWindows" or sourceTag == "ToggleGameMenu"))
+                        or (sourceTag == "ToggleGameMenu" and gameMenuShownNow)
+                    if db and db.sideBySide ~= false
+                        and shouldCloseTopCoexisting
+                        and not bagsHandledEsc
+                        and not IsDynamicBagsModalBlockingEscape()
+                        and not IsDynamicDialogueModalBlockingEscape() then
+                        local topName = W.GetTopMostShownWindowName(false)
+                        if topName and _G[topName] then
+                            newestName = topName
+                            newestFrame = _G[topName]
+                        end
                     end
                 end
                 if newestName and newestFrame then
@@ -13328,6 +13184,16 @@ do
                     W.explicitCloseFrame = newestName
                     if newestFrame.Hide then pcall(newestFrame.Hide, newestFrame) end
                     W.explicitCloseFrame = prevEx
+                    W.escapeHandledInCurrentPass = true
+                    W.escapeRestoredOlderPanel = false
+                    ScheduleEscapePassFlagReset()
+                    if sourceTag == "ToggleGameMenu"
+                        and _G.GameMenuFrame and _G.GameMenuFrame.IsShown and _G.GameMenuFrame:IsShown()
+                        and _G.GameMenuFrame.Hide then
+                        -- Hide GameMenuFrame directly instead of calling HideUIPanel(GameMenuFrame),
+                        -- which would trigger UIParent:SetAttribute("panel-hide") -> UpdateUIPanelPositions tainted.
+                        pcall(_G.GameMenuFrame.Hide, _G.GameMenuFrame)
+                    end
                 end
             end
             W.escapeClosedCount = 0
@@ -13351,6 +13217,10 @@ do
             GuardEmptyItemSocketingFrame()
             W.PruneZOrderStack()
             W.SyncAllUISpecialFrames()
+            if sourceTag == "ToggleGameMenu" or sourceTag == "CloseAllWindows" then
+                W.escapeHandledInCurrentPass = false
+                W.escapeRestoredOlderPanel = false
+            end
             W.inCloseSpecialWindowsPostHook = false
             W.inEscapeRestorePostHook = false
         end
@@ -13392,6 +13262,9 @@ do
                     if not IsNonRestorablePanel(fName) and noAutoClose and (W.escapeProtectedReShow[fName] ~= nil or W.escapeClosedCount >= 1 or W.HasNewerShownPanel(fName)) then
                         W.openPanelsSnapshot[fName] = true
                         W.escapeProtectedReShow[fName] = nil
+                        if W.escapeClosedCount == 0 and W.HasNewerShownPanel(fName) then
+                            W.escapeRestoredOlderPanel = true
+                        end
                         W.RemoveFromUISpecialFrames(fName)
                         W.inEscapeRestorePostHook = true
                         if not (frame.IsShown and frame:IsShown()) then
@@ -13411,6 +13284,7 @@ do
                     if noAutoClose and (W.escapeClosedCount == 0 and not W.HasNewerShownPanel(fName)) then
                         W.escapeClosedCount = 1
                         W.escapeClosedFrame = fName
+                        W.escapeHandledInCurrentPass = true
                         W.lastExplicitCloseAt[fName] = now
                         for _, spec in ipairs(SUPPORTED_BLIZZ_FRAMES) do
                             W.RemoveFromUISpecialFrames(spec.name)
@@ -13447,22 +13321,22 @@ do
 
         if not W.closeSpecialHooked and type(_G.CloseSpecialWindows) == "function" then
             W.closeSpecialHooked = true
-            _G.hooksecurefunc("CloseSpecialWindows", FlushEscapeProtectedWindows)
+            _G.hooksecurefunc("CloseSpecialWindows", function() FlushEscapeProtectedWindows("CloseSpecialWindows") end)
         end
 
         if not W.closeWindowsHooked and type(_G.CloseWindows) == "function" then
             W.closeWindowsHooked = true
-            _G.hooksecurefunc("CloseWindows", FlushEscapeProtectedWindows)
+            _G.hooksecurefunc("CloseWindows", function() FlushEscapeProtectedWindows("CloseWindows") end)
         end
 
         if not W.closeAllHooked and type(_G.CloseAllWindows) == "function" then
             W.closeAllHooked = true
-            _G.hooksecurefunc("CloseAllWindows", FlushEscapeProtectedWindows)
+            _G.hooksecurefunc("CloseAllWindows", function() FlushEscapeProtectedWindows("CloseAllWindows") end)
         end
 
         if not W.toggleGameMenuHooked and type(_G.ToggleGameMenu) == "function" then
             W.toggleGameMenuHooked = true
-            _G.hooksecurefunc("ToggleGameMenu", FlushEscapeProtectedWindows)
+            _G.hooksecurefunc("ToggleGameMenu", function() FlushEscapeProtectedWindows("ToggleGameMenu") end)
         end
 
         local function HandlePostToggle(targetName)
@@ -13608,8 +13482,8 @@ do
                 W.inUpdateUIPanelPostHook = true
                 pcall(function()
                     if db.sideBySide ~= false then
-                        for frameName in pairs(W.KEEP_UIPANEL_LAYOUT) do
-                            RestorePanelAfterUIPanelLayout(_G[frameName], frameName, db, true)
+                        for _, spec in ipairs(SUPPORTED_BLIZZ_FRAMES) do
+                            RestorePanelAfterUIPanelLayout(_G[spec.name], spec.name, db, W.KEEP_UIPANEL_LAYOUT[spec.name] == true)
                         end
                     else
                         for _, spec in ipairs(SUPPORTED_BLIZZ_FRAMES) do
@@ -15551,7 +15425,7 @@ do
         local payload = {
             v = SCHEMA_VERSION,
             app = "DynamicSuite",
-            ver = tostring(ADDON_VERSION or "2.13.1"),
+            ver = tostring(ADDON_VERSION or "2.13.2"),
             date = exportDate,
             opts = {
                 hud = includeHud,
@@ -15844,7 +15718,7 @@ do
                     id = "legacy_" .. tostring(legacy.timestamp or 0) .. "_" .. tostring(backupSeqCounter),
                     timestamp = tonumber(legacy.timestamp) or 0,
                     date = dStr,
-                    version = tostring(legacy.version or ADDON_VERSION or "2.13.1"),
+                    version = tostring(legacy.version or ADDON_VERSION or "2.13.2"),
                     reason = "Pre-Import",
                     mode = tostring(legacy.mode or "REPLACE"),
                     moduleKeys = keys,
@@ -15896,7 +15770,7 @@ do
             id = tostring(ts) .. "_" .. tostring(backupSeqCounter),
             timestamp = ts,
             date = FormatBackupTimestamp(),
-            version = tostring(opts.version or ADDON_VERSION or "2.13.1"),
+            version = tostring(opts.version or ADDON_VERSION or "2.13.2"),
             reason = tostring(reason or "Manual"),
             mode = opts.mode and tostring(opts.mode) or nil,
             moduleKeys = DeepCopyClean(capturedOrder),
@@ -15926,7 +15800,7 @@ do
                     id = tostring(bk.id or idx),
                     date = tostring(bk.date or "Unknown"),
                     timestamp = tonumber(bk.timestamp) or 0,
-                    version = tostring(bk.version or ADDON_VERSION or "2.13.1"),
+                    version = tostring(bk.version or ADDON_VERSION or "2.13.2"),
                     reason = tostring(bk.reason or "Manual"),
                     mode = tostring(bk.mode or "REPLACE"),
                     moduleCount = #keys,
@@ -16015,7 +15889,7 @@ do
     function ProfileCodec.CheckVersionUpgradeBackup(currentVersionOverride)
         local root = GetBackupStorageRoot()
         MigrateLegacyBackup(root)
-        local curVer = tostring(currentVersionOverride or ADDON_VERSION or "2.13.1")
+        local curVer = tostring(currentVersionOverride or ADDON_VERSION or "2.13.2")
         local curMM = GetMajorMinor(curVer)
         if not curMM then return false, "invalid_version" end
 

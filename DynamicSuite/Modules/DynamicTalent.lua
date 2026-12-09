@@ -1,5 +1,5 @@
 -- ============================================================================
--- DynamicTalent v2.13.1 (/dt, /dynamictalent)
+-- DynamicTalent v2.13.2 (/dt, /dynamictalent)
 -- Talent Loadouts, Zone/Boss/M+/PvP Binds & Swap Alerts
 -- World of Warcraft Retail (12.1.5 / 12.1.7, Interface 120105, 120107)
 -- Pure ASCII Only (NonASCII: 0, HasBOM: False) | Zero-Taint Midnight Engine
@@ -9,7 +9,7 @@ local addonName = ...
 local ADDON_FOLDER = (type(addonName) == "string" and addonName ~= "") and addonName or "DynamicSuite"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.13.1"
+    local fb = fallback or "2.13.2"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -80,7 +80,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     end
     if addonFolder ~= "DynamicSuite" then
         if type(globalTbl) == "table" and globalTbl._loadedBySuite then
-            local suiteVer = globalTbl._loadedVersion or globalTbl.VERSION or globalTbl.version or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.1"
+            local suiteVer = globalTbl._loadedVersion or globalTbl.VERSION or globalTbl.version or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.2"
             if CompareSemVer(thisVersion, suiteVer) <= 0 then
                 return true
             end
@@ -112,7 +112,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     return false
 end
 
-local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.1")
+local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.2")
 if ShouldYieldToOtherInstall(ADDON_FOLDER, "DynamicTalent", VERSION, _G.DynamicTalent) then
     return
 end
@@ -5282,14 +5282,30 @@ function DynamicTalent:RefreshTalentDock()
     end
     local function SetDockInSpecialFrames(enable)
         if type(_G.UISpecialFrames) ~= "table" then return end
-        local idxFound = nil
-        for i, n in ipairs(_G.UISpecialFrames) do
-            if n == "DynamicTalentLoadoutsDock" then idxFound = i; break end
+        local t = _G.UISpecialFrames
+        local idxFound, emptyIdx = nil, nil
+        for i = 1, #t do
+            local n = t[i]
+            if n == "DynamicTalentLoadoutsDock" then
+                idxFound = i
+                break
+            elseif n == "" and not emptyIdx then
+                emptyIdx = i
+            end
         end
         if enable and not idxFound then
-            table.insert(_G.UISpecialFrames, "DynamicTalentLoadoutsDock")
+            if emptyIdx then
+                t[emptyIdx] = "DynamicTalentLoadoutsDock"
+            else
+                table.insert(t, "DynamicTalentLoadoutsDock")
+            end
         elseif (not enable) and idxFound then
-            table.remove(_G.UISpecialFrames, idxFound)
+            if idxFound == #t then
+                t[idxFound] = nil
+            else
+                -- Clear only this addon slot without shifting higher Blizzard UISpecialFrames entries.
+                t[idxFound] = ""
+            end
         end
     end
 
@@ -15948,11 +15964,11 @@ DynamicTalent.CHANGELOG = {
         version = VERSION,
         date = "09/12/2026",
         entries = {
+            { type = "FIX",   text = "Release v2.13.2 - UISpecialFrames Zero-Taint Hardening (09/12/2026): Updated the Talent Loadouts dock's UISpecialFrames cleanup to clear only its own slot without shifting higher Blizzard UISpecialFrames entries, preventing CloseSpecialWindows taint." },
             { type = "NEW",   text = "Release v2.13.0 - Unified Edit & Binds Dock, Headless Build Capture & Apex Talent Fixes (09/12/2026): Unified Loadouts and Edit & Binds into a single left-side dock (220px <-> 352px) with headless active-build capture (plus + auto-capture and floating vs docked labels), Obsidian searchable Build and multi-select Target checkbox dropdowns, + New and inline 2-click Delete, compact ? Quick Guide button, Midnight Apex & Hero Talent apply fixes, and upgraded 3-stat Obsidian header telemetry." },
             { type = "UI",    text = "Edit & Binds Multi-Select Target Dropdown, Scannable Bind List & Build Flow (08/12/2026): Replaced the click-to-cycle target bar and + Assign Bind button with an Obsidian Core multi-select checkbox dropdown (Select All, Clear, instant auto-save without closing, Raid partial N/H/M indicators, muted reassignment tags, and fixed Zone keys), added compact [N/H/M] Raid tags and cleaner This Build vs All Spec Binds rows, and added + New (Save New Build) and inline two-click Delete confirmation." },
             { type = "UI",    text = "Edit & Binds Build Selector Dropdown & Prep Bar Tooltip Clarity (08/12/2026): Replaced the click-to-cycle build bar in the Edit & Binds dock pane with a proper Obsidian Core dropdown list matching your Loadouts tab group order, [Group-Hero] Name badges, bind summary tags, Live Suite Accent highlights, downward chevron indicator, and automatic search box when a specialisation has more than 10 builds; also clarified the Top Info Bar talent Right-Click tooltip." },
             { type = "PERF",  text = "Mouseover Boss Check Speed-Up (28/11/2026): Moving the mouse over enemies, nameplates or other players now stops straight away when you are in combat, resting, hovering a player, have no boss binds saved, or no bind applies to the zone, before any name, ID or Encounter Journal lookups run. Boss-name matching is also remembered, so repeat hovers in a raid never rescan the boss list." },
-            { type = "PERF",  text = "Mouseover & Target Fast-Exit Hardening (27/11/2026): Restricted Encounter Journal boss enrichment strictly to explicit Talent Manager opens or Blizzard_EncounterJournal loads (never on passive mouseover, nameplate, or soft-enemy events), and added instant non-raid and resting-zone fast-exits to UPDATE_MOUSEOVER_UNIT and PLAYER_TARGET_CHANGED." },
         },
     },
 }

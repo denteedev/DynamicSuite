@@ -8,7 +8,7 @@ local addonName = ...
 local ADDON_FOLDER = (type(addonName) == "string" and addonName ~= "") and addonName or "DynamicSuite"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.13.1"
+    local fb = fallback or "2.13.2"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -57,7 +57,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     end
     if addonFolder ~= "DynamicSuite" then
         if type(globalTbl) == "table" and globalTbl._loadedBySuite then
-            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.1"
+            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.2"
             if CompareSemVer(thisVersion, suiteVer) <= 0 then
                 return true
             end
@@ -89,7 +89,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     return false
 end
 
-local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.1")
+local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.2")
 if ShouldYieldToOtherInstall(ADDON_FOLDER, "DynamicChat", VERSION, _G.DynamicChat) then
     return
 end
@@ -4264,8 +4264,7 @@ function DynamicChat:BeginDirectChatDrag()
         st.lastOuterX = cx
         st.lastOuterY = cy
         pcall(function()
-            cf1:ClearAllPoints()
-            cf1:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", leftExt + cx, bottomExt + cy)
+            DC_NS.RawClearAndSetChatPoint(cf1, "BOTTOMLEFT", UIParent, "BOTTOMLEFT", leftExt + cx, bottomExt + cy)
         end)
     end)
     return true
@@ -7793,8 +7792,7 @@ function DynamicChat:ApplySleekChatSkin()
                                 if _G.ChatFrame1EditBox.SetClampedToScreen then _G.ChatFrame1EditBox:SetClampedToScreen(false) end
                             end
                             cf:SetSize(cfW, cfH)
-                            cf:ClearAllPoints()
-                            cf:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", (-leftPad) + outerX, (-botPad) + outerY)
+                            DC_NS.RawClearAndSetChatPoint(cf, "BOTTOMLEFT", UIParent, "BOTTOMLEFT", (-leftPad) + outerX, (-botPad) + outerY)
                         end)
                         self._applyingChatPos = false
                     end
@@ -8630,6 +8628,32 @@ local function RefreshChatFrameTextLayout()
     -- which mutates ScrollingMessageFrameMixin state on ChatFrame1.
 end
 
+-- Bypass EditModeSystemMixin:ClearAllPoints / SetPoint / SetScale Lua wrappers on ChatFrame1
+-- so repositioning or scaling never writes tainted state into EditModeManagerFrame.
+function DC_NS.RawClearAndSetChatPoint(cf, pt, relTo, relPt, x, y)
+    if not cf then return end
+    local mt = getmetatable(cf)
+    local idx = (type(mt) == "table") and mt.__index or nil
+    local clearFn = (type(cf.ClearAllPointsBase) == "function" and cf.ClearAllPointsBase)
+        or (type(idx) == "table" and type(idx.ClearAllPoints) == "function" and idx.ClearAllPoints)
+        or cf.ClearAllPoints
+    local setPtFn = (type(cf.SetPointBase) == "function" and cf.SetPointBase)
+        or (type(idx) == "table" and type(idx.SetPoint) == "function" and idx.SetPoint)
+        or cf.SetPoint
+    if type(clearFn) == "function" then clearFn(cf) end
+    if type(setPtFn) == "function" then setPtFn(cf, pt, relTo, relPt, x, y) end
+end
+
+function DC_NS.RawSetChatScale(cf, sc)
+    if not cf or type(sc) ~= "number" or sc <= 0 then return end
+    local mt = getmetatable(cf)
+    local idx = (type(mt) == "table") and mt.__index or nil
+    local scaleFn = (type(cf.SetScaleBase) == "function" and cf.SetScaleBase)
+        or (type(idx) == "table" and type(idx.SetScale) == "function" and idx.SetScale)
+        or cf.SetScale
+    if type(scaleFn) == "function" then scaleFn(cf, sc) end
+end
+
 local chatPosReassertPending = false
 local function ScheduleChatPosReassert()
     if chatPosReassertPending then return end
@@ -8676,15 +8700,11 @@ function DynamicChat:ApplySavedChatFramePosition()
             if type(db.chatFramePos) == "table" then
                 if InCombatLockdown and InCombatLockdown() then
                     DynamicChat._pendingChatPosAfterCombat = true
-                elseif cf then
-                    pcall(function()
-                        if cf.SetClampRectInsets then cf:SetClampRectInsets(0, 0, 0, 0) end
-                        if cf.SetClampedToScreen then cf:SetClampedToScreen(false) end
-                        cf:SetUserPlaced(true)
-                    end)
-                    DynamicChat:ApplySavedChatFramePosition()
+                else
+                    -- Always defer chat geometry re-application out of Blizzard's synchronous
+                    -- EditMode / FCF layout stack so execution taint never bleeds into EditMode.
+                    ScheduleChatPosReassert()
                 end
-                ScheduleChatPosReassert()
             end
         end
         if _G.EditModeChatFrameSystemMixin and type(_G.EditModeChatFrameSystemMixin.ApplySystemAnchor) == "function" then
@@ -8724,47 +8744,16 @@ function DynamicChat:ApplySavedChatFramePosition()
         if type(_G.FloatingChatFrame_UpdateBackgroundAnchors) == "function" then
             hooksecurefunc("FloatingChatFrame_UpdateBackgroundAnchors", function(chatFrame)
                 if chatFrame ~= _G.ChatFrame1 then return end
-                if DynamicChat._applyingChatPos or DynamicChat._dsDragging or DynamicChat._dsEditModeActive then return end
-                if not DynamicChat:IsChatFrameLayoutOwned() then return end
-                local db = EnsureDB()
-                if type(db.chatFramePos) == "table" then
-                    if InCombatLockdown and InCombatLockdown() then
-                        DynamicChat._pendingChatPosAfterCombat = true
-                    else
-                        pcall(function()
-                            if chatFrame.SetClampRectInsets then chatFrame:SetClampRectInsets(0, 0, 0, 0) end
-                            if chatFrame.SetClampedToScreen then chatFrame:SetClampedToScreen(false) end
-                            chatFrame:SetUserPlaced(true)
-                        end)
-                        OnExternalChatGeometryChange()
-                    end
-                end
+                OnExternalChatGeometryChange()
             end)
         end
-        if type(_G.UIParent_ManageFramePositions) == "function" then
-            hooksecurefunc("UIParent_ManageFramePositions", OnExternalChatGeometryChange)
-        end
-        if _G.EditModeManagerFrame and type(_G.EditModeManagerFrame.UpdateSystemAnchorInfo) == "function" then
-            hooksecurefunc(_G.EditModeManagerFrame, "UpdateSystemAnchorInfo", function(self, frame)
-                if frame == _G.ChatFrame1 then
-                    OnExternalChatGeometryChange()
-                end
-            end)
-        end
-        if _G.EditModeManagerFrame and type(_G.EditModeManagerFrame.UpdateSystems) == "function" then
-            hooksecurefunc(_G.EditModeManagerFrame, "UpdateSystems", OnExternalChatGeometryChange)
-        end
-        if _G.EditModeManagerFrame and type(_G.EditModeManagerFrame.UpdateBottomActionBarPositions) == "function" then
-            hooksecurefunc(_G.EditModeManagerFrame, "UpdateBottomActionBarPositions", OnExternalChatGeometryChange)
-        end
-        if _G.EditModeManagerFrame and type(_G.EditModeManagerFrame.RestoreLayouts) == "function" then
-            hooksecurefunc(_G.EditModeManagerFrame, "RestoreLayouts", OnExternalChatGeometryChange)
-        end
-        if _G.EditModeManagerFrame and type(_G.EditModeManagerFrame.OnEditModeExit) == "function" then
-            hooksecurefunc(_G.EditModeManagerFrame, "OnEditModeExit", OnExternalChatGeometryChange)
-        end
-        if _G.EditModeManagerFrame and type(_G.EditModeManagerFrame.ExitEditMode) == "function" then
-            hooksecurefunc(_G.EditModeManagerFrame, "ExitEditMode", OnExternalChatGeometryChange)
+        -- Subscribe via Blizzard's official EventRegistry callback instead of hooking
+        -- EditModeManagerFrame (UpdateBottomActionBarPositions / UpdateSystems / etc.)
+        -- or UIParent_ManageFramePositions directly, avoiding action bar / StanceBar / ZoneAbility taint.
+        if _G.EventRegistry and type(_G.EventRegistry.RegisterCallback) == "function" then
+            pcall(_G.EventRegistry.RegisterCallback, _G.EventRegistry, "EditMode.Exit", function()
+                OnExternalChatGeometryChange()
+            end, DynamicChat)
         end
     end
 
@@ -8777,7 +8766,7 @@ function DynamicChat:ApplySavedChatFramePosition()
         cf:SetUserPlaced(true)
         local sc = tonumber(db.chatFrameScale)
         if sc and sc >= 0.50 and sc <= 2.00 then
-            cf:SetScale(sc)
+            DC_NS.RawSetChatScale(cf, sc)
         end
         -- Disable C++ SetClampedToScreen whenever DynamicChat manages ChatFrame1 because ClampChatFrameCoords
         -- performs exact visible-container clamping and Blizzard's FloatingChatFrame_UpdateBackgroundAnchors
@@ -8858,8 +8847,7 @@ function DynamicChat:ApplySavedChatFramePosition()
         local skinEntry = chatSkinStore and chatSkinStore[cf]
         local outerPanel = skinEntry and skinEntry.panel
         cf:SetSize(clampedW, clampedH)
-        cf:ClearAllPoints()
-        cf:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", leftExt + clampedX, bottomExt + clampedY)
+        DC_NS.RawClearAndSetChatPoint(cf, "BOTTOMLEFT", UIParent, "BOTTOMLEFT", leftExt + clampedX, bottomExt + clampedY)
         if outerPanel and db.enableSleekChatSkin ~= false then
             if outerPanel.SetScale then pcall(outerPanel.SetScale, outerPanel, (cf.GetScale and cf:GetScale()) or 1.0) end
             if outerPanel.SetClampRectInsets then outerPanel:SetClampRectInsets(0, 0, 0, 0) end
@@ -8957,7 +8945,7 @@ function DynamicChat:ResetChatFramePosition()
     if cf and not (InCombatLockdown and InCombatLockdown()) then
         self._applyingChatPos = true
         pcall(function()
-            cf:SetScale(1.0)
+            DC_NS.RawSetChatScale(cf, 1.0)
             cf:SetSize(430, 200)
         end)
         self._applyingChatPos = false
@@ -15864,11 +15852,11 @@ function DynamicChat._RegisterWithDynamicSuite()
         version = DynamicChat.version or VERSION,
         date = "09/12/2026",
         entries = {
+            { type = "FIX",      text = "Release v2.13.2 - EditMode Zero-Taint Chat Positioning & Raw *Base Scaling (09/12/2026): Replaced direct EditModeManagerFrame and UIParent_ManageFramePositions hooks with Blizzard's official EventRegistry EditMode.Exit callback and routed all ChatFrame1 positioning and scaling (including Shift-drag and resets) through raw ClearAllPointsBase / SetPointBase / SetScaleBase helpers." },
             { type = "IMPROVED", text = "Release v2.13.0 - Shared Sound Picker, Exact Edit HUD Targeting & Phantom Scrollbar Fixes (09/12/2026): Wired channel and mention alert sound settings to the unified Suite Sound Library and searchable Sound Picker, fixed exact Edit HUD targeting and 2-way Back to Suite navigation for Chat Frame, standardised 3-stat Obsidian header telemetry, and eliminated phantom scrollbars across dropdowns and panels." },
             { type = "FIX",      text = "Release v2.11.6 - Raid & Whisper Secret-String / HistoryKeeper Zero-Taint Fixes (29/11/2026): Removed automatic whisper-tab reopening and inline General-tab history replay on login/reload (keeping all saved General and whisper history in Copy Chat), removed all remaining per-frame ChatFrame/EditBox instance hooks and EditBox mixin hooks (/ww continues via the isolated focus-only watcher), deferred FCF tab layouts during combat, and avoided unnecessary ChatFrame1 fade and spacing writes on Blizzard defaults." },
             { type = "FIX",      text = "Release v2.11.5 - /ww Target Whisper, Reopened Whisper Tab Typing & Raid Chat Hardening (29/11/2026): Restored instant /ww target whispering via an isolated focus-only external watcher with zero EditBox instance or ParseText hooks; fixed blank typing boxes on reopened character whisper tabs (ChatFrame11+); cached external chat-engine checks on tab hovers; and removed redundant UpdateVisibleLines and duplicate AddMessage hooks." },
             { type = "NEW",      text = "Release v2.11.4 - Docked Chat Typing & Scrollbar Fixes + Opt-In General History Replay (29/11/2026): Fixed typing appearing blank in newly created docked chat tabs by keeping the Obsidian typing bar on BACKGROUND strata and anchoring docked sibling typing boxes cleanly out of combat; fixed scrollbars not responding in newly created docked and undocked chat windows (handling Blizzard's numeric isDocked = 1 flag, hiding inactive docked scrollbars, and hooking FCF_OpenNewWindow, FCF_DockFrame, and FCF_UnDockFrame); and added an opt-in 'Show Saved History in General Tab' toggle (Off by default) in Tab 4 with automatic divider stripping and Copy Chat de-duplication." },
-            { type = "PERF",     text = "Chat Tab Hover Speed-Up (28/11/2026): Hovering or leaving a chat tab no longer re-runs the full settings check and migration each time, so moving the mouse across your chat tabs stays smooth." },
         },
     }
     _G.DynamicSuite.Changelogs = _G.DynamicSuite.Changelogs or {}

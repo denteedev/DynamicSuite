@@ -24,7 +24,7 @@ local ADDON_NAME = ...
 local ADDON_FOLDER = (type(ADDON_NAME) == "string" and ADDON_NAME ~= "") and ADDON_NAME or "DynamicSuite"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.13.1"
+    local fb = fallback or "2.13.2"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -73,7 +73,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     end
     if addonFolder ~= "DynamicSuite" then
         if type(globalTbl) == "table" and globalTbl._loadedBySuite then
-            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.1"
+            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.2"
             if CompareSemVer(thisVersion, suiteVer) <= 0 then
                 return true
             end
@@ -105,7 +105,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     return false
 end
 
-local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.1")
+local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.2")
 if ShouldYieldToOtherInstall(ADDON_FOLDER, "DynamicBags", VERSION, _G.DynamicBags) then
     return
 end
@@ -3405,60 +3405,50 @@ local function IsStackMatching(pattern1, pattern2)
     return false
 end
 
+-- Never wipe, compact, or shift Blizzard's existing slots in _G.UISpecialFrames:
+-- rewriting indices 1..N or calling table.remove below Blizzard entries taints
+-- CloseSpecialWindows -> CloseWindows -> UpdateUIPanelPositions -> EditMode.
 local function CompactUISpecialFramesList()
-    local dw = _G.DynamicSuite and _G.DynamicSuite.DesktopWindows
-    if dw and type(dw.CompactUISpecialFrames) == "function" then
-        dw.CompactUISpecialFrames()
-        return
-    end
-    local t = _G.UISpecialFrames
-    if type(t) ~= "table" then return end
-    local keys = {}
-    for k in pairs(t) do
-        if type(k) == "number" and k >= 1 and floor(k) == k then
-            keys[#keys + 1] = k
-        end
-    end
-    table.sort(keys)
-    local clean = {}
-    local seen = {}
-    for _, k in ipairs(keys) do
-        local name = t[k]
-        if type(name) == "string" and name ~= "" and not seen[name] then
-            seen[name] = true
-            clean[#clean + 1] = name
-        end
-    end
-    for _, k in ipairs(keys) do
-        t[k] = nil
-    end
-    for i = 1, #clean do
-        t[i] = clean[i]
-    end
+    return
 end
 
 local function RemoveSpecialFrameEntry(t, frameName)
+    if type(t) ~= "table" or not frameName then return end
     for i = #t, 1, -1 do
         if t[i] == frameName then
-            table.remove(t, i)
+            if i == #t then
+                t[i] = nil
+            else
+                t[i] = ""
+            end
         end
     end
 end
 
 local function AddSpecialFrameEntry(t, frameName)
+    if type(t) ~= "table" or not frameName then return end
+    local emptyIdx = nil
     for i = 1, #t do
         if t[i] == frameName then
             return
+        elseif t[i] == "" and not emptyIdx then
+            emptyIdx = i
         end
     end
-    tinsert(t, frameName)
+    if emptyIdx then
+        t[emptyIdx] = frameName
+    else
+        tinsert(t, frameName)
+    end
 end
 
 function U.MarkEscClosedBagOnThisPass()
     S.escClosedBagOnThisPass = true
+    DynamicBags._escClosedBagOnThisToggle = true
     if C_Timer and C_Timer.After then
         C_Timer.After(0, function()
             S.escClosedBagOnThisPass = nil
+            DynamicBags._escClosedBagOnThisToggle = nil
         end)
     end
 end
@@ -4083,7 +4073,7 @@ end
 
 function U.UpdateCooldowns()
     if not (S.window and S.window:IsShown()) or S.view.char or S.view.mode ~= "BAGS" then return end
-    if not (CooldownFrame_Set and C_Container and C_Container.GetContainerItemCooldown) then return end
+    if not (C_Container and C_Container.GetContainerItemCooldown) then return end
     pcall(function()
         for _, btn in pairs(S.buttons) do
             local o = btn.dbObj
@@ -4091,9 +4081,25 @@ function U.UpdateCooldowns()
             if cd then
                 if o and not o.empty then
                     local start, dur, enable = C_Container.GetContainerItemCooldown(o.bag, o.slot)
-                    CooldownFrame_Set(cd, start or 0, dur or 0, enable and 1 or 0)
+                    if not IsSecret(start) and not IsSecret(dur) and not IsSecret(enable)
+                        and type(start) == "number" and type(dur) == "number"
+                        and start > 0 and dur > 0 and enable and enable ~= 0 then
+                        if type(cd.SetCooldown) == "function" then
+                            pcall(cd.SetCooldown, cd, start, dur)
+                        end
+                    else
+                        if type(cd.Clear) == "function" then
+                            pcall(cd.Clear, cd)
+                        elseif type(cd.SetCooldown) == "function" then
+                            pcall(cd.SetCooldown, cd, 0, 0)
+                        end
+                    end
                 else
-                    CooldownFrame_Set(cd, 0, 0, 0)
+                    if type(cd.Clear) == "function" then
+                        pcall(cd.Clear, cd)
+                    elseif type(cd.SetCooldown) == "function" then
+                        pcall(cd.SetCooldown, cd, 0, 0)
+                    end
                 end
             end
         end
@@ -11826,84 +11832,7 @@ function U.HideBlizzardBags()
         local replace = DB().replaceBlizzardBags
         local frames = { ContainerFrameCombinedBags }
         for i = 1, 13 do frames[#frames + 1] = _G["ContainerFrame" .. i] end
-        local function SafeRemoveUIPanelKey(tbl, key)
-            if type(tbl) ~= "table" or key == nil or tbl[key] == nil then return end
-            if _G.TextureLoadingGroupMixin and type(_G.TextureLoadingGroupMixin.RemoveTexture) == "function" then
-                pcall(_G.TextureLoadingGroupMixin.RemoveTexture, { textures = tbl }, key)
-            end
-            if tbl[key] ~= nil then
-                tbl[key] = nil
-            end
-        end
-        local PANEL_LAYOUT_ATTRS = {
-            "UIPanelLayout-defined",
-            "UIPanelLayout-enabled",
-            "UIPanelLayout-area",
-            "UIPanelLayout-pushable",
-            "UIPanelLayout-whileDead",
-            "UIPanelLayout-checkFit",
-        }
-        local function DetachBankPanelLayout(panel, panelName)
-            if not panel or not panelName or InCombatLockdown() then return end
-            S.origBankPanelLayout = S.origBankPanelLayout or {}
-            if not S.origBankPanelLayout[panelName] then
-                local snap = {
-                    uipEntry = (type(_G.UIPanelWindows) == "table") and _G.UIPanelWindows[panelName] or nil,
-                    attrs = {},
-                }
-                if type(panel.GetAttribute) == "function" then
-                    for _, attrKey in ipairs(PANEL_LAYOUT_ATTRS) do
-                        snap.attrs[attrKey] = panel:GetAttribute(attrKey)
-                    end
-                end
-                S.origBankPanelLayout[panelName] = snap
-            end
-            SafeRemoveUIPanelKey(_G.UIPanelWindows, panelName)
-            if type(panel.SetAttribute) == "function" then
-                for _, attrKey in ipairs(PANEL_LAYOUT_ATTRS) do
-                    if panel.GetAttribute == nil or panel:GetAttribute(attrKey) ~= nil then
-                        pcall(panel.SetAttribute, panel, attrKey, nil)
-                    end
-                end
-            end
-            if type(_G.GetUIPanel) == "function" and not (panel.IsShown and panel:IsShown()) then
-                local inSlot = false
-                for _, slotName in ipairs({ "left", "center", "right", "doublewide", "fullscreen" }) do
-                    local okS, slotFrame = pcall(_G.GetUIPanel, slotName)
-                    if okS and slotFrame == panel then
-                        inSlot = true
-                        break
-                    end
-                end
-                if inSlot and type(_G.HideUIPanel) == "function" then
-                    pcall(_G.HideUIPanel, panel)
-                    SafeRemoveUIPanelKey(_G.UIPanelWindows, panelName)
-                    if type(panel.SetAttribute) == "function" then
-                        for _, attrKey in ipairs(PANEL_LAYOUT_ATTRS) do
-                            if panel.GetAttribute == nil or panel:GetAttribute(attrKey) ~= nil then
-                                pcall(panel.SetAttribute, panel, attrKey, nil)
-                            end
-                        end
-                    end
-                end
-            end
-        end
-        local function RestoreBankPanelLayout(panel, panelName)
-            if not panel or not panelName or InCombatLockdown() then return end
-            local snap = S.origBankPanelLayout and S.origBankPanelLayout[panelName]
-            if not snap then return end
-            if snap.uipEntry ~= nil and type(_G.UIPanelWindows) == "table" and _G.UIPanelWindows[panelName] == nil then
-                _G.UIPanelWindows[panelName] = snap.uipEntry
-            end
-            if type(panel.SetAttribute) == "function" and type(snap.attrs) == "table" then
-                for _, attrKey in ipairs(PANEL_LAYOUT_ATTRS) do
-                    if snap.attrs[attrKey] ~= nil then
-                        pcall(panel.SetAttribute, panel, attrKey, snap.attrs[attrKey])
-                    end
-                end
-            end
-            S.origBankPanelLayout[panelName] = nil
-        end
+        S.origContainerParents = S.origContainerParents or setmetatable({}, { __mode = "k" })
         local function SafeSetBlizzFrameAlpha(frame, alpha)
             if not frame or IsSecret(frame) or type(frame.SetAlpha) ~= "function" then return end
             if type(_G.UIFrameIsFading) == "function" then
@@ -11914,17 +11843,18 @@ function U.HideBlizzardBags()
             if not okFI or IsSecret(fi) or fi ~= nil then return end
             pcall(frame.SetAlpha, frame, alpha)
         end
+        -- Never mutate _G.UIPanelWindows or UIPanelLayout-* attributes on BankFrame /
+        -- GuildBankFrame: keep Blizzard's panel registry untainted and suppress the frames
+        -- visually via alpha, scale, mouse disable, and offscreen anchoring.
         local function SuppressBankPanel(panel, panelName)
             if not panel or IsSecret(panel) then return end
             if replace then
-                DetachBankPanelLayout(panel, panelName)
                 SafeSetBlizzFrameAlpha(panel, 0)
                 if panel.SetScale then pcall(panel.SetScale, panel, 0.0001) end
                 panel:EnableMouse(false)
                 panel:ClearAllPoints()
                 panel:SetPoint("TOPLEFT", UIParent, "TOPLEFT", -5000, 5000)
             else
-                RestoreBankPanelLayout(panel, panelName)
                 SafeSetBlizzFrameAlpha(panel, 1)
                 if panel.SetScale then pcall(panel.SetScale, panel, 1) end
                 panel:EnableMouse(true)
@@ -11935,7 +11865,6 @@ function U.HideBlizzardBags()
                 hooksecurefunc(panel, "Show", function(self)
                     if InCombatLockdown and InCombatLockdown() then return end
                     if DB().replaceBlizzardBags then
-                        DetachBankPanelLayout(self, panelName)
                         SafeSetBlizzFrameAlpha(self, 0)
                         if self.SetScale then pcall(self.SetScale, self, 0.0001) end
                         self:EnableMouse(false)
@@ -11965,9 +11894,6 @@ function U.HideBlizzardBags()
                     GuildBankFrame:SetPoint("TOPLEFT", UIParent, "TOPLEFT", -5000, 5000)
                 end
             end
-            if type(_G.UIParentManageFramePositions) == "function" then
-                hooksecurefunc("UIParentManageFramePositions", SuppressOpenBankPanelsSafe)
-            end
             if type(_G.UpdateUIPanelPositions) == "function" then
                 hooksecurefunc("UpdateUIPanelPositions", SuppressOpenBankPanelsSafe)
             end
@@ -11976,12 +11902,12 @@ function U.HideBlizzardBags()
             if f then
                 if replace then
                     if f:GetParent() ~= S.hiddenBagHolder then
-                        f.dbOrigParent = f:GetParent()
+                        S.origContainerParents[f] = f:GetParent()
                         f:SetParent(S.hiddenBagHolder)
                     end
                     if f:IsShown() then f:Hide() end
-                elseif f.dbOrigParent and f:GetParent() == S.hiddenBagHolder then
-                    f:SetParent(f.dbOrigParent)
+                elseif S.origContainerParents[f] and f:GetParent() == S.hiddenBagHolder then
+                    f:SetParent(S.origContainerParents[f])
                 end
             end
         end
@@ -12085,8 +12011,14 @@ function U.InstallBagHooks()
                         S.escClosedBagOnThisToggle = true
                     end
                 end
-                if S.escClosedBagOnThisToggle and C_Timer and C_Timer.After then
-                    C_Timer.After(0, function() S.escClosedBagOnThisToggle = nil end)
+                if S.escClosedBagOnThisToggle then
+                    DynamicBags._escClosedBagOnThisToggle = true
+                    if C_Timer and C_Timer.After then
+                        C_Timer.After(0, function()
+                            S.escClosedBagOnThisToggle = nil
+                            DynamicBags._escClosedBagOnThisToggle = nil
+                        end)
+                    end
                 end
             end
             U.EnsureBagSpecialFrames()
@@ -12097,18 +12029,25 @@ function U.InstallBagHooks()
         hooksecurefunc("ToggleGameMenu", function()
             if not S.escClosedBagOnThisToggle then return end
             S.escClosedBagOnThisToggle = nil
-            if not InCombatLockdown() and GameMenuFrame and GameMenuFrame:IsShown() then
-                if type(_G.HideUIPanel) == "function" then
-                    pcall(_G.HideUIPanel, GameMenuFrame)
-                end
-                if GameMenuFrame:IsShown() and GameMenuFrame.Hide then
-                    pcall(GameMenuFrame.Hide, GameMenuFrame)
-                end
+            DynamicBags._escClosedBagOnThisToggle = nil
+            if not InCombatLockdown() and GameMenuFrame and GameMenuFrame:IsShown() and GameMenuFrame.Hide then
+                -- Hide GameMenuFrame directly instead of calling HideUIPanel(GameMenuFrame),
+                -- which would trigger UIParent:SetAttribute("panel-hide") -> UpdateUIPanelPositions tainted.
+                pcall(GameMenuFrame.Hide, GameMenuFrame)
             end
         end)
     end
-    if ContainerFrameCombinedBags and ContainerFrameCombinedBags.HookScript then
-        ContainerFrameCombinedBags:HookScript("OnShow", justHide)
+    if ContainerFrameCombinedBags and type(hooksecurefunc) == "function" then
+        if type(ContainerFrameCombinedBags.Show) == "function" then
+            hooksecurefunc(ContainerFrameCombinedBags, "Show", justHide)
+        end
+        if type(ContainerFrameCombinedBags.SetShown) == "function" then
+            hooksecurefunc(ContainerFrameCombinedBags, "SetShown", function(_, shown)
+                if not IsSecret(shown) and shown == true then
+                    justHide()
+                end
+            end)
+        end
     end
 end
 
@@ -14472,11 +14411,11 @@ DynamicBags.CHANGELOG = {
     version = VERSION,
     date = "09/12/2026",
     entries = {
+        { type = "FIX",     text = "Release v2.13.2 - UIPanel, UISpecialFrames & Cooldown Zero-Taint Hardening (09/12/2026): Stopped touching Blizzard's UIPanelWindows, UIPanelLayout-* attributes, ContainerFrame* fields, UIParentManageFramePositions, or Blizzard UISpecialFrames slots; switched GameMenuFrame dismissal to direct Hide(); and replaced global CooldownFrame_Set with secret-guarded direct SetCooldown / Clear." },
         { type = "FIX",     text = "Release v2.13.1 - Native Bag Slot Clicks & Spell-On-Item Targeting (09/12/2026): Switched live bag slots to Blizzard's native bag item button template so Left-Clicking picks up or moves items and targets them cleanly for Disenchant, Enchanting, Milling, Prospecting, and Pick Lock instead of equipping gear, while Right-Click item use, Alt + Right-Click category pinning, Warband and bank-tab deposits, and DynamicMail Alt + Left-Click attaching continue working cleanly and combat-safely." },
         { type = "ADD",     text = "Release v2.13.0 - Upgrade Track Badges, Real Bank Names, Deposit Warbound & Housing Decor (09/12/2026): Added cached fixed-corner Upgrade Track badges (M6/6, H4/6, V2/6) and search tokens with a context-aware Equipment Set pip, real Personal & Warband Bank tab names, 1-click Deposit Warbound, accurate Guild Bank withdraw/repair allowance footer, lifted Currency Picker cap, optional Housing Decor sub-group, Fleeting-first consumable rank sorting, dual-format surface hardening, and streamlined 3-stat Obsidian header telemetry." },
         { type = "FIX",     text = "Release v2.12.0 - Bag Slot Lock Secret-Value Hardening & EUI 10.0 Merchant Coexistence (06/12/2026): Guarded ITEM_LOCK_CHANGED / ITEM_UNLOCKED slot lock updates and MERCHANT_SHOW / C_MerchantFrame automation calls against Patch 12.1.7 secret values, while preserving clean non-yielding coexistence with EllesmereUI 10.0+ Blizzard Skins+ Merchant redesign." },
         { type = "PERF",    text = "Bag Item Hover Speed-Up (28/11/2026): Hovering over bag items now reuses the saved Alt + Right-Click pin hint instead of rebuilding it on every hover, and a new automated check confirms item tooltips make no bag scans and rebuild the alt-character count list only once." },
-        { type = "FIX",     text = "Secret-Value Tooltip & Pre-Warm Safety Hardening (28/11/2026): Guarded item tooltip hooks, delete confirmation dialogs, and character/realm lookups against protected Blizzard secret values, and added nil-safe vault checks for early alt and warband tooltip count lookups before deferred bag pre-warming completes." },
     },
 }
 _G.DynamicSuite = _G.DynamicSuite or {}

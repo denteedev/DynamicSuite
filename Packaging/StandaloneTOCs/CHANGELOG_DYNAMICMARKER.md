@@ -1,5 +1,15 @@
 # DynamicMarker Changelog
-*Author: Dentee-Frostmourne  |  Release: v2.13.1 (09/12/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
+*Author: Dentee-Frostmourne  |  Release: v2.13.2 (09/12/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
+
+---
+
+## DynamicMarker v2.13.2 (09/12/2026)
+
+### Fixed
+* **Secret Action-Bar Cooldown `EditMacro` Deferral (`09/12/2026`):** Added `CanSafelyEditMacroNow()` checks (guarding combat lockdown, active boss encounters, `C_Secrets.ShouldActionCooldownsBeSecret`, and secret action slot cooldown, charge cooldown, and loss-of-control cooldown values across slots `1..180`), skipped unchanged macro writes on talent and spec refreshes, and added bounded deferred macro retries after combat and encounters so `[DynamicMark]` and `[DynamicKick]` updates never trigger tainted `ActionButton*Cooldown:SetCooldown()` errors while still committing cleanly once safe.
+
+### Improved
+* **Version & Coexistence Lockstep Parity (`09/12/2026`):** Synchronised standalone DynamicMarker metadata and coexistence checks to lockstep `v2.13.2` for Retail 12.1.5 / 12.1.7 (`Interface 120105, 120107`).
 
 ---
 

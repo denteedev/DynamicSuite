@@ -1081,6 +1081,135 @@ local function AuditChatInvariantAndTooltipPostCalls(fileSpecs)
 end
 
 -- ============================================================================
+-- Check 6: Retail 12.1.7 Shared ActionBar / StanceBar / ZoneAbility / EditMode / UIPanel Taint Guards
+--   6a. Never write or delete entries in _G.UIPanelWindows (or use RemoveTexture on it)
+--   6b. Never call SetAttribute("UIPanelLayout-*", ...) on Blizzard panels
+--   6c. Never shift or wipe Blizzard entries in _G.UISpecialFrames via table.remove / tremove
+--   6d. Never attach hooksecurefunc directly onto EditModeManagerFrame or UIParent*ManageFramePositions
+--   6e. Never attach HookScript onto ContainerFrameCombinedBags / ContainerFrame* or write dbOrigParent
+--   6f. Never call Blizzard global CooldownFrame_Set(...) from addon code (use secret-guarded cd:SetCooldown / Clear)
+--   6g. Every EditMacro / CreateMacro call must be guarded by CanSafelyEditMacroNow()
+-- ============================================================================
+local function AuditSharedActionBarAndPanelTaint(fileSpecs)
+    local violations = {}
+    for _, spec in ipairs(fileSpecs) do
+        local codeOnly, noComments = StripCommentsAndStrings(spec.src)
+        local lines = SplitLines(codeOnly)
+        local rawLines = SplitLines(noComments)
+
+        for idx, ln in ipairs(lines) do
+            local rln = rawLines[idx] or ""
+
+            -- (6a) _G.UIPanelWindows write / delete / RemoveTexture
+            if ln:match("UIPanelWindows%s*%b[]%s*=%s*[^=]")
+                or rln:match("SafeRemoveTableKey%s*%(%s*_G%.UIPanelWindows")
+                or rln:match("SafeRemoveUIPanelKey%s*%(%s*_G%.UIPanelWindows")
+                or (rln:match("TextureLoadingGroupMixin%.RemoveTexture") and GetLineWindow(rawLines, idx, 8, 8):match("UIPanelWindows")) then
+                violations[#violations + 1] = string.format(
+                    "[Check6a UIPanelWindows Mutation] %s:%d -> mutating _G.UIPanelWindows taints UIPanel / EditMode / ActionBar",
+                    spec.name, idx
+                )
+            end
+
+            -- (6b) SetAttribute("UIPanelLayout-*", ...)
+            if rln:match("SetAttribute") and rln:match("[\"']UIPanelLayout%-") then
+                violations[#violations + 1] = string.format(
+                    "[Check6b UIPanelLayout Attribute Mutation] %s:%d -> SetAttribute('UIPanelLayout-*') taints Blizzard UIPanel layout",
+                    spec.name, idx
+                )
+            end
+
+            -- (6c) table.remove / tremove on UISpecialFrames (direct or via local alias/helper)
+            local remArg = rln:match("table%.remove%s*%(%s*([%w_%.]+)") or rln:match("tremove%s*%(%s*([%w_%.]+)")
+            if remArg then
+                local isSpecialTarget = (remArg == "UISpecialFrames" or remArg == "_G.UISpecialFrames")
+                if not isSpecialTarget and not remArg:find("%.") then
+                    local win = GetLineWindow(rawLines, idx, 18, 0)
+                    if win:match("local%s+" .. remArg .. "%s*=%s*[_G%.]*UISpecialFrames")
+                        or win:match("function%s+[%w_%.]*SpecialFrame[%w_]*%s*%(%s*" .. remArg .. "%f[^%w_]") then
+                        isSpecialTarget = true
+                    end
+                end
+                if isSpecialTarget then
+                    violations[#violations + 1] = string.format(
+                        "[Check6c UISpecialFrames Shift] %s:%d -> table.remove on UISpecialFrames shifts & taints Blizzard entries",
+                        spec.name, idx
+                    )
+                end
+            end
+
+            -- (6d) Direct hooksecurefunc on EditModeManagerFrame or UIParent*ManageFramePositions
+            if rln:match("hooksecurefunc%s*%(%s*[_G%.]*EditModeManagerFrame%s*,") then
+                violations[#violations + 1] = string.format(
+                    "[Check6d EditModeManagerFrame Hook] %s:%d -> direct hooksecurefunc on EditModeManagerFrame (use EventRegistry EditMode.Exit)",
+                    spec.name, idx
+                )
+            end
+            if rln:match("hooksecurefunc%s*%(%s*[\"']UIParent_?ManageFramePositions[\"']") then
+                violations[#violations + 1] = string.format(
+                    "[Check6d UIParentManageFramePositions Hook] %s:%d -> hooking UIParent*ManageFramePositions risks layout/EditMode taint",
+                    spec.name, idx
+                )
+            end
+
+            -- (6e) ContainerFrame* direct HookScript or custom field writes
+            if rln:match("ContainerFrameCombinedBags%s*:%s*HookScript%s*%(")
+                or rln:match("ContainerFrame%d*%s*:%s*HookScript%s*%(")
+                or ln:match("%.dbOrigParent%s*=%s*[^=]") then
+                violations[#violations + 1] = string.format(
+                    "[Check6e ContainerFrame Hygiene] %s:%d -> direct HookScript or field write on Blizzard ContainerFrame*",
+                    spec.name, idx
+                )
+            end
+
+            -- (6f) Direct Blizzard global CooldownFrame_Set(...) call
+            if ln:match("%f[%a_]CooldownFrame_Set%s*%(") then
+                violations[#violations + 1] = string.format(
+                    "[Check6f CooldownFrame_Set Call] %s:%d -> call secret-guarded cd:SetCooldown / cd:Clear instead of global CooldownFrame_Set",
+                    spec.name, idx
+                )
+            end
+
+            -- (6g) EditMacro / CreateMacro must be guarded by CanSafelyEditMacroNow()
+            if ln:match("pcall%s*%(%s*[_G%.]*EditMacro%s*,")
+                or ln:match("pcall%s*%(%s*[_G%.]*CreateMacro%s*,")
+                or ln:match("%f[%a_]EditMacro%s*%(")
+                or ln:match("%f[%a_]CreateMacro%s*%(") then
+                local win = GetLineWindow(lines, idx, 10, 2)
+                if not win:match("CanSafelyEditMacroNow") then
+                    violations[#violations + 1] = string.format(
+                        "[Check6g Unguarded Macro Edit] %s:%d -> EditMacro/CreateMacro missing CanSafelyEditMacroNow() secret-cooldown guard",
+                        spec.name, idx
+                    )
+                end
+            end
+
+            -- (6h) Never call HideUIPanel(GameMenuFrame) (use direct GameMenuFrame:Hide())
+            if rln:match("HideUIPanel%s*%(%s*[_G%.]*GameMenuFrame")
+                or rln:match("HideUIPanel%s*,%s*[_G%.]*GameMenuFrame") then
+                violations[#violations + 1] = string.format(
+                    "[Check6h HideUIPanel GameMenuFrame] %s:%d -> use direct GameMenuFrame:Hide() instead of HideUIPanel(GameMenuFrame)",
+                    spec.name, idx
+                )
+            end
+
+            -- (6i) DynamicChat must use RawClearAndSetChatPoint / RawSetChatScale on ChatFrame1
+            if spec.name:match("DynamicChat%.lua$") then
+                if ln:match("%f[%a_]cf1?%s*:%s*ClearAllPoints%s*%(")
+                    or ln:match("%f[%a_]cf1?%s*:%s*SetPoint%s*%(")
+                    or ln:match("%f[%a_]cf1?%s*:%s*SetScale%s*%(") then
+                    violations[#violations + 1] = string.format(
+                        "[Check6i ChatFrame1 EditMode Wrapper] %s:%d -> use DC_NS.RawClearAndSetChatPoint / DC_NS.RawSetChatScale instead of EditModeSystemMixin wrapper",
+                        spec.name, idx
+                    )
+                end
+            end
+        end
+    end
+    return violations
+end
+
+-- ============================================================================
 -- Run Self-Tests on Synthetic Bug Snippets
 -- ============================================================================
 local function RunSelfTests()
@@ -1337,6 +1466,105 @@ local function RunSelfTests()
             },
             expectSub = "Check5g Chat FCF_OpenTemporaryWindow",
         },
+        {
+            name = "Catches _G.UIPanelWindows write/delete mutation",
+            fn = AuditSharedActionBarAndPanelTaint,
+            spec = {
+                name = "SyntheticCoreUIPanel.lua",
+                src = "_G.UIPanelWindows['CharacterFrame'] = nil\n",
+            },
+            expectSub = "Check6a UIPanelWindows Mutation",
+        },
+        {
+            name = "Catches SetAttribute('UIPanelLayout-defined', nil) on Blizzard panel",
+            fn = AuditSharedActionBarAndPanelTaint,
+            spec = {
+                name = "SyntheticCoreAttr.lua",
+                src = "pcall(frame.SetAttribute, frame, 'UIPanelLayout-defined', nil)\n",
+            },
+            expectSub = "Check6b UIPanelLayout Attribute Mutation",
+        },
+        {
+            name = "Catches table.remove on _G.UISpecialFrames",
+            fn = AuditSharedActionBarAndPanelTaint,
+            spec = {
+                name = "SyntheticSpecialShift.lua",
+                src = "table.remove(_G.UISpecialFrames, 1)\n",
+            },
+            expectSub = "Check6c UISpecialFrames Shift",
+        },
+        {
+            name = "Catches hooksecurefunc on EditModeManagerFrame",
+            fn = AuditSharedActionBarAndPanelTaint,
+            spec = {
+                name = "SyntheticEditModeHook.lua",
+                src = "hooksecurefunc(_G.EditModeManagerFrame, 'UpdateBottomActionBarPositions', function() end)\n",
+            },
+            expectSub = "Check6d EditModeManagerFrame Hook",
+        },
+        {
+            name = "Catches hooksecurefunc on UIParentManageFramePositions",
+            fn = AuditSharedActionBarAndPanelTaint,
+            spec = {
+                name = "SyntheticUIParentPosHook.lua",
+                src = "hooksecurefunc('UIParentManageFramePositions', function() end)\n",
+            },
+            expectSub = "Check6d UIParentManageFramePositions Hook",
+        },
+        {
+            name = "Catches ContainerFrameCombinedBags:HookScript and f.dbOrigParent field write",
+            fn = AuditSharedActionBarAndPanelTaint,
+            spec = {
+                name = "SyntheticBagsContainer.lua",
+                src = "ContainerFrameCombinedBags:HookScript('OnShow', function() end)\nf.dbOrigParent = UIParent\n",
+            },
+            expectSub = "Check6e ContainerFrame Hygiene",
+        },
+        {
+            name = "Catches global CooldownFrame_Set call",
+            fn = AuditSharedActionBarAndPanelTaint,
+            spec = {
+                name = "SyntheticCooldownSet.lua",
+                src = "CooldownFrame_Set(cd, 10, 30, 1)\n",
+            },
+            expectSub = "Check6f CooldownFrame_Set Call",
+        },
+        {
+            name = "Catches unguarded EditMacro call without CanSafelyEditMacroNow",
+            fn = AuditSharedActionBarAndPanelTaint,
+            spec = {
+                name = "SyntheticMacroEdit.lua",
+                src = "local function f()\n  pcall(EditMacro, 1, 'DynamicHeal', 'INV_Misc_QuestionMark', '/use item:5512')\nend\n",
+            },
+            expectSub = "Check6g Unguarded Macro Edit",
+        },
+        {
+            name = "Catches aliased table.remove on UISpecialFrames",
+            fn = AuditSharedActionBarAndPanelTaint,
+            spec = {
+                name = "SyntheticAliasedSpecial.lua",
+                src = "local function RemoveSpecialFrameEntry(t, n)\n  table.remove(t, 1)\nend\n",
+            },
+            expectSub = "Check6c UISpecialFrames Shift",
+        },
+        {
+            name = "Catches HideUIPanel(GameMenuFrame) call",
+            fn = AuditSharedActionBarAndPanelTaint,
+            spec = {
+                name = "SyntheticHideGameMenu.lua",
+                src = "pcall(_G.HideUIPanel, _G.GameMenuFrame)\n",
+            },
+            expectSub = "Check6h HideUIPanel GameMenuFrame",
+        },
+        {
+            name = "Catches direct cf1:SetPoint / cf:SetScale EditMode wrapper in DynamicChat.lua",
+            fn = AuditSharedActionBarAndPanelTaint,
+            spec = {
+                name = "DynamicChat.lua",
+                src = "cf1:SetPoint('BOTTOMLEFT', UIParent, 'BOTTOMLEFT', 0, 0)\ncf:SetScale(1.0)\n",
+            },
+            expectSub = "Check6i ChatFrame1 EditMode Wrapper",
+        },
     }
 
     for _, tc in ipairs(selfCases) do
@@ -1376,6 +1604,7 @@ for _, v in ipairs(AuditBlizzardFrameHooks(fileSpecs)) do allViolations[#allViol
 for _, v in ipairs(AuditSecretAndFadeGuards(fileSpecs)) do allViolations[#allViolations + 1] = v end
 for _, v in ipairs(AuditBlizzardGlobalAndMethodOverwrites(fileSpecs)) do allViolations[#allViolations + 1] = v end
 for _, v in ipairs(AuditChatInvariantAndTooltipPostCalls(fileSpecs)) do allViolations[#allViolations + 1] = v end
+for _, v in ipairs(AuditSharedActionBarAndPanelTaint(fileSpecs)) do allViolations[#allViolations + 1] = v end
 
 if #allViolations > 0 then
     print(string.format("[STATIC AUDIT FAILED] Found %d violation(s):", #allViolations))

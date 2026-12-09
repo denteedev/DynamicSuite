@@ -114,7 +114,7 @@ if ADDON_FOLDER ~= "DynamicSuite" then
 end
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.13.1"
+    local fb = fallback or "2.13.2"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -168,7 +168,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     if addonFolder ~= "DynamicSuite" then
         local suiteVer = (type(globalTbl) == "table" and (globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION))
             or (_G.DynamicSuite and _G.DynamicSuite.version)
-            or "2.13.1"
+            or "2.13.2"
         if suiteVer and CompareSemVer(suiteVer, "0.0.0") >= 0 then
             -- Never run standalone DynamicMarker alongside DynamicSuite
         end
@@ -195,7 +195,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     return false
 end
 
-local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.1")
+local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.2")
 if ShouldYieldToOtherInstall(ADDON_FOLDER, "DynamicMarker", VERSION, _G.DynamicMarker) then
     return
 end
@@ -4142,14 +4142,120 @@ local function SafeGetNumMacros()
         (IsSafeValue(numChar) and type(numChar) == "number") and numChar or 0
 end
 
+-- Guard EditMacro / CreateMacro against Retail 12.1.7 ACTIONBAR_SLOT_CHANGED taint:
+-- calling EditMacro synchronously dispatches ACTIONBAR_SLOT_CHANGED on the addon stack,
+-- which causes ActionButton*Cooldown:SetCooldown() to throw if any action bar slot
+-- currently has a secret cooldown value (combat, boss encounter, or combat-exit tick).
+local function IsSecretMacroVal(v)
+    return v ~= nil and not IsSafeValue(v)
+end
+
+local function CanSafelyEditMacroNow()
+    if IsInCombat() then return false end
+    if type(_G.IsEncounterInProgress) == "function" then
+        local okE, inEnc = pcall(_G.IsEncounterInProgress)
+        if not okE or IsSecretMacroVal(inEnc) or inEnc == true then
+            return false
+        end
+    end
+    if type(_G.C_Secrets) == "table" and type(_G.C_Secrets.ShouldActionCooldownsBeSecret) == "function" then
+        local okS, secCD = pcall(_G.C_Secrets.ShouldActionCooldownsBeSecret)
+        if not okS or IsSecretMacroVal(secCD) or secCD == true then
+            return false
+        end
+    end
+    local getCD = (_G.C_ActionBar and type(_G.C_ActionBar.GetActionCooldown) == "function" and _G.C_ActionBar.GetActionCooldown) or nil
+    local legacyGetCD = (type(_G.GetActionCooldown) == "function") and _G.GetActionCooldown or nil
+    local getCharges = (_G.C_ActionBar and type(_G.C_ActionBar.GetActionCharges) == "function" and _G.C_ActionBar.GetActionCharges) or nil
+    local getLocCD = (_G.C_ActionBar and type(_G.C_ActionBar.GetActionLossOfControlCooldown) == "function" and _G.C_ActionBar.GetActionLossOfControlCooldown) or nil
+    if getCD or legacyGetCD or getCharges or getLocCD then
+        local hasAction = (type(_G.HasAction) == "function") and _G.HasAction or nil
+        for slot = 1, 180 do
+            local occupied = true
+            if hasAction then
+                local okH, has = pcall(hasAction, slot)
+                if not okH or IsSecretMacroVal(has) then
+                    return false
+                end
+                occupied = (has == true)
+            end
+            if occupied then
+                if getCD then
+                    local okC, r1, r2, r3, r4 = pcall(getCD, slot)
+                    if not okC or IsSecretMacroVal(r1) or IsSecretMacroVal(r2) or IsSecretMacroVal(r3) or IsSecretMacroVal(r4) then
+                        return false
+                    end
+                    if type(r1) == "table" and (IsSecretMacroVal(r1.startTime) or IsSecretMacroVal(r1.duration) or IsSecretMacroVal(r1.isEnabled) or IsSecretMacroVal(r1.modRate)) then
+                        return false
+                    end
+                elseif legacyGetCD then
+                    local okC, r1, r2, r3, r4 = pcall(legacyGetCD, slot)
+                    if not okC or IsSecretMacroVal(r1) or IsSecretMacroVal(r2) or IsSecretMacroVal(r3) or IsSecretMacroVal(r4) then
+                        return false
+                    end
+                end
+                if getCharges then
+                    local okCh, c1, c2, c3, c4, c5 = pcall(getCharges, slot)
+                    if not okCh or IsSecretMacroVal(c1) or IsSecretMacroVal(c2) or IsSecretMacroVal(c3) or IsSecretMacroVal(c4) or IsSecretMacroVal(c5) then
+                        return false
+                    end
+                    if type(c1) == "table" and (IsSecretMacroVal(c1.currentCharges) or IsSecretMacroVal(c1.maxCharges) or IsSecretMacroVal(c1.cooldownStartTime) or IsSecretMacroVal(c1.cooldownDuration) or IsSecretMacroVal(c1.chargeModRate)) then
+                        return false
+                    end
+                end
+                if getLocCD then
+                    local okL, l1, l2 = pcall(getLocCD, slot)
+                    if not okL or IsSecretMacroVal(l1) or IsSecretMacroVal(l2) then
+                        return false
+                    end
+                end
+            end
+        end
+    end
+    return true
+end
+
+local function ScheduleDeferredMacroSync(delaySec, attempt)
+    if DM._deferredMacroSyncScheduled or not (_G.C_Timer and type(_G.C_Timer.After) == "function") then
+        return
+    end
+    local curAttempt = tonumber(attempt) or 1
+    DM._deferredMacroSyncScheduled = true
+    _G.C_Timer.After(delaySec or 0.50, function()
+        DM._deferredMacroSyncScheduled = nil
+        if not (DM.pendingFocusMacroSync or DM.pendingKickMacroSync) then
+            return
+        end
+        if not CanSafelyEditMacroNow() then
+            if not IsInCombat() and curAttempt < 6 then
+                local nextDelay = math.min(0.50 * (curAttempt + 1), 3.0)
+                ScheduleDeferredMacroSync(nextDelay, curAttempt + 1)
+            end
+            return
+        end
+        if DM.pendingFocusMacroSync then
+            DM:CreateOrUpdateFocusMarkerMacro(false)
+        end
+        if DM.pendingKickMacroSync then
+            DM:CreateOrUpdateDynamicKickMacro(false)
+        end
+    end)
+end
+
 local function SafeEditMacro(idx, name, icon, body)
-    if IsInCombat() or type(_G.EditMacro) ~= "function" then return false end
+    if type(_G.EditMacro) ~= "function" then return false end
+    local curName, curIcon, curBody = SafeGetMacroInfo(idx)
+    local isQuestionMark = (type(icon) == "string" and icon:upper() == "INV_MISC_QUESTIONMARK")
+    if curName == name and curBody == body and (icon == nil or isQuestionMark or curIcon == icon) then
+        return true
+    end
+    if not CanSafelyEditMacroNow() then return false end
     local ok = pcall(_G.EditMacro, idx, name, icon, body)
     return ok
 end
 
 local function SafeCreateMacro(name, icon, body, perCharacter)
-    if IsInCombat() or type(_G.CreateMacro) ~= "function" then return nil end
+    if not CanSafelyEditMacroNow() or type(_G.CreateMacro) ~= "function" then return nil end
     local ok, newIdx = pcall(_G.CreateMacro, name, icon, body, perCharacter)
     if ok and IsSafeValue(newIdx) and type(newIdx) == "number" and newIdx > 0 then
         return newIdx
@@ -4447,10 +4553,17 @@ function DM:CreateOrUpdateFocusMarkerMacro(modeOrInitiated, customBody)
     local isExplicitUser = (modeOrInitiated == true or modeOrInitiated == "USER" or modeOrInitiated == "USER_FORCE")
     local isSettingChange = (modeOrInitiated == "SETTING")
 
-    if IsInCombat() then
+    if not CanSafelyEditMacroNow() then
         self.pendingFocusMacroSync = true
+        if not IsInCombat() then
+            ScheduleDeferredMacroSync(0.50, 1)
+        end
         if isExplicitUser then
-            print("|cFF38BDF8DynamicMarker|r: Cannot modify macros in combat. Queued for combat exit.")
+            if IsInCombat() then
+                print("|cFF38BDF8DynamicMarker|r: Cannot modify macros in combat. Queued for combat exit.")
+            else
+                print("|cFF38BDF8DynamicMarker|r: Macro update deferred until active encounter or restricted cooldowns clear.")
+            end
         end
         return false
     end
@@ -4518,10 +4631,17 @@ function DM:CreateOrUpdateFocusMarkerMacro(modeOrInitiated, customBody)
 end
 
 function DM:CreateOrUpdateDynamicKickMacro(userInitiated)
-    if IsInCombat() then
+    if not CanSafelyEditMacroNow() then
         self.pendingKickMacroSync = true
+        if not IsInCombat() then
+            ScheduleDeferredMacroSync(0.50, 1)
+        end
         if userInitiated then
-            print("|cFF38BDF8DynamicMarker|r: Cannot modify macros in combat. Queued for combat exit.")
+            if IsInCombat() then
+                print("|cFF38BDF8DynamicMarker|r: Cannot modify macros in combat. Queued for combat exit.")
+            else
+                print("|cFF38BDF8DynamicMarker|r: Macro update deferred until active encounter or restricted cooldowns clear.")
+            end
         end
         return false
     end
@@ -10712,7 +10832,7 @@ do
                 id = "legacy_" .. tostring(dmBackupSeq),
                 timestamp = tonumber(legacy.timestamp) or 0,
                 date = dStr,
-                version = tostring(legacy.version or VERSION or "2.13.1"),
+                version = tostring(legacy.version or VERSION or "2.13.2"),
                 reason = "Pre-Import",
                 mode = tostring(legacy.mode or "REPLACE"),
                 marker = StripMarkerBackupMetaRecursive(CleanCopy(legacy.marker), 0),
@@ -10741,7 +10861,7 @@ do
             id = tostring(ts) .. "_" .. tostring(dmBackupSeq),
             timestamp = ts,
             date = FormatMarkerBackupTimestamp(),
-            version = tostring(opts.version or VERSION or "2.13.1"),
+            version = tostring(opts.version or VERSION or "2.13.2"),
             reason = tostring(reason or "Manual"),
             mode = opts.mode and tostring(opts.mode) or nil,
             marker = markerSnap,
@@ -10765,7 +10885,7 @@ do
                     id = tostring(bk.id or idx),
                     date = tostring(bk.date or "Unknown"),
                     timestamp = tonumber(bk.timestamp) or 0,
-                    version = tostring(bk.version or VERSION or "2.13.1"),
+                    version = tostring(bk.version or VERSION or "2.13.2"),
                     reason = tostring(bk.reason or "Manual"),
                     mode = tostring(bk.mode or "REPLACE"),
                 }
@@ -10844,7 +10964,7 @@ do
     function DM:CheckVersionUpgradeBackup(currentVersionOverride)
         if not self.db then self:InitDB() end
         MigrateLegacyMarkerBackup(self)
-        local curVer = tostring(currentVersionOverride or VERSION or "2.13.1")
+        local curVer = tostring(currentVersionOverride or VERSION or "2.13.2")
         local curMM = GetMarkerMajorMinor(curVer)
         if not curMM then return false, "invalid_version" end
 
@@ -13862,11 +13982,11 @@ DynamicMarker.CHANGELOG = {
     version = DM.version or VERSION,
     date    = "09/12/2026",
     entries = {
+        { type = "FIXED",    text = "Release v2.13.2 - Secret Action-Bar Cooldown EditMacro Deferral & Lockstep Parity (09/12/2026): Added CanSafelyEditMacroNow() checks across action slots 1..180 (guarding combat, encounters, and secret action/charge/loss-of-control cooldowns), skipped unchanged macro writes on talent and spec refreshes, added bounded deferred retries for [DynamicMark] and [DynamicKick], and synchronised standalone DynamicMarker metadata to lockstep v2.13.2." },
         { type = "IMPROVED", text = "Release v2.13.1 - Version & Coexistence Lockstep Parity (09/12/2026): Synchronised standalone DynamicMarker metadata and coexistence checks to lockstep v2.13.1 for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
         { type = "NEW",      text = "Release v2.13.0 - Zone Focus Icons, 1:1 Live Previews, Pitch OLED & Standalone Parity (09/12/2026): Added Show Focus Icons by Zone (Open World, Dungeons, Raids, PvP, Delves) in a clean 2-row card, true 1:1 top-anchored Focus Icons and World Flares previews with per-tab auto-dismissal and full zone pill labels, 2-way Back to Settings jump with highlight pulse, Pitch OLED surface theme, Readability (+1pt), Slider World-Peek, smooth Hub Window Scale drag, standardised 3-stat Obsidian header telemetry, and zero phantom scrollbars." },
         { type = "NEW",      text = "Release v2.12.0 - Rolling 5-Slot Automatic Profile Backups & Lockstep Parity (06/12/2026): Upgraded single-slot !DS1! import rollback into a rolling 5-snapshot Automatic Profile Backups history with dedicated Backups section status messages, clean version-upgrade version stamping, manual Save Backup Now, safe Pre-Restore undo, and lockstep v2.12.0 metadata and coexistence parity for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
         { type = "IMPROVED", text = "Release v2.11.6 - Version & Coexistence Lockstep Parity (29/11/2026): Synchronised standalone DynamicMarker metadata and coexistence checks to v2.11.6 for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
-        { type = "FIXED",    text = "Release v2.11.5 - Hidden Workspace Visibility Guard & Lockstep Parity (29/11/2026): Updated settings workspace reflow and action-bar/macro refresh guards to check actual on-screen visibility (IsVisible) and synchronised standalone DynamicMarker metadata to v2.11.5 for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
     },
 }
 Suite.Changelogs["DynamicMarker"] = DynamicMarker.CHANGELOG
@@ -14543,6 +14663,7 @@ evtFrame:RegisterEvent("ADDON_ACTION_FORBIDDEN")
 SafeRegisterMarkerEvent(evtFrame, "PET_BATTLE_OPENING_START")
 SafeRegisterMarkerEvent(evtFrame, "PET_BATTLE_OVER")
 SafeRegisterMarkerEvent(evtFrame, "PET_BATTLE_CLOSE")
+SafeRegisterMarkerEvent(evtFrame, "ENCOUNTER_END")
 
 evtFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
     if ADDON_FOLDER ~= "DynamicSuite" then
@@ -14810,6 +14931,19 @@ evtFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
             DM:SetEditMode(false, { fromCombat = true })
         end
 
+    elseif event == "ENCOUNTER_END" then
+        if DM.pendingFocusMacroSync or DM.pendingKickMacroSync then
+            if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+                ScheduleDeferredMacroSync(0.35, 1)
+            elseif CanSafelyEditMacroNow() then
+                if DM.pendingFocusMacroSync then
+                    DM:CreateOrUpdateFocusMarkerMacro(false)
+                end
+                if DM.pendingKickMacroSync then
+                    DM:CreateOrUpdateDynamicKickMacro(false)
+                end
+            end
+        end
     elseif event == "PLAYER_REGEN_ENABLED" then
         if DM._pendingMarkerConflictModal then
             DM:ShowMarkerConflictReloadModal()
@@ -14876,11 +15010,17 @@ evtFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
         if DM.pendingFlareBarSync then
             DM:RefreshFlareBar()
         end
-        if DM.pendingFocusMacroSync then
-            DM:CreateOrUpdateFocusMarkerMacro(false)
-        end
-        if DM.pendingKickMacroSync then
-            DM:CreateOrUpdateDynamicKickMacro(false)
+        if DM.pendingFocusMacroSync or DM.pendingKickMacroSync then
+            if _G.C_Timer and type(_G.C_Timer.After) == "function" then
+                ScheduleDeferredMacroSync(0.25, 1)
+            elseif CanSafelyEditMacroNow() then
+                if DM.pendingFocusMacroSync then
+                    DM:CreateOrUpdateFocusMarkerMacro(false)
+                end
+                if DM.pendingKickMacroSync then
+                    DM:CreateOrUpdateDynamicKickMacro(false)
+                end
+            end
         end
     end
 end)
