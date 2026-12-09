@@ -3,6 +3,15 @@
 
 ---
 
+## [Unreleased]
+
+### Delve Companion Window Support & Safe Blizzard UIPanel Auto-Discovery (09/12/2026)
+- **Added - Delve Companion & Missing Retail 12.1.5 / 12.1.7 Blizzard Panels (`DynamicSuite`):** Expanded `DesktopWindows`'s `SUPPORTED_BLIZZ_FRAMES` and load-on-demand addon triggers to include `DelvesCompanionConfigurationFrame` and `DelvesCompanionAbilityListFrame` (`Blizzard_DelvesCompanionConfiguration`), plus `GuildBankFrame`, `FlightMapFrame`, `HeroTalentsSelectionDialog`, `HousingDashboardFrame`, `ChannelFrame`, `StableFrame`, `ClickBindingFrame`, `GarrisonLandingPage`, `CovenantRenownFrame`, `ChallengesKeystoneFrame`, `ScrappingMachineFrame`, `BlackMarketFrame`, `ChromieTimeFrame`, `TabardFrame`, `GuildRegistrarFrame`, `PetitionFrame`, `InspectRecipeFrame`, `QuestLogPopupDetailFrame`, and `HelpFrame`.
+- **Added - Safe Dynamic Blizzard UIPanel Auto-Discovery (`DynamicSuite`):** Added out-of-combat auto-discovery inside `DesktopWindows`'s `ShowUIPanel` and `RegisterUIPanel` (supporting both frame-object and string-name signatures) post-hooks with a strict safety filter and expanded `EXCLUDED_BLIZZ_FRAMES` denylist so newly added Blizzard `UIPanelWindows` frames are automatically enrolled for dragging, position saving, `Ctrl+Scroll` scaling, and side-by-side z-order while strictly rejecting protected/secure HUD frames, forbidden or unnamed frames, fullscreen/modal/cinematic frames, third-party addon frames, DynamicSuite frames, and frames handled by `DynamicBags` or `DynamicDialogue`.
+- **Improved - Non-`TitleContainer` Header & Background Dragging (`DynamicSuite`):** Added portrait-aware header overlay insets (`92px` left / `58px` right on `DelvesCompanionConfigurationFrame`), passive `.Border` chrome drag hooks, and interactive child guards (`OnMouseDown` / `OnMouseUp`, `OptionsList`, `SelectionPopoutButton`, and dropdown/curio controls) so frames without a standard `TitleContainer` drag cleanly from their header or empty background without blocking close buttons, curio dropdowns, or `View Abilities`, and replaced hardcoded `"33 managed panels"` copy in `/ds` search and Suite Studio Tab 2 with plain Australian English.
+
+---
+
 ## [2.13.0] - 09/12/2026
 
 ### DynamicTalent Headless Active-Build Capture & Floating Dock UX (09/12/2026)

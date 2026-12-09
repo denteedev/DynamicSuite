@@ -7977,20 +7977,20 @@ local BUILTIN_SEARCH_SEED = {
       keywords = "fill intensity alpha pill button brightness subtle balanced bold contrast" },
     { moduleKey = "STUDIO", category = "HUD_LOOK", viewKey = "DESKTOP_WINDOWS", tabIndex = 2, tabName = "Desktop Windows & Menus", tabLabel = "Desktop Windows & Menus", slash = "/ds windows",
       title = "Keep Blizzard Windows Open Side-by-Side", highlightTitle = "Keep Blizzard Windows Open Side-by-Side",
-      desc = "Keep all 33 standard Blizzard panels (including Character, Talents & Spells, Professions, Collections, Omnium Folio, Auction House, and windowed Quest Log / World Map 'L') open side-by-side without auto-closing, with click-to-raise z-order and top-most Escape dismissal.",
-      keywords = "blizzard desktop window manager multi panel no auto close side by side quest log worldmapframe world map l talents playerspellsframe character pve merchant mail auction omnium folio generictraitframe expansionlandingpage escape click to raise z-order /ds windows /ds win" },
+      desc = "Keep Blizzard UI panels (including Character, Talents & Spells, Delve Companion, Professions, Collections, Omnium Folio, Auction House, and windowed Quest Log / World Map 'L') open side-by-side without auto-closing, with click-to-raise z-order and top-most Escape dismissal.",
+      keywords = "blizzard desktop window manager multi panel no auto close side by side delve companion delvescompanionconfigurationframe delvescompanionabilitylistframe quest log worldmapframe world map l talents playerspellsframe character pve merchant mail auction omnium folio generictraitframe expansionlandingpage escape click to raise z-order /ds windows /ds win" },
     { moduleKey = "STUDIO", category = "HUD_LOOK", viewKey = "DESKTOP_WINDOWS", tabIndex = 2, tabName = "Desktop Windows & Menus", tabLabel = "Desktop Windows & Menus", slash = "/ds windows",
       title = "Drag Blizzard Windows Anywhere (Save Position)", highlightTitle = "Drag Blizzard Windows Anywhere (Save Position)",
       desc = "Left-Click and drag any managed Blizzard window from its title bar or any empty background space (no Alt key needed), automatically clamped on-screen and saved across sessions (Right-Click title bar to reset).",
-      keywords = "drag blizzard windows anywhere move save position empty space no alt left drag clamped on screen clamp right click header reset omnium folio generictraitframe expansionlandingpage /ds windows /ds win" },
+      keywords = "drag blizzard windows anywhere move save position empty space no alt left drag clamped on screen clamp right click header reset delve companion delvescompanionconfigurationframe omnium folio generictraitframe expansionlandingpage /ds windows /ds win" },
     { moduleKey = "STUDIO", category = "HUD_LOOK", viewKey = "DESKTOP_WINDOWS", tabIndex = 2, tabName = "Desktop Windows & Menus", tabLabel = "Desktop Windows & Menus", slash = "/ds windows",
       title = "Window Ctrl+Scroll Scaling", highlightTitle = "Window Ctrl+Scroll Scaling",
       desc = "Hold Ctrl + Mousewheel on a Blizzard window header for temporary session scaling (70% to 140% in 5% steps), or Ctrl + Shift + Mousewheel anywhere on a window to save permanent scale.",
       keywords = "window ctrl scroll scaling wheel resize zoom 70% 140% session permanent scale blizzard panel /ds windows /ds win" },
     { moduleKey = "STUDIO", category = "HUD_LOOK", viewKey = "DESKTOP_WINDOWS", tabIndex = 2, tabName = "Desktop Windows & Menus", tabLabel = "Desktop Windows & Menus", slash = "/ds windows",
       title = "Reset Blizzard Window Layout", highlightTitle = "Reset Blizzard Window Layout",
-      desc = "Restore all 33 managed Blizzard windows (including Omnium Folio and windowed Quest Log / World Map) to their default 100% scale and centred positions, with automatic silent yield when BlizzMove, NoAutoClose, DeModal, MoveAny, or EllesmereUI is active.",
-      keywords = "reset blizzard window layout reset all windows default 100% scale position blizzmove noautoclose demodal moveany ellesmereui shifter leatrix elvui coexistence /ds windows /ds win" },
+      desc = "Restore all managed Blizzard UI windows (including Delve Companion, Omnium Folio, and windowed Quest Log / World Map) to their default 100% scale and centred positions, with automatic silent yield when BlizzMove, NoAutoClose, DeModal, MoveAny, or EllesmereUI is active.",
+      keywords = "reset blizzard window layout reset all windows default 100% scale position delve companion blizzmove noautoclose demodal moveany ellesmereui shifter leatrix elvui coexistence /ds windows /ds win" },
     { moduleKey = "STUDIO", category = "BAGS_QOL", viewKey = "DESKTOP_WINDOWS", tabIndex = 2, tabName = "Desktop Windows & Menus", tabLabel = "Desktop Windows & Menus", slash = "/ds windows",
       title = "Game Menu: DynamicSuite Button",
       desc = "Show or hide the 'DynamicSuite' shortcut button inside the Esc Game Menu.",
@@ -9449,7 +9449,7 @@ function addonTable.RestoreHubAfterCombat()
 end
 
 --------------------------------------------------------------------------------
--- Core Blizzard Desktop Window Manager (33 Managed Panels, True MS-Windows Behaviour)
+-- Core Blizzard Desktop Window Manager (Managed Blizzard UI Panels & Safe Auto-Discovery)
 --------------------------------------------------------------------------------
 local function SafeRegisterSuiteEvent(frame, eventName)
     if not frame or not eventName then return end
@@ -9500,6 +9500,27 @@ do
         { name = "BankFrame",                      label = "Bank" },
         { name = "AddonList",                      label = "AddOn List" },
         { name = "WorldMapFrame",                  label = "Map & Quest Log",    addon = "Blizzard_WorldMap",                  protected = true, windowedOnly = true },
+        { name = "DelvesCompanionConfigurationFrame", label = "Delve Companion",           addon = "Blizzard_DelvesCompanionConfiguration", headerInsetLeft = 92, headerInsetRight = 58 },
+        { name = "DelvesCompanionAbilityListFrame",   label = "Delve Companion Abilities", addon = "Blizzard_DelvesCompanionConfiguration" },
+        { name = "GuildBankFrame",                    label = "Guild Bank",                addon = "Blizzard_GuildBankUI" },
+        { name = "FlightMapFrame",                    label = "Flight Map",                addon = "Blizzard_FlightMap" },
+        { name = "HeroTalentsSelectionDialog",        label = "Hero Talents",              addon = "Blizzard_PlayerSpells",    protected = true },
+        { name = "HousingDashboardFrame",             label = "Housing Dashboard",         addon = "Blizzard_HousingDashboard" },
+        { name = "ChannelFrame",                      label = "Chat Channels",             addon = "Blizzard_Channels" },
+        { name = "StableFrame",                       label = "Hunter Stable",             addon = "Blizzard_StableUI" },
+        { name = "ClickBindingFrame",                 label = "Click Casting",             addon = "Blizzard_ClickBindingUI",  protected = true },
+        { name = "GarrisonLandingPage",               label = "Garrison Report",           addon = "Blizzard_GarrisonUI" },
+        { name = "CovenantRenownFrame",               label = "Covenant Renown",           addon = "Blizzard_CovenantRenown" },
+        { name = "ChallengesKeystoneFrame",           label = "Mythic+ Keystone",          addon = "Blizzard_ChallengesUI" },
+        { name = "ScrappingMachineFrame",             label = "Scrapper",                  addon = "Blizzard_ScrappingMachineUI" },
+        { name = "BlackMarketFrame",                  label = "Black Market",              addon = "Blizzard_BlackMarketUI" },
+        { name = "ChromieTimeFrame",                  label = "Timewalking Campaigns",     addon = "Blizzard_ChromieTimeUI" },
+        { name = "TabardFrame",                       label = "Tabard Design" },
+        { name = "GuildRegistrarFrame",               label = "Guild Charter" },
+        { name = "PetitionFrame",                     label = "Petition" },
+        { name = "InspectRecipeFrame",                label = "Recipe Preview",            addon = "Blizzard_Professions" },
+        { name = "QuestLogPopupDetailFrame",          label = "Quest Details" },
+        { name = "HelpFrame",                         label = "Support & Help",            addon = "Blizzard_HelpFrame" },
     }
 
     local SUPPORTED_BY_NAME = {}
@@ -9524,6 +9545,45 @@ do
     local EXCLUDED_BLIZZ_FRAMES = {
         GameMenuFrame = true,
         DelvesDifficultyPickerFrame = true,
+        SettingsPanel = true,
+        EditModeManagerFrame = true,
+        BarberShopFrame = true,
+        CharCustomizeFrame = true,
+        CinematicFrame = true,
+        MovieFrame = true,
+        PerksProgramFrame = true,
+        PlayerChoiceFrame = true,
+        QuickKeybindFrame = true,
+        KeyBindingFrame = true,
+        SplashFrame = true,
+        StoreFrame = true,
+        CatalogShopFrame = true,
+        HouseEditorFrame = true,
+        HousingControlsFrame = true,
+        HousingModelPreviewFrame = true,
+        ReadyCheckFrame = true,
+        LFGDungeonReadyDialog = true,
+        LFGDungeonReadyPopup = true,
+        LFDRoleCheckPopup = true,
+        PVPReadyDialog = true,
+        ColorPickerFrame = true,
+        OpacityFrame = true,
+        StackSplitFrame = true,
+        ReportFrame = true,
+        DeathRecapFrame = true,
+        TalkingHeadFrame = true,
+        UIErrorsFrame = true,
+        UIParent = true,
+        WorldFrame = true,
+        MinimapCluster = true,
+        ObjectiveTrackerFrame = true,
+        StatusTrackingBarManager = true,
+        OpenMailFrame = true,
+        SendMailFrame = true,
+        StaticPopup1 = true,
+        StaticPopup2 = true,
+        StaticPopup3 = true,
+        StaticPopup4 = true,
     }
 
     local SCALE_MIN  = 0.70
@@ -9539,14 +9599,26 @@ do
             EncounterJournal = true,
         },
         NON_RESTORABLE_PANELS = {
-            ItemSocketingFrame   = true,
-            TradeFrame           = true,
-            GossipFrame          = true,
-            QuestFrame           = true,
-            ItemUpgradeFrame     = true,
-            ItemInteractionFrame = true,
-            BankFrame            = true,
-            GuildBankFrame       = true,
+            ItemSocketingFrame         = true,
+            TradeFrame                 = true,
+            GossipFrame                = true,
+            QuestFrame                 = true,
+            ItemUpgradeFrame           = true,
+            ItemInteractionFrame       = true,
+            BankFrame                  = true,
+            GuildBankFrame             = true,
+            FlightMapFrame             = true,
+            HeroTalentsSelectionDialog = true,
+            StableFrame                = true,
+            TabardFrame                = true,
+            GuildRegistrarFrame        = true,
+            PetitionFrame              = true,
+            BlackMarketFrame           = true,
+            ScrappingMachineFrame      = true,
+            ChallengesKeystoneFrame    = true,
+            ChromieTimeFrame           = true,
+            InspectRecipeFrame         = true,
+            HelpFrame                  = true,
         },
         HEADER_OVERLAY_OFFSET         = 25,
         blizzWinState                 = setmetatable({}, { __mode = "k" }),
@@ -9610,6 +9682,7 @@ do
     DesktopWindows.SUPPORTED_BLIZZ_FRAMES  = SUPPORTED_BLIZZ_FRAMES
     DesktopWindows.SUPPORTED_BY_NAME       = SUPPORTED_BY_NAME
     DesktopWindows.SUPPORTED_ADDON_TRIGGER = SUPPORTED_ADDON_TRIGGER
+    DesktopWindows.EXCLUDED_BLIZZ_FRAMES   = EXCLUDED_BLIZZ_FRAMES
 
     function W.SafeRemoveTableKey(tbl, key)
         if type(tbl) ~= "table" or key == nil then return end
@@ -9911,7 +9984,10 @@ do
                     or cur.talentID ~= nil or cur.GetElementData ~= nil or cur.elementData ~= nil
                     or cur.spellBookItemInfo ~= nil or cur.spellBookItemSlotIndex ~= nil
                     or cur.tabID ~= nil or cur.GetTabID ~= nil or cur.isTab ~= nil
-                    or cur.scrollPercentage ~= nil or cur.Thumb ~= nil or cur.Track ~= nil or cur.panExtent ~= nil then
+                    or cur.scrollPercentage ~= nil or cur.Thumb ~= nil or cur.Track ~= nil or cur.panExtent ~= nil
+                    or cur.OptionsList ~= nil or cur.SelectionPopoutButton ~= nil or cur.Popout ~= nil
+                    or cur.menuGenerator ~= nil or cur.SetupMenu ~= nil or cur.ToggleMenu ~= nil
+                    or cur.OpenMenu ~= nil or cur.curioType ~= nil or cur.optionID ~= nil then
                     return false
                 end
                 if type(cur.GetScript) == "function" then
@@ -9923,6 +9999,10 @@ do
                     if ok3 and sDrag then return false end
                     local okR, sRecv = pcall(cur.GetScript, cur, "OnReceiveDrag")
                     if okR and sRecv then return false end
+                    local okMD, sMD = pcall(cur.GetScript, cur, "OnMouseDown")
+                    if okMD and sMD then return false end
+                    local okMU, sMU = pcall(cur.GetScript, cur, "OnMouseUp")
+                    if okMU and sMU then return false end
                 end
             end
             if rootFrame.TitleContainer and cur == rootFrame.TitleContainer then
@@ -9988,6 +10068,11 @@ do
         WeeklyRewardsFrame             = true,
         MajorFactionRenownFrame        = true,
         AddonList                      = true,
+        HeroTalentsSelectionDialog     = true,
+        HousingDashboardFrame          = true,
+        ClickBindingFrame              = true,
+        HelpFrame                      = true,
+        FlightMapFrame                 = true,
     }
 
     local function GetFrameLiveScale(frame)
@@ -10174,7 +10259,11 @@ do
 
     local function GetCanonicalPanelDefault(frameName, frame)
         local defScale = GetDefaultFrameScale(frameName, frame)
-        if CANONICAL_CENTER_PANELS[frameName] then
+        local orig = W.origUIPanelInfo[frameName]
+        local uipArea = (orig and orig.area)
+            or (type(_G.UIPanelWindows) == "table" and _G.UIPanelWindows[frameName] and _G.UIPanelWindows[frameName].area)
+            or nil
+        if CANONICAL_CENTER_PANELS[frameName] or uipArea == "center" or uipArea == "doublewide" then
             return "CENTER", "CENTER", 0, 0, defScale
         end
         return "TOPLEFT", "TOPLEFT", 16, -116, defScale
@@ -10585,6 +10674,176 @@ do
             return false
         end
         return false
+    end
+
+    local SAFE_AUTODISCOVER_AREAS = {
+        left = true,
+        center = true,
+        right = true,
+        doublewide = true,
+    }
+
+    local SAFE_AUTODISCOVER_STRATA = {
+        LOW = true,
+        MEDIUM = true,
+        HIGH = true,
+    }
+
+    local UNSAFE_AUTODISCOVER_PREFIXES = {
+        "^StaticPopup",
+        "^DynamicSuite", "^DynamicMarker", "^DynamicBags", "^DynamicBank",
+        "^DynamicPrep", "^DynamicTalent", "^DynamicChat", "^DynamicMail",
+        "^DynamicVault", "^DynamicDialogue", "^DynamicCursor", "^DynamicGroup",
+        "^DynamicFPS", "^DynamicZoom", "^DynamicLoad",
+        "^ElvUI", "^Ellesmere", "^EUI_", "^WeakAuras", "^Plater", "^Details",
+        "^DBM", "^BigWigs", "^Baganator", "^BetterBags", "^ArkInventory",
+        "^AdiBags", "^TradeSkillMaster", "^TSM", "^Auctionator", "^MRT",
+        "^ExRT", "^AceGUI", "^Lib", "^TomTom", "^HandyNotes", "^Leatrix",
+        "^BlizzMove", "^MoveAny", "^DialogueUI", "^Immersion", "^Storyline",
+        "^Narcissus", "^Plumber", "^WIM", "^Postal", "^Prat", "^Altoholic",
+        "^RaiderIO", "^OmniCD", "^Cell", "^VuhDo", "^Grid2", "^HealBot",
+        "^Bartender", "^Dominos",
+        "^ActionBar", "^MultiBar", "^MainMenuBar", "^CompactRaid", "^CompactParty",
+        "^UnitFrame", "^PlayerFrame", "^TargetFrame", "^FocusFrame", "^Boss%d",
+        "^ArenaEnemy", "^NamePlate", "^ChatFrame", "^GameTooltip", "^DropDownList",
+        "^Menu", "^Cinematic", "^Movie", "^Barber", "^CharCustomize", "^EditMode",
+        "^SettingsPanel", "^GameMenu", "^HouseEditor", "^QuickKeybind",
+        "^CatalogShop", "^StoreFrame", "^SplashFrame",
+    }
+
+    function W.IsEligibleForAutoEnroll(frame, frameName, panelAttrs)
+        if InCombat() or DesktopWindows:IsMasterDisabled() or DesktopWindows:IsYielding() then
+            return false
+        end
+        if type(frame) ~= "table" or W.SafeIsSecretVal(frame) then
+            return false
+        end
+        local resolvedName = frameName or W.SafeFrameName(frame)
+        if W.SafeIsSecretVal(resolvedName) or type(resolvedName) ~= "string" or resolvedName == "" then
+            return false
+        end
+        if _G[resolvedName] ~= frame then
+            return false
+        end
+        if SUPPORTED_BY_NAME[resolvedName] or EXCLUDED_BLIZZ_FRAMES[resolvedName] or IsHandledBySuiteReplacement(resolvedName) then
+            return false
+        end
+        for _, pat in ipairs(UNSAFE_AUTODISCOVER_PREFIXES) do
+            if resolvedName:find(pat) ~= nil then
+                return false
+            end
+        end
+        if type(frame.IsForbidden) == "function" then
+            local okForb, forb = pcall(frame.IsForbidden, frame)
+            if not okForb or W.SafeIsSecretVal(forb) or forb == true then
+                return false
+            end
+        end
+        if type(frame.GetObjectType) == "function" then
+            local okT, objType = pcall(frame.GetObjectType, frame)
+            if not okT or W.SafeIsSecretVal(objType) or objType ~= "Frame" then
+                return false
+            end
+        end
+        if _G.UIParent and type(frame.GetParent) == "function" then
+            local okP, parent = pcall(frame.GetParent, frame)
+            if not okP or W.SafeIsSecretVal(parent) or parent ~= _G.UIParent then
+                return false
+            end
+        end
+        if type(frame.IsProtected) == "function" then
+            local okProt, isProt, isExpProt = pcall(frame.IsProtected, frame)
+            if not okProt or W.SafeIsSecretVal(isProt) or W.SafeIsSecretVal(isExpProt) or isProt == true or isExpProt == true then
+                return false
+            end
+        end
+        if type(frame.CanChangeProtectedState) == "function" then
+            local okCan, canChange = pcall(frame.CanChangeProtectedState, frame)
+            if not okCan or W.SafeIsSecretVal(canChange) or canChange == false then
+                return false
+            end
+        end
+        if type(_G.issecurevariable) == "function" then
+            local okSec, isSec, taintSource = pcall(_G.issecurevariable, _G, resolvedName)
+            if okSec and not W.SafeIsSecretVal(isSec) and isSec == false then
+                local isBlizzTaint = (not W.SafeIsSecretVal(taintSource)) and type(taintSource) == "string" and (taintSource:find("^Blizzard_") ~= nil)
+                if not isBlizzTaint then
+                    return false
+                end
+            end
+        end
+
+        local uipEntry = (type(_G.UIPanelWindows) == "table") and _G.UIPanelWindows[resolvedName] or nil
+        if W.SafeIsSecretVal(uipEntry) or type(uipEntry) ~= "table" then
+            uipEntry = nil
+        end
+        local attrInfo = (type(panelAttrs) == "table" and not W.SafeIsSecretVal(panelAttrs)) and panelAttrs or nil
+
+        local attrDefined, attrEnabled, attrArea, attrFullCover = nil, nil, nil, nil
+        if type(frame.GetAttribute) == "function" then
+            local okD, vD = pcall(frame.GetAttribute, frame, "UIPanelLayout-defined")
+            if okD and not W.SafeIsSecretVal(vD) then attrDefined = vD end
+            local okE, vE = pcall(frame.GetAttribute, frame, "UIPanelLayout-enabled")
+            if okE and not W.SafeIsSecretVal(vE) then attrEnabled = vE end
+            local okA, vA = pcall(frame.GetAttribute, frame, "UIPanelLayout-area")
+            if okA and not W.SafeIsSecretVal(vA) then attrArea = vA end
+            local okF, vF = pcall(frame.GetAttribute, frame, "UIPanelLayout-fullScreenCover")
+            if okF and not W.SafeIsSecretVal(vF) then attrFullCover = vF end
+        end
+
+        local hasUIPanelReg = (uipEntry ~= nil) or (attrInfo ~= nil) or (attrDefined ~= nil and attrDefined ~= false and attrDefined ~= 0)
+        if not hasUIPanelReg or attrEnabled == false then
+            return false
+        end
+        if (uipEntry and uipEntry.fullScreenCover == true) or (attrInfo and attrInfo.fullScreenCover == true) or (attrFullCover == true) then
+            return false
+        end
+        local area = (uipEntry and uipEntry.area) or (attrInfo and attrInfo.area) or attrArea
+        if W.SafeIsSecretVal(area) or type(area) ~= "string" or not SAFE_AUTODISCOVER_AREAS[area] then
+            return false
+        end
+        if type(frame.GetFrameStrata) == "function" then
+            local okS, strata = pcall(frame.GetFrameStrata, frame)
+            if okS and not W.SafeIsSecretVal(strata) and type(strata) == "string" and not SAFE_AUTODISCOVER_STRATA[strata] then
+                return false
+            end
+        end
+        if _G.UIParent and type(_G.UIParent.GetWidth) == "function" and type(_G.UIParent.GetHeight) == "function"
+            and type(frame.GetWidth) == "function" and type(frame.GetHeight) == "function" then
+            local okUW, rawUW = pcall(_G.UIParent.GetWidth, _G.UIParent)
+            local okUH, rawUH = pcall(_G.UIParent.GetHeight, _G.UIParent)
+            local okFW, rawFW = pcall(frame.GetWidth, frame)
+            local okFH, rawFH = pcall(frame.GetHeight, frame)
+            local uipW = okUW and SafeNum(rawUW, 0) or 0
+            local uipH = okUH and SafeNum(rawUH, 0) or 0
+            local fw = okFW and SafeNum(rawFW, 0) or 0
+            local fh = okFH and SafeNum(rawFH, 0) or 0
+            if uipW > 0 and uipH > 0 and fw >= (uipW * 0.92) and fh >= (uipH * 0.92) then
+                return false
+            end
+        end
+        return true
+    end
+
+    function W.TryAutoEnrollBlizzardPanel(frame, frameName, panelAttrs)
+        local fName = frameName or W.SafeFrameName(frame)
+        if W.SafeIsSecretVal(fName) or type(fName) ~= "string" or fName == "" then
+            return false
+        end
+        local targetFrame = frame or _G[fName]
+        if not targetFrame then
+            return false
+        end
+        if SUPPORTED_BY_NAME[fName] then
+            return true
+        end
+        if not W.IsEligibleForAutoEnroll(targetFrame, fName, panelAttrs) then
+            return false
+        end
+        local spec = { name = fName, label = fName, autoDiscovered = true }
+        table.insert(SUPPORTED_BLIZZ_FRAMES, spec)
+        SUPPORTED_BY_NAME[fName] = spec
+        return true
     end
 
     function W.SyncPanelLayoutDetachment(frame, frameName)
@@ -11593,9 +11852,21 @@ do
 
         local ov = CreateFrame("Frame", nil, frame)
         W.passiveChrome[ov] = true
-        ov:SetPoint("TOPLEFT", frame, "TOPLEFT", 24, -2)
-        ov:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -58, -2)
-        ov:SetHeight(28)
+        local spec = frameName and SUPPORTED_BY_NAME[frameName]
+        local leftInset = (spec and type(spec.headerInsetLeft) == "number") and spec.headerInsetLeft or nil
+        if not leftInset then
+            if not frame.TitleContainer and (frame.CompanionPortraitFrame or frame.PortraitContainer or frame.portrait) then
+                leftInset = 76
+            else
+                leftInset = 24
+            end
+        end
+        local rightInset = (spec and type(spec.headerInsetRight) == "number") and spec.headerInsetRight or 58
+        local hdrHeight = (spec and type(spec.headerHeight) == "number") and spec.headerHeight or 28
+        local topOffset = (spec and type(spec.headerTopOffset) == "number") and spec.headerTopOffset or -2
+        ov:SetPoint("TOPLEFT", frame, "TOPLEFT", leftInset, topOffset)
+        ov:SetPoint("TOPRIGHT", frame, "TOPRIGHT", -rightInset, topOffset)
+        ov:SetHeight(hdrHeight)
         st.overlay = ov
         W.SyncHeaderOverlayLevel(frame, st)
 
@@ -11833,19 +12104,26 @@ do
 
     local function AttachPassiveChromeDragHooks(frame, frameName, st)
         if not frame or not st or InCombat() then return end
-        local chromeKeys = { "NineSlice", "Bg", "Inset", "LeftInset", "RightInset", "BottomInset", "TitleContainer", "BorderFrame" }
+        local chromeKeys = { "NineSlice", "Bg", "Inset", "LeftInset", "RightInset", "BottomInset", "TitleContainer", "BorderFrame", "Border" }
         for _, key in ipairs(chromeKeys) do
             local child = frame[key]
             if type(child) == "table" and not (child.IsForbidden and child:IsForbidden()) then
                 if key == "TitleContainer" then
                     AttachTitleContainerDragHooks(frame, frameName, st)
                 elseif not W.passiveChromeHooked[child] then
-                    W.passiveChrome[child] = true
-                    W.passiveChromeHooked[child] = true
-                    if not InCombat() and type(child.RegisterForDrag) == "function" then
-                        pcall(child.RegisterForDrag, child, "LeftButton")
+                    local isPassiveFrame = (type(child.HookScript) == "function")
+                    if isPassiveFrame and type(child.GetObjectType) == "function" then
+                        local okT, objType = pcall(child.GetObjectType, child)
+                        if not okT or W.SafeIsSecretVal(objType) or objType ~= "Frame" then
+                            isPassiveFrame = false
+                        end
                     end
-                    if type(child.HookScript) == "function" then
+                    if isPassiveFrame then
+                        W.passiveChrome[child] = true
+                        W.passiveChromeHooked[child] = true
+                        if not InCombat() and type(child.RegisterForDrag) == "function" then
+                            pcall(child.RegisterForDrag, child, "LeftButton")
+                        end
                         pcall(child.HookScript, child, "OnDragStart", function(_, button)
                             if button ~= nil and (W.SafeIsSecretVal(button) or button ~= "LeftButton") then return end
                             if InCombat() or DesktopWindows:IsYielding() or IsWorldMapMaximized(frame, frameName) then return end
@@ -12645,6 +12923,9 @@ do
         if not closeBtn and frame.BorderFrame and frame.BorderFrame.CloseButton then
             closeBtn = frame.BorderFrame.CloseButton
         end
+        if not closeBtn and frame.Border and frame.Border.CloseButton then
+            closeBtn = frame.Border.CloseButton
+        end
         if closeBtn and type(closeBtn.HookScript) == "function" and not W.closeHooked[closeBtn] then
             W.closeHooked[closeBtn] = true
             closeBtn:HookScript("OnMouseDown", function(_, mouseBtn)
@@ -12892,13 +13173,29 @@ do
 
         if not W.registerUIPanelHooked and type(_G.RegisterUIPanel) == "function" then
             W.registerUIPanelHooked = true
-            _G.hooksecurefunc("RegisterUIPanel", function(name)
-                if W.SafeIsSecretVal(name) or type(name) ~= "string" or not SUPPORTED_BY_NAME[name] or EXCLUDED_BLIZZ_FRAMES[name] then return end
-        if InCombat() then return end
-                AttachFrameHooks(name)
-                local bf = _G[name]
+            _G.hooksecurefunc("RegisterUIPanel", function(arg1, arg2)
+                if InCombat() or DesktopWindows:IsMasterDisabled() or DesktopWindows:IsYielding() then return end
+                if W.SafeIsSecretVal(arg1) then return end
+                local fName, bf = nil, nil
+                if type(arg1) == "string" then
+                    fName = arg1
+                    bf = _G[fName]
+                elseif type(arg1) == "table" then
+                    bf = arg1
+                    fName = W.SafeFrameName(arg1)
+                else
+                    return
+                end
+                if not fName or fName == "" or EXCLUDED_BLIZZ_FRAMES[fName] or IsHandledBySuiteReplacement(fName) then return end
+                if not SUPPORTED_BY_NAME[fName] then
+                    if not W.TryAutoEnrollBlizzardPanel(bf, fName, arg2) then
+                        return
+                    end
+                end
+                AttachFrameHooks(fName)
+                bf = bf or _G[fName]
                 if bf then
-                    W.SyncPanelLayoutDetachment(bf, name)
+                    W.SyncPanelLayoutDetachment(bf, fName)
                 end
             end)
         end
@@ -12926,7 +13223,11 @@ do
                     end
                     return
                 end
-                if not SUPPORTED_BY_NAME[fName] then return end
+                if not SUPPORTED_BY_NAME[fName] then
+                    if DesktopWindows:IsMasterDisabled() or not W.TryAutoEnrollBlizzardPanel(frame, fName) then
+                        return
+                    end
+                end
                 if IsHandledBySuiteReplacement(fName) then
                     W.openPanelsSnapshot[fName] = nil
                     W.RemoveFromZOrderStack(fName)
