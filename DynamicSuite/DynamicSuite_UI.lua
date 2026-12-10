@@ -6143,7 +6143,7 @@ local function BuildSuiteStudioProfilesTab(tvChild, updateScrollFn, mainWin)
                     row.reasonPill.txt:SetTextColor(1, 1, 1, 0.98)
                 end
                 row.metaFS:SetText(string.format("|cFFFFFFFF%s|r   |cFF475569|||r   v%s   |cFF475569|||r   %d sections",
-                    tostring(bk.date or "Unknown"), tostring(bk.version or addonTable.ADDON_VERSION or "2.13.2"), tonumber(bk.moduleCount) or 0))
+                    tostring(bk.date or "Unknown"), tostring(bk.version or addonTable.ADDON_VERSION or "2.13.3"), tonumber(bk.moduleCount) or 0))
                 row.restoreBtn.label:SetText("Restore")
                 row.restoreBtn.label:SetTextColor(0.88, 0.91, 0.96, 1.0)
                 row.restoreBtn.dsBorder:SetColor(0.24, 0.28, 0.36, 0.90)
@@ -14060,48 +14060,48 @@ function addonTable.CreateMainConfigUI()
     f.supportView = supportView
 
     do
-    local DS_LIVE_VER = tostring(addonTable.ADDON_VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.2"):gsub("^[vV]", "")
+    local DS_LIVE_VER = tostring(addonTable.ADDON_VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.3"):gsub("^[vV]", "")
     local DS_LIVE_VER_TAG = "v" .. DS_LIVE_VER
     local DS_CHANGELOG_MODULES = {
         {
             key = "suite",
             tabLabel = "DynamicLoad",
             ver = DS_LIVE_VER_TAG,
-            date = "09/12/2026 (Retail 12.1.5 / 12.1.7)",
+            date = "10/12/2026 (Retail 12.1.5 / 12.1.7)",
             title = "DynamicSuite Hub & DynamicLoad " .. DS_LIVE_VER_TAG,
             subtitle = "Context-Aware Addon Manager, Suite Studio, Desktop Window Manager & Auto-Yield Engine (/dl, /ds)",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_load.tga",
             openView = "DYNAMICLOAD",
             items = {
+                { badge = "FIXED",    title = "v2.13.3 Release (10/12/2026): DynamicChat Zero-Taint Raid Tab Fading & Visible Tab Labels", desc = "Eliminated FrameUtil.lua startAlpha secret-value taint during Mythic raid combat by removing all SetAlpha calls and UIFrameIsFading/UIFrameIsFlashing probes on Blizzard ChatFrame1, ChatFrame*Tab, ChatFrame*Background/ButtonFrame/ScrollBar, and GeneralDockManager fade-managed regions plus guarding combat/lockdown FCF_SelectDockFrame cycling; and fixed blank General, Combat Log, and whisper tab labels via SetIgnoreParentAlpha(true), OVERLAY draw layering, full-height anchors, and FRIZQT font fallback." },
                 { badge = "FIXED",    title = "v2.13.2 Release (09/12/2026): Retail 12.1.7 ActionBar, StanceBar & ZoneAbility Zero-Taint Hardening", desc = "Eliminated shared UIPanel, EditMode, UISpecialFrames, and EditMacro taint paths across DesktopWindows, DynamicBags, DynamicChat, DynamicTalent, DynamicPrep, and DynamicMarker: kept Blizzard's UIPanelWindows, UIPanelLayout-* attributes, and UISpecialFrames slots untouched, switched GameMenuFrame suppression to direct Hide(), moved ChatFrame1 layout hooks to EventRegistry EditMode.Exit with raw *Base positioning/scaling, and guarded EditMacro calls against secret action-bar cooldowns with bounded post-combat retries." },
                 { badge = "NEW",      title = "v2.13.1 Release (09/12/2026): Delve Companion Window Support, Safe UIPanel Auto-Discovery & Native Bag Slot Clicks", desc = "Expanded DesktopWindows with Delve Companion and 19 additional Retail 12.1.5 / 12.1.7 Blizzard panels plus safe out-of-combat Blizzard UIPanel auto-discovery and portrait-aware header/background dragging without blocking interactive controls; and switched DynamicBags live slots to Blizzard's pure native bag item button template so Left-Clicking picks up items and targets spells cleanly instead of equipping gear." },
                 { badge = "NEW",      title = "v2.13.0 Release (09/12/2026): Pitch OLED, Shared Sound Picker, 1:1 Live Previews, Safe Resets & 13-Module Polish", desc = "Locked in the always-on 4/3/3/3 Left Suite Rail with single-line rows and slim icon toggle; added Pitch OLED surface theme, Comfortable Readability (+1pt), Slider World-Peek, and a shared searchable Sound Picker (10 chimes + 7 Blizzard sounds + external packs) with per-module alert toggles; added guarded Safe Resets & Uninstall Cleanup (Reset Module, Reset Suite with auto-backup, Restore Blizzard Defaults); added exact Edit HUD targeting, 2-way Back to Suite jumps, centralised Live Preview auto-dismissal, standardised 3-stat Obsidian header telemetry across all 13 modules, and zero phantom scrollbars." },
                 { badge = "NEW",      title = "v2.12.0 Release (06/12/2026): 4/3/3/3 Collapsible Rail, 5-Slot Auto Backups & EUI 10.0 Coexistence", desc = "Rebalanced the Left Suite Rail into 4/3/3/3 collapsible categories with live rail search filtering, full 13-module search coverage, Reset Sort hover guidance and active accent highlight, and compact YIELD badges; upgraded !DS1! import rollback into rolling 5-slot Automatic Profile Backups with dedicated Backups card status messages and clean version-upgrade stamping; added smart EllesmereUI 10.0+ Blizzard Skins+ Quest/Gossip coexistence; and added automated secret-value chaos regression coverage." },
-                { badge = "FIXED",    title = "v2.11.6 Release (29/11/2026): Raid & Whisper Secret-String / HistoryKeeper Zero-Taint Fixes", desc = "Eliminated remaining Midnight 12.1.5 / 12.1.7 raid secret-string and HistoryKeeper taint errors across DynamicChat (removed auto-reopen of whisper tabs, inline General replay, and per-frame ChatFrame/EditBox instance/mixin hooks while keeping all saved history in Copy Chat), DynamicBags (safe StaticPopup_OnShow post-hooks instead of StaticPopupDialogs), DynamicFPS (Sound_EnableErrorSpeech only without hijacking UIErrorsFrame, plus combat-guarded BossBanner), and DynamicPrep (secret-guarded popup/unit name checks)." },
             },
         },
         {
             key = "marker",
             tabLabel = "DynamicMarker",
             ver = DS_LIVE_VER_TAG,
-            date = "09/12/2026 (Retail 12.1.5 / 12.1.7)",
+            date = "10/12/2026 (Retail 12.1.5 / 12.1.7)",
             title = "DynamicMarker " .. DS_LIVE_VER_TAG,
             subtitle = "Modifier-Free Target Marking, World Flares & Multi-Spec Interrupt Macro (/dm)",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_marker.tga",
             openModule = "DynamicMarker",
             items = {
+                { badge = "IMPROVED", title = "v2.13.3 Release (10/12/2026): Version & Coexistence Lockstep Parity", desc = "Synchronised standalone DynamicMarker metadata and coexistence checks to lockstep v2.13.3 for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
                 { badge = "FIXED",    title = "v2.13.2 Release (09/12/2026): Secret Action-Bar Cooldown EditMacro Deferral & Lockstep Parity", desc = "Added CanSafelyEditMacroNow() checks across action slots 1..180 (guarding combat, encounters, and secret action/charge/loss-of-control cooldowns), skipped unchanged macro writes on talent/spec refreshes, added bounded deferred macro retries for [DynamicMark] and [DynamicKick], and synchronised standalone DynamicMarker metadata to lockstep v2.13.2." },
                 { badge = "IMPROVED", title = "v2.13.1 Release (09/12/2026): Version & Coexistence Lockstep Parity", desc = "Synchronised standalone DynamicMarker metadata and coexistence checks to lockstep v2.13.1 for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
                 { badge = "NEW",      title = "v2.13.0 Release (09/12/2026): Zone Focus Icons, 1:1 Live Previews, Pitch OLED & Standalone Parity", desc = "Added Show Focus Icons by Zone (Open World, Dungeons, Raids, PvP, Delves) in a clean 2-row card, true 1:1 top-anchored Focus Icons and World Flares previews with per-tab auto-dismissal and full zone pill labels, 2-way Back to Settings jump with highlight pulse, Pitch OLED surface theme, Readability (+1pt), Slider World-Peek, smooth Hub Window Scale drag, standardised 3-stat Obsidian header telemetry, and zero phantom scrollbars." },
                 { badge = "NEW",      title = "v2.12.0 Release (06/12/2026): Rolling 5-Slot Automatic Profile Backups & Lockstep Parity", desc = "Upgraded single-slot !DS1! rollback into a rolling 5-snapshot Automatic Profile Backups history with dedicated Backups section status messages, clean version-upgrade version stamping, manual Save Backup Now, safe Pre-Restore undo, and lockstep v2.12.0 coexistence parity for Retail 12.1.5 / 12.1.7." },
-                { badge = "IMPROVED", title = "v2.11.6 Release (29/11/2026): Version & Coexistence Lockstep Parity", desc = "Synchronised standalone DynamicMarker metadata and coexistence checks to lockstep v2.11.6 for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
             },
         },
         {
             key = "zoom",
             tabLabel = "DynamicZoom",
             ver = DS_LIVE_VER_TAG,
-            date = "09/12/2026 (Retail 12.1.5 / 12.1.7)",
+            date = "10/12/2026 (Retail 12.1.5 / 12.1.7)",
             title = "DynamicZoom " .. DS_LIVE_VER_TAG,
             subtitle = "39-Yard Max Camera Zoom, Fast Scroll & See-Through Foliage (/dz)",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_zoom.tga",
@@ -14118,7 +14118,7 @@ function addonTable.CreateMainConfigUI()
             key = "fps",
             tabLabel = "DynamicFPS",
             ver = DS_LIVE_VER_TAG,
-            date = "09/12/2026 (Retail 12.1.5 / 12.1.7)",
+            date = "10/12/2026 (Retail 12.1.5 / 12.1.7)",
             title = "DynamicFPS " .. DS_LIVE_VER_TAG,
             subtitle = "Instant Per-Zone Graphics Switcher & Boss Ground-Effect Protection (/dfps)",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_fps.tga",
@@ -14135,7 +14135,7 @@ function addonTable.CreateMainConfigUI()
             key = "prep",
             tabLabel = "DynamicPrep",
             ver = DS_LIVE_VER_TAG,
-            date = "09/12/2026 (Retail 12.1.5 / 12.1.7)",
+            date = "10/12/2026 (Retail 12.1.5 / 12.1.7)",
             title = "DynamicPrep " .. DS_LIVE_VER_TAG,
             subtitle = "Readiness Omni-Bar, Clickable Raid Buffs & World/Survival QoL (/dprep)",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_prep.tga",
@@ -14152,7 +14152,7 @@ function addonTable.CreateMainConfigUI()
             key = "talent",
             tabLabel = "DynamicTalent",
             ver = DS_LIVE_VER_TAG,
-            date = "09/12/2026 (Retail 12.1.5 / 12.1.7)",
+            date = "10/12/2026 (Retail 12.1.5 / 12.1.7)",
             title = "DynamicTalent " .. DS_LIVE_VER_TAG,
             subtitle = "Unlimited Talent Loadouts, Talent Window Dock & Raid/M+/PvP/Zone Binds (/dt)",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_talent.tga",
@@ -14169,7 +14169,7 @@ function addonTable.CreateMainConfigUI()
             key = "cursor",
             tabLabel = "DynamicCursor",
             ver = DS_LIVE_VER_TAG,
-            date = "09/12/2026 (Retail 12.1.5 / 12.1.7)",
+            date = "10/12/2026 (Retail 12.1.5 / 12.1.7)",
             title = "DynamicCursor " .. DS_LIVE_VER_TAG,
             subtitle = "Cursor Ring, Radial GCD & Cast Arc, Character Crosshair, Find My Cursor & Trail (/dcur)",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_cursor.tga",
@@ -14184,7 +14184,7 @@ function addonTable.CreateMainConfigUI()
             key = "group",
             tabLabel = "DynamicGroup",
             ver = DS_LIVE_VER_TAG,
-            date = "09/12/2026 (Retail 12.1.5 / 12.1.7)",
+            date = "10/12/2026 (Retail 12.1.5 / 12.1.7)",
             title = "DynamicGroup " .. DS_LIVE_VER_TAG,
             subtitle = "Premade LFG Datacentre Region Filter, Live Roster & Auto-Invite Engine (/dgroup)",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_group.tga",
@@ -14201,7 +14201,7 @@ function addonTable.CreateMainConfigUI()
             key = "bags",
             tabLabel = "DynamicBags",
             ver = DS_LIVE_VER_TAG,
-            date = "09/12/2026 (Retail 12.1.5 / 12.1.7)",
+            date = "10/12/2026 (Retail 12.1.5 / 12.1.7)",
             title = "DynamicBags " .. DS_LIVE_VER_TAG,
             subtitle = "Zero-Lag Virtual Category Bags, Remote Bank & Alt Inventory Vault (/dbag)",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_bags.tga",
@@ -14218,24 +14218,24 @@ function addonTable.CreateMainConfigUI()
             key = "chat",
             tabLabel = "DynamicChat",
             ver = DS_LIVE_VER_TAG,
-            date = "09/12/2026 (Retail 12.1.5 / 12.1.7)",
+            date = "10/12/2026 (Retail 12.1.5 / 12.1.7)",
             title = "DynamicChat " .. DS_LIVE_VER_TAG,
             subtitle = "Target Whisper (/ww), Sound Alerts, Smoked-Glass Chat Skin & History Retention (/dchat)",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_chat.tga",
             openModule = "DynamicChat",
             items = {
+                { badge = "FIXED",    title = "v2.13.3 Release (10/12/2026): Zero-Taint Raid Tab Fading & Visible Tab Labels", desc = "Stopped calling SetAlpha or fade probes on Blizzard ChatFrame1, ChatFrame*Tab (including Combat Log and temporary whisper tabs), ChatFrame*Background/ButtonFrame/ScrollBar, and GeneralDockManager fade-managed regions, guarded tab-bar FCF_SelectDockFrame cycling during combat and raid chat lockdown, and kept all standard and whisper tab labels crisp above the Obsidian tab bar via SetIgnoreParentAlpha(true), OVERLAY draw layering, full-height anchors, and automatic FRIZQT font fallback." },
                 { badge = "FIXED",    title = "v2.13.2 Release (09/12/2026): EditMode Zero-Taint Chat Positioning & Raw *Base Scaling", desc = "Replaced direct EditModeManagerFrame and UIParent_ManageFramePositions hooks with Blizzard's official EventRegistry EditMode.Exit callback and routed all ChatFrame1 positioning and scaling (including Shift-drag and resets) through raw ClearAllPointsBase / SetPointBase / SetScaleBase helpers." },
                 { badge = "IMPROVED", title = "v2.13.0 Release (09/12/2026): Shared Sound Picker, Exact Edit HUD Targeting & Phantom Scrollbar Fixes", desc = "Wired channel and mention alert sound settings to the unified Suite Sound Library and searchable Sound Picker, fixed exact Edit HUD targeting and 2-way Back to Suite navigation for Chat Frame, standardised 3-stat Obsidian header telemetry, and eliminated phantom scrollbars across dropdowns and panels." },
                 { badge = "FIXED",    title = "v2.8.1 Release (22/11/2026): Chat Input Box Focus Error Fix", desc = "Fixed a Retail 12.1.5 Lua error when action bars shifted or Blizzard refreshed the chat layout while the chat input box had a protected focus state. DynamicChat now tracks focus via ChatFrame focus events and guards visibility checks safely across both DynamicSuite and standalone DynamicChat." },
                 { badge = "FIXED",    title = "v2.3.0 Release: Font Dropdown Popover & 3-Way Scrollbar Upgrade, PrintMsg Fixes & Custom Reload Modal", desc = "Fixed OpenFontDropdownMenu activeDropdownMenu tracking, click-catcher activation, owner button OnHide auto-close, and chevron sync; upgraded DynamicChatFontDropdownMenu, DynamicChatSoundDropdownPopover, CreateObsidianScrollArea, and DynamicChatHistoryModal to full 3-way interactive 4px Obsidian scrollbars; replaced undefined PrintChat calls with PrintMsg across keyword saving, custom sound testing/adding, and /dc mute; replaced StaticPopupDialogs['DYNAMICCHAT_RELOAD_PROMPT'] with DynamicChatReloadPromptModal (#0B0D12 dark-obsidian + #F97316 Blaze Orange modal); and registered CloseActiveDropdown with UI.RegisterPopupCloser." },
-                { badge = "NEW",      title = "External Sound Discovery (LibSharedMedia-3.0, DBM, EXBOSS, BigWigs, WeakAuras, ElvUI), Curated Blizzard Default Sounds & Self-Whisper Alerts", desc = "Removed temporary .wav sound files and LibSharedMedia .wav registration in favour of 7 curated native Blizzard SOUNDKIT alerts (Blizzard Raid Warning, Blizzard Whisper, Blizzard Battle.net, Blizzard Ready Check, Blizzard Map Ping, Blizzard Auction Bell, and Blizzard Quest Complete) with dual PlaySound / PlaySoundFile routing; configured clean Blizzard defaults across Tab 3's CHAT NOTIFICATION SOUNDS section (Whisper & Battle.net Whisper, Guild & Officer Chat, Party & Instance Chat, Raid & Raid Warning, and Say & Yell off by default) with automatic legacy ds_*/ex_* key migration, dropdown preview on selection, compact [Play] buttons, and 1.5s anti-spam cooldowns; added runtime LibSharedMedia-3.0, DBM, EXBOSS, BigWigs, WeakAuras, and ElvUI sound scanning with safe fallback to Blizzard Raid Warning and searchable grouped dropdowns; and restored self-whisper alert playback on incoming WHISPER / BN_WHISPER events while keeping self-message suppression active for group and public channels." },
             },
         },
         {
             key = "mail",
             tabLabel = "DynamicMail",
             ver = DS_LIVE_VER_TAG,
-            date = "09/12/2026 (Retail 12.1.5 / 12.1.7)",
+            date = "10/12/2026 (Retail 12.1.5 / 12.1.7)",
             title = "DynamicMail " .. DS_LIVE_VER_TAG,
             subtitle = "1-Click Inbox Open All / AH Gold, Alt Vault Recipient Picker & Express Bag Attach (/dmail)",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_mail.tga",
@@ -14252,7 +14252,7 @@ function addonTable.CreateMainConfigUI()
             key = "vault",
             tabLabel = "DynamicVault",
             ver = DS_LIVE_VER_TAG,
-            date = "09/12/2026 (Retail 12.1.5 / 12.1.7)",
+            date = "10/12/2026 (Retail 12.1.5 / 12.1.7)",
             title = "DynamicVault " .. DS_LIVE_VER_TAG,
             subtitle = "Account Great Vault Matrix, Raid Lockouts, Bountiful Delves & Weekly Checklist (/dv)",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_vault.tga",
@@ -14269,7 +14269,7 @@ function addonTable.CreateMainConfigUI()
             key = "dialogue",
             tabLabel = "DynamicDialogue",
             ver = DS_LIVE_VER_TAG,
-            date = "09/12/2026 (Retail 12.1.5 / 12.1.7)",
+            date = "10/12/2026 (Retail 12.1.5 / 12.1.7)",
             title = "DynamicDialogue " .. DS_LIVE_VER_TAG,
             subtitle = "Obsidian Quest & Gossip Reader with 1-9 Hotkeys & Reward Cards (/dd)",
             icon = "Interface\\AddOns\\" .. ADDON_FOLDER .. "\\Media\\Icons\\icon_mod_dialogue.tga",
@@ -18250,24 +18250,6 @@ function addonTable.CreateMainConfigUI()
                 if _G.DynamicChat and _G.DynamicChat.ApplySleekChatSkin then
                     pcall(_G.DynamicChat.ApplySleekChatSkin, _G.DynamicChat)
                 end
-                if _G.ChatFrame1 and type(_G.ChatFrame1.SetAlpha) == "function" then
-                    local canSetAlpha = true
-                    if type(_G.UIFrameIsFading) == "function" then
-                        local okF, fading = pcall(_G.UIFrameIsFading, _G.ChatFrame1)
-                        if not okF or (type(_G.issecretvalue) == "function" and _G.issecretvalue(fading)) or fading == true then
-                            canSetAlpha = false
-                        end
-                    end
-                    if canSetAlpha then
-                        local okFI, fi = pcall(function() return _G.ChatFrame1.fadeInfo end)
-                        if not okFI or (type(_G.issecretvalue) == "function" and _G.issecretvalue(fi)) or fi ~= nil then
-                            canSetAlpha = false
-                        end
-                    end
-                    if canSetAlpha then
-                        pcall(_G.ChatFrame1.SetAlpha, _G.ChatFrame1, 1.0)
-                    end
-                end
             elseif k == "VAULT" then
                 if type(_G.DynamicVaultDB) == "table" then
                     _G.DynamicVaultDB.overlayOpacity = snapped
@@ -19283,9 +19265,7 @@ function addonTable.CreateMainConfigUI()
         end
         local isSelected = (selectedHudTarget == targetKey or selectedHudTarget == "ALL")
         local isVis = GetHudVisibility(targetKey)
-        if targetKey == "CHAT" then
-            hudFrame:SetAlpha(1.0)
-        else
+        if targetKey ~= "CHAT" then
             local liveAlpha = GetHudOpacity(targetKey)
             hudFrame:SetAlpha((not isVis) and math.min(liveAlpha, 0.60) or liveAlpha)
         end
@@ -19355,7 +19335,9 @@ function addonTable.CreateMainConfigUI()
                     if (k == "TARGET" or k == "FLARE") and dmOwnsMovers then
                         carrier._wasShownBeforeEdit = nil
                     else
-                        lf:SetAlpha(1.0)
+                        if k ~= "CHAT" then
+                            lf:SetAlpha(1.0)
+                        end
                         if k ~= "CHAT" and lf.SetEditMode then
                             lf._inExternalSetEditMode = true
                             pcall(lf.SetEditMode, lf, false)
@@ -19474,10 +19456,6 @@ function addonTable.CreateMainConfigUI()
                             end
                             if k ~= "CHAT" then
                                 liveFrame:Show()
-                            end
-                            if k == "CHAT" then
-                                liveFrame:SetAlpha(1.0)
-                            else
                                 local liveAlpha = GetHudOpacity(k)
                                 liveFrame:SetAlpha((not isVis) and math.min(liveAlpha, 0.60) or liveAlpha)
                             end

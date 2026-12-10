@@ -8,7 +8,7 @@ local addonName = ...
 local ADDON_FOLDER = (type(addonName) == "string" and addonName ~= "") and addonName or "DynamicSuite"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.13.2"
+    local fb = fallback or "2.13.3"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -57,7 +57,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     end
     if addonFolder ~= "DynamicSuite" then
         if type(globalTbl) == "table" and globalTbl._loadedBySuite then
-            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.2"
+            local suiteVer = globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION or (_G.DynamicSuite and _G.DynamicSuite.version) or "2.13.3"
             if CompareSemVer(thisVersion, suiteVer) <= 0 then
                 return true
             end
@@ -89,7 +89,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     return false
 end
 
-local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.2")
+local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.3")
 if ShouldYieldToOtherInstall(ADDON_FOLDER, "DynamicChat", VERSION, _G.DynamicChat) then
     return
 end
@@ -1084,24 +1084,6 @@ function DynamicChat:HideHudEditMover()
         end
         self._dsDragShield:Hide()
     end
-    if _G.ChatFrame1 and type(_G.ChatFrame1.SetAlpha) == "function" then
-        local canSetAlpha = true
-        if type(_G.UIFrameIsFading) == "function" then
-            local okF, fading = pcall(_G.UIFrameIsFading, _G.ChatFrame1)
-            if not okF or IsSecretValue(fading) or fading == true then
-                canSetAlpha = false
-            end
-        end
-        if canSetAlpha then
-            local okFI, fi = pcall(function() return _G.ChatFrame1.fadeInfo end)
-            if not okFI or IsSecretValue(fi) or fi ~= nil then
-                canSetAlpha = false
-            end
-        end
-        if canSetAlpha then
-            pcall(_G.ChatFrame1.SetAlpha, _G.ChatFrame1, 1.0)
-        end
-    end
     if type(self.RefreshWhisperHistoryHint) == "function" then
         self:RefreshWhisperHistoryHint()
     end
@@ -1951,7 +1933,6 @@ local CHAT_TAB_TEXTURE_SUFFIXES = {
     "leftTexture", "middleTexture", "rightTexture",
     "leftSelectedTexture", "middleSelectedTexture", "rightSelectedTexture",
     "leftHighlightTexture", "middleHighlightTexture", "rightHighlightTexture",
-    "Glow", "glow", "Flash", "flash",
 }
 
 local EDITBOX_TEXTURE_SUFFIXES = {
@@ -1981,6 +1962,22 @@ local function StripTextureSafe(region, stripTexture)
         end
         if type(region.SetAlpha) == "function" then
             pcall(region.SetAlpha, region, 1)
+        end
+    end
+end
+
+-- Vertex-colour-only suppression for Blizzard FCF_Fade-managed textures (ChatFrame*Background,
+-- border textures, and ChatFrame*Tab textures) so DynamicChat never calls SetAlpha on regions
+-- that Blizzard passes into UIFrameFadeIn / UIFrameFadeOut / FrameUtil.lua.
+local function StripTextureColorOnlySafe(region, stripTexture)
+    if not region then return end
+    if stripTexture then
+        if type(region.SetVertexColor) == "function" then
+            pcall(region.SetVertexColor, region, 0, 0, 0, 0)
+        end
+    else
+        if type(region.SetVertexColor) == "function" then
+            pcall(region.SetVertexColor, region, 1, 1, 1, 1)
         end
     end
 end
@@ -2803,13 +2800,11 @@ local function ResolveChatTabLabel(cf, tab, tabName, entry)
         local okExisting, existingTxt = pcall(fs.GetText, fs)
         if okExisting and existingTxt ~= nil and IsSecretValue(existingTxt) then
             if type(fs.Show) == "function" then pcall(fs.Show, fs) end
-            if DC_NS.CanSafelySetChatTabAlpha and DC_NS.CanSafelySetChatTabAlpha(fs) then pcall(fs.SetAlpha, fs, 1.0) end
             return fs, nil
         end
     end
     if isTempCF and (IsSecretValue(cf.name) or IsSecretValue(cf.chatTarget)) then
         if type(fs.Show) == "function" then pcall(fs.Show, fs) end
-        if DC_NS.CanSafelySetChatTabAlpha and DC_NS.CanSafelySetChatTabAlpha(fs) then pcall(fs.SetAlpha, fs, 1.0) end
         return fs, nil
     end
 
@@ -2857,7 +2852,6 @@ local function ResolveChatTabLabel(cf, tab, tabName, entry)
         if isTempCF then
             -- Temporary whisper/BNet tab not yet populated by Blizzard; leave fs untouched so FCF_SetWindowName can set it.
             if type(fs.Show) == "function" then pcall(fs.Show, fs) end
-            if DC_NS.CanSafelySetChatTabAlpha and DC_NS.CanSafelySetChatTabAlpha(fs) then pcall(fs.SetAlpha, fs, 1.0) end
             return fs, nil
         elseif cfID == 1 then rawLabel = _G.GENERAL or "General"
         elseif cfID == 2 then rawLabel = _G.COMBAT_LOG or "Combat Log"
@@ -2866,7 +2860,6 @@ local function ResolveChatTabLabel(cf, tab, tabName, entry)
 
     if IsSecretValue(rawLabel) or type(rawLabel) ~= "string" then
         if type(fs.Show) == "function" then pcall(fs.Show, fs) end
-        if DC_NS.CanSafelySetChatTabAlpha and DC_NS.CanSafelySetChatTabAlpha(fs) then pcall(fs.SetAlpha, fs, 1.0) end
         return fs, nil
     end
     local cleanFull = rawLabel:gsub("|T.-|t", ""):gsub("|A.-|a", "")
@@ -2889,7 +2882,6 @@ local function ResolveChatTabLabel(cf, tab, tabName, entry)
         end
     end
     if type(fs.Show) == "function" then pcall(fs.Show, fs) end
-    if DC_NS.CanSafelySetChatTabAlpha and DC_NS.CanSafelySetChatTabAlpha(fs) then pcall(fs.SetAlpha, fs, 1.0) end
     return fs, displayLabel
 end
 
@@ -5220,7 +5212,6 @@ local function SetSideClutterButtonSuppressed(btn, suppress)
         return
     end
     if suppress then
-        SetRegionAlphaSafe(btn, 0)
         if type(btn.EnableMouse) == "function" then
             pcall(btn.EnableMouse, btn, false)
         end
@@ -5231,12 +5222,12 @@ local function SetSideClutterButtonSuppressed(btn, suppress)
             hookedSideClutterBtns[btn] = true
             btn:HookScript("OnShow", function(selfBtn)
                 local db = EnsureDB()
-                if not DynamicChat:IsExternalChatEngineLoaded() and db.enableSleekChatSkin ~= false and db.hideChatButtons ~= false then
+                if not DynamicChat._disabledByTeardown and not IsModuleDisabledInSuite("DynamicChat")
+                    and not DynamicChat:IsExternalChatEngineLoaded() and db.enableSleekChatSkin ~= false and db.hideChatButtons ~= false then
                     if InCombatLockdown and InCombatLockdown() then
                         DynamicChat._pendingChatPosAfterCombat = true
                         return
                     end
-                    SetRegionAlphaSafe(selfBtn, 0)
                     if type(selfBtn.EnableMouse) == "function" then
                         pcall(selfBtn.EnableMouse, selfBtn, false)
                     end
@@ -5253,7 +5244,6 @@ local function SetSideClutterButtonSuppressed(btn, suppress)
         if type(btn.EnableMouse) == "function" then
             pcall(btn.EnableMouse, btn, true)
         end
-        SetRegionAlphaSafe(btn, 1)
     end
 end
 
@@ -5261,7 +5251,8 @@ local function HookSuppressOnShow(reg, clearTex)
     if not reg or hookedSuppressedRegions[reg] or type(reg.HookScript) ~= "function" then return end
     hookedSuppressedRegions[reg] = true
     reg:HookScript("OnShow", function(selfReg)
-        if not DynamicChat:IsExternalChatEngineLoaded() and EnsureDB().enableSleekChatSkin ~= false then
+        if not DynamicChat._disabledByTeardown and not IsModuleDisabledInSuite("DynamicChat")
+            and not DynamicChat:IsExternalChatEngineLoaded() and EnsureDB().enableSleekChatSkin ~= false then
             if InCombatLockdown and InCombatLockdown() then
                 DynamicChat._pendingChatPosAfterCombat = true
                 return
@@ -5269,7 +5260,6 @@ local function HookSuppressOnShow(reg, clearTex)
             if clearTex and type(selfReg.SetTexture) == "function" then
                 pcall(selfReg.SetTexture, selfReg, nil)
             end
-            SetRegionAlphaSafe(selfReg, 0)
             if type(selfReg.Hide) == "function" then
                 pcall(selfReg.Hide, selfReg)
             end
@@ -5299,7 +5289,6 @@ local function SuppressBlizzardChatBackground(cf, cfName, skinEnabled)
             if type(bg.SetVertexColor) == "function" then
                 pcall(bg.SetVertexColor, bg, 0, 0, 0, 0)
             end
-            SetRegionAlphaSafe(bg, 0)
             if type(bg.Hide) == "function" then
                 pcall(bg.Hide, bg)
             end
@@ -5311,7 +5300,6 @@ local function SuppressBlizzardChatBackground(cf, cfName, skinEnabled)
             if type(bg.SetVertexColor) == "function" then
                 pcall(bg.SetVertexColor, bg, 1, 1, 1, 0.25)
             end
-            SetRegionAlphaSafe(bg, 0.25)
         end
     end
 
@@ -5323,7 +5311,7 @@ local function SuppressBlizzardChatBackground(cf, cfName, skinEnabled)
                     if type(tex.SetTexture) == "function" then
                         pcall(tex.SetTexture, tex, nil)
                     end
-                    StripTextureSafe(tex, true)
+                    StripTextureColorOnlySafe(tex, true)
                     if type(tex.Hide) == "function" then
                         pcall(tex.Hide, tex)
                     end
@@ -5332,7 +5320,7 @@ local function SuppressBlizzardChatBackground(cf, cfName, skinEnabled)
                     if type(tex.Show) == "function" then
                         pcall(tex.Show, tex)
                     end
-                    StripTextureSafe(tex, false)
+                    StripTextureColorOnlySafe(tex, false)
                 end
             end
         end
@@ -5341,31 +5329,64 @@ local function SuppressBlizzardChatBackground(cf, cfName, skinEnabled)
     local resizeBtn = _G[cfName .. "ResizeButton"] or cf.ResizeButton
     if resizeBtn then
         if skinEnabled then
-            SetRegionAlphaSafe(resizeBtn, 0)
             if type(resizeBtn.Hide) == "function" then
                 pcall(resizeBtn.Hide, resizeBtn)
             end
             HookSuppressOnShow(resizeBtn, false)
         else
-            SetRegionAlphaSafe(resizeBtn, 1)
+            if type(resizeBtn.Show) == "function" then
+                pcall(resizeBtn.Show, resizeBtn)
+            end
         end
     end
 
-    if cf.Background then
-        SetRegionAlphaSafe(cf.Background, skinEnabled and 0 or 0.25)
-        if skinEnabled and type(cf.Background.Hide) == "function" then
-            pcall(cf.Background.Hide, cf.Background)
+    if cf.Background and cf.Background ~= bg then
+        if skinEnabled then
+            if type(cf.Background.SetColorTexture) == "function" then
+                pcall(cf.Background.SetColorTexture, cf.Background, 0, 0, 0, 0)
+            end
+            if type(cf.Background.SetVertexColor) == "function" then
+                pcall(cf.Background.SetVertexColor, cf.Background, 0, 0, 0, 0)
+            end
+            if type(cf.Background.Hide) == "function" then
+                pcall(cf.Background.Hide, cf.Background)
+            end
             HookSuppressOnShow(cf.Background, false)
+        else
+            if type(cf.Background.Show) == "function" then
+                pcall(cf.Background.Show, cf.Background)
+            end
+            if type(cf.Background.SetVertexColor) == "function" then
+                pcall(cf.Background.SetVertexColor, cf.Background, 1, 1, 1, 0.25)
+            end
         end
     end
     if cf.NineSlice then
-        SetRegionAlphaSafe(cf.NineSlice, skinEnabled and 0 or 1)
-        if skinEnabled and type(cf.NineSlice.Hide) == "function" then
-            pcall(cf.NineSlice.Hide, cf.NineSlice)
+        if skinEnabled then
+            if type(cf.NineSlice.Hide) == "function" then
+                pcall(cf.NineSlice.Hide, cf.NineSlice)
+            end
             HookSuppressOnShow(cf.NineSlice, false)
+        else
+            if type(cf.NineSlice.Show) == "function" then
+                pcall(cf.NineSlice.Show, cf.NineSlice)
+            end
         end
     end
-    SetRegionAlphaSafe(_G[cfName .. "ButtonFrameBackground"], skinEnabled and 0 or 1)
+    local bfBg = _G[cfName .. "ButtonFrameBackground"]
+    if bfBg then
+        StripTextureColorOnlySafe(bfBg, skinEnabled)
+        if skinEnabled then
+            if type(bfBg.Hide) == "function" then
+                pcall(bfBg.Hide, bfBg)
+            end
+            HookSuppressOnShow(bfBg, false)
+        else
+            if type(bfBg.Show) == "function" then
+                pcall(bfBg.Show, bfBg)
+            end
+        end
+    end
 end
 
 local function GetScrollBarThumbFrame(sb)
@@ -5383,24 +5404,51 @@ local function GetScrollBarThumbFrame(sb)
     return nil
 end
 
-local function HideScrollBarDefaultArt(sb, thumb)
+function DC_NS.StripScrollArrowArt(arrowBtn, strip)
+    if not arrowBtn then return end
+    if arrowBtn.Texture then StripTextureColorOnlySafe(arrowBtn.Texture, strip) end
+    if type(arrowBtn.GetNormalTexture) == "function" then
+        local ok, tex = pcall(arrowBtn.GetNormalTexture, arrowBtn)
+        if ok and tex then StripTextureColorOnlySafe(tex, strip) end
+    end
+    if type(arrowBtn.GetPushedTexture) == "function" then
+        local ok, tex = pcall(arrowBtn.GetPushedTexture, arrowBtn)
+        if ok and tex then StripTextureColorOnlySafe(tex, strip) end
+    end
+    if type(arrowBtn.GetHighlightTexture) == "function" then
+        local ok, tex = pcall(arrowBtn.GetHighlightTexture, arrowBtn)
+        if ok and tex then StripTextureColorOnlySafe(tex, strip) end
+    end
+    if type(arrowBtn.GetDisabledTexture) == "function" then
+        local ok, tex = pcall(arrowBtn.GetDisabledTexture, arrowBtn)
+        if ok and tex then StripTextureColorOnlySafe(tex, strip) end
+    end
+    if type(arrowBtn.GetRegions) == "function" then
+        for _, reg in ipairs({ arrowBtn:GetRegions() }) do
+            StripTextureColorOnlySafe(reg, strip)
+        end
+    end
+end
+
+local function HideScrollBarDefaultArt(sb, thumb, stripTexture)
     if not sb then return end
-    if sb.Background then StripTextureSafe(sb.Background, true) end
-    if sb.Backplate then StripTextureSafe(sb.Backplate, true) end
-    if sb.ThumbTexture then StripTextureSafe(sb.ThumbTexture, true) end
+    local strip = (stripTexture ~= false)
+    if sb.Background then StripTextureColorOnlySafe(sb.Background, strip) end
+    if sb.Backplate then StripTextureColorOnlySafe(sb.Backplate, strip) end
+    if sb.ThumbTexture then StripTextureColorOnlySafe(sb.ThumbTexture, strip) end
     if sb.Track then
-        if sb.Track.Begin then StripTextureSafe(sb.Track.Begin, true) end
-        if sb.Track.Middle then StripTextureSafe(sb.Track.Middle, true) end
-        if sb.Track.End then StripTextureSafe(sb.Track.End, true) end
+        if sb.Track.Begin then StripTextureColorOnlySafe(sb.Track.Begin, strip) end
+        if sb.Track.Middle then StripTextureColorOnlySafe(sb.Track.Middle, strip) end
+        if sb.Track.End then StripTextureColorOnlySafe(sb.Track.End, strip) end
         if type(sb.Track.GetRegions) == "function" then
             for _, reg in ipairs({ sb.Track:GetRegions() }) do
-                StripTextureSafe(reg, true)
+                StripTextureColorOnlySafe(reg, strip)
             end
         end
     end
     if type(sb.GetRegions) == "function" then
         for _, reg in ipairs({ sb:GetRegions() }) do
-            StripTextureSafe(reg, true)
+            StripTextureColorOnlySafe(reg, strip)
         end
     end
     if thumb then
@@ -5415,12 +5463,12 @@ local function HideScrollBarDefaultArt(sb, thumb)
         if thumb.End and type(thumb.End.GetAtlas) == "function" and not thumb.End:GetAtlas() and type(thumb.upEndTexture) == "string" then
             pcall(thumb.End.SetAtlas, thumb.End, thumb.upEndTexture, true)
         end
-        if thumb.Begin then StripTextureSafe(thumb.Begin, true) end
-        if thumb.Middle then StripTextureSafe(thumb.Middle, true) end
-        if thumb.End then StripTextureSafe(thumb.End, true) end
+        if thumb.Begin then StripTextureColorOnlySafe(thumb.Begin, strip) end
+        if thumb.Middle then StripTextureColorOnlySafe(thumb.Middle, strip) end
+        if thumb.End then StripTextureColorOnlySafe(thumb.End, strip) end
         if type(thumb.GetRegions) == "function" then
             for _, reg in ipairs({ thumb:GetRegions() }) do
-                StripTextureSafe(reg, true)
+                StripTextureColorOnlySafe(reg, strip)
             end
         end
     end
@@ -5527,7 +5575,8 @@ local function RefreshChatScrollBarVisibility(cf, isScrollActivity)
     local entry = chatSkinStore[cf]
     if not entry then return end
 
-    if DynamicChat:IsExternalChatEngineLoaded() or EnsureDB().enableSleekChatSkin == false then
+    if DynamicChat._disabledByTeardown or IsModuleDisabledInSuite("DynamicChat")
+        or DynamicChat:IsExternalChatEngineLoaded() or EnsureDB().enableSleekChatSkin == false then
         if entry.customScrollBar then
             entry.customScrollBar:Hide()
         end
@@ -5540,9 +5589,9 @@ local function RefreshChatScrollBarVisibility(cf, isScrollActivity)
     local sb = cf.ScrollBar
     if sb and not (InCombatLockdown and InCombatLockdown()) and not DC_NS.IsTemporaryBNWhisperOrSecretFrame(cf) then
         local thumb = GetScrollBarThumbFrame(sb)
-        HideScrollBarDefaultArt(sb, thumb)
-        SetRegionAlphaSafe(sb, 0)
+        HideScrollBarDefaultArt(sb, thumb, true)
         if type(sb.EnableMouse) == "function" then pcall(sb.EnableMouse, sb, false) end
+        if thumb and type(thumb.EnableMouse) == "function" then pcall(thumb.EnableMouse, thumb, false) end
     end
 
     local csb = entry.customScrollBar
@@ -5576,57 +5625,72 @@ local function ReskinChatScrollBarAndBottomButton(cf, entry, skinEnabled)
         local stb = cf.ScrollToBottomButton
         if stb then
             if skinEnabled then
-                SetRegionAlphaSafe(stb, 0)
+                if type(stb.EnableMouse) == "function" then pcall(stb.EnableMouse, stb, false) end
                 if type(stb.Hide) == "function" then pcall(stb.Hide, stb) end
                 if not hookedScrollToBottomBtns[stb] and type(stb.HookScript) == "function" then
                     hookedScrollToBottomBtns[stb] = true
                     stb:HookScript("OnShow", function(selfBtn)
-                        if not DynamicChat:IsExternalChatEngineLoaded() and EnsureDB().enableSleekChatSkin ~= false then
+                        if not DynamicChat._disabledByTeardown and not IsModuleDisabledInSuite("DynamicChat")
+                            and not DynamicChat:IsExternalChatEngineLoaded() and EnsureDB().enableSleekChatSkin ~= false then
                             if InCombatLockdown and InCombatLockdown() then
                                 DynamicChat._pendingChatPosAfterCombat = true
                                 return
                             end
-                            SetRegionAlphaSafe(selfBtn, 0)
+                            if type(selfBtn.EnableMouse) == "function" then pcall(selfBtn.EnableMouse, selfBtn, false) end
                             if type(selfBtn.Hide) == "function" then pcall(selfBtn.Hide, selfBtn) end
                         end
                     end)
                 end
             else
-                SetRegionAlphaSafe(stb, 1)
+                if type(stb.EnableMouse) == "function" then pcall(stb.EnableMouse, stb, true) end
             end
         end
 
-        -- 2. Suppress Blizzard's stock ScrollBar and attach our unified custom DynamicSuite scrollbar
+        -- 2. Suppress Blizzard's stock ScrollBar and attach our unified custom DynamicSuite scrollbar.
+        --    Never call SetAlpha on cf.ScrollBar or its arrows/textures because Retail FCF_FadeInChatFrame /
+        --    FCF_FadeOutChatFrame passes cf.ScrollBar directly into UIFrameFadeIn / UIFrameFadeOut.
         local sb = cf.ScrollBar
         if sb then
+            local thumb = GetScrollBarThumbFrame(sb)
             if not skinEnabled then
-                SetRegionAlphaSafe(sb, 1)
-                if type(sb.EnableMouse) == "function" then pcall(sb.EnableMouse, sb, true) end
-            else
-                for _, arrowBtn in ipairs({ sb.Back, sb.Forward, sb.ScrollUpButton, sb.ScrollDownButton }) do
+                HideScrollBarDefaultArt(sb, thumb, false)
+                for _, arrowKey in ipairs({ "Back", "Forward", "ScrollUpButton", "ScrollDownButton" }) do
+                    local arrowBtn = sb[arrowKey]
                     if arrowBtn then
-                        SetRegionAlphaSafe(arrowBtn, 0)
+                        DC_NS.StripScrollArrowArt(arrowBtn, false)
+                        if type(arrowBtn.EnableMouse) == "function" then pcall(arrowBtn.EnableMouse, arrowBtn, true) end
+                        if type(arrowBtn.Show) == "function" then pcall(arrowBtn.Show, arrowBtn) end
+                    end
+                end
+                if type(sb.EnableMouse) == "function" then pcall(sb.EnableMouse, sb, true) end
+                if thumb and type(thumb.EnableMouse) == "function" then pcall(thumb.EnableMouse, thumb, true) end
+            else
+                for _, arrowKey in ipairs({ "Back", "Forward", "ScrollUpButton", "ScrollDownButton" }) do
+                    local arrowBtn = sb[arrowKey]
+                    if arrowBtn then
+                        DC_NS.StripScrollArrowArt(arrowBtn, true)
                         if type(arrowBtn.EnableMouse) == "function" then pcall(arrowBtn.EnableMouse, arrowBtn, false) end
                         if type(arrowBtn.Hide) == "function" then pcall(arrowBtn.Hide, arrowBtn) end
                         if not hookedScrollArrows[arrowBtn] and type(arrowBtn.HookScript) == "function" then
                             hookedScrollArrows[arrowBtn] = true
                             arrowBtn:HookScript("OnShow", function(selfArr)
-                                if not DynamicChat:IsExternalChatEngineLoaded() and EnsureDB().enableSleekChatSkin ~= false then
+                                if not DynamicChat._disabledByTeardown and not IsModuleDisabledInSuite("DynamicChat")
+                                    and not DynamicChat:IsExternalChatEngineLoaded() and EnsureDB().enableSleekChatSkin ~= false then
                                     if InCombatLockdown and InCombatLockdown() then
                                         DynamicChat._pendingChatPosAfterCombat = true
                                         return
                                     end
-                                    SetRegionAlphaSafe(selfArr, 0)
+                                    DC_NS.StripScrollArrowArt(selfArr, true)
+                                    if type(selfArr.EnableMouse) == "function" then pcall(selfArr.EnableMouse, selfArr, false) end
                                     if type(selfArr.Hide) == "function" then pcall(selfArr.Hide, selfArr) end
                                 end
                             end)
                         end
                     end
                 end
-                local thumb = GetScrollBarThumbFrame(sb)
-                HideScrollBarDefaultArt(sb, thumb)
-                SetRegionAlphaSafe(sb, 0)
+                HideScrollBarDefaultArt(sb, thumb, true)
                 if type(sb.EnableMouse) == "function" then pcall(sb.EnableMouse, sb, false) end
+                if thumb and type(thumb.EnableMouse) == "function" then pcall(thumb.EnableMouse, thumb, false) end
             end
         end
     end
@@ -5759,29 +5823,26 @@ local function StripBlizzardTabTextures(tab, tabName, skinEnabled)
     if not tab then return end
     for _, tSuffix in ipairs(CHAT_TAB_TEXTURE_SUFFIXES) do
         local gTex = _G[tabName .. tSuffix]
-        if gTex then StripTextureSafe(gTex, skinEnabled) end
-        if tab[tSuffix] then StripTextureSafe(tab[tSuffix], skinEnabled) end
+        if gTex then StripTextureColorOnlySafe(gTex, skinEnabled) end
+        if tab[tSuffix] then StripTextureColorOnlySafe(tab[tSuffix], skinEnabled) end
     end
     if type(tab.GetHighlightTexture) == "function" then
         local ok, ht = pcall(tab.GetHighlightTexture, tab)
-        if ok and ht then StripTextureSafe(ht, skinEnabled) end
+        if ok and ht then StripTextureColorOnlySafe(ht, skinEnabled) end
     end
-    -- Completely suppress Blizzard's rounded middle tab glow/flash textures (e.g. ChatFrame*TabGlow)
-    -- so unread whispers use our sleek full-width tabCell/tabLine highlight instead of a rounded lump.
-    for _, glowReg in ipairs({ _G[tabName .. "Glow"], tab.glow, tab.Glow, _G[tabName .. "Flash"], tab.flash, tab.Flash }) do
-        if glowReg then
-            if skinEnabled then
-                if type(glowReg.SetTexture) == "function" then
-                    pcall(glowReg.SetTexture, glowReg, nil)
-                end
-                StripTextureSafe(glowReg, true)
-                if type(glowReg.Hide) == "function" then
-                    pcall(glowReg.Hide, glowReg)
-                end
-                HookSuppressOnShow(glowReg, true)
-            else
-                StripTextureSafe(glowReg, false)
-            end
+    -- Completely suppress Blizzard's rounded middle tab glow/flash textures (e.g. tab.glow / ChatFrame*TabGlow)
+    -- without calling SetAlpha, SetTexture(nil), or hooking OnShow so Blizzard's UIFrameFlash / UIFrameFade stays
+    -- untainted and disabling the skin restores vertex colours cleanly. Avoid ipairs({ nil, ... }) holes.
+    for _, gSuffix in ipairs({ "Glow", "Flash" }) do
+        local gGlow = _G[tabName .. gSuffix]
+        if gGlow then
+            StripTextureColorOnlySafe(gGlow, skinEnabled)
+        end
+    end
+    for _, fKey in ipairs({ "glow", "Glow", "flash", "Flash" }) do
+        local fGlow = tab[fKey]
+        if fGlow then
+            StripTextureColorOnlySafe(fGlow, skinEnabled)
         end
     end
 end
@@ -5798,15 +5859,6 @@ local function IsChatTabAlerting(cf, tab, tabName, entry)
     if not IsSecretValue(cf.alerting) and cf.alerting == true then
         return true
     end
-    if type(_G.UIFrameIsFlashing) == "function" then
-        local glowReg = (tab and (tab.glow or tab.Glow)) or (tabName and _G[tabName .. "Glow"])
-        if glowReg then
-            local ok, flashing = pcall(_G.UIFrameIsFlashing, glowReg)
-            if ok and not IsSecretValue(flashing) and flashing == true then
-                return true
-            end
-        end
-    end
     return false
 end
 
@@ -5822,33 +5874,52 @@ local ScrollDockedTabViewport
 local CycleSelectedDockTab
 local RefreshTabNavButtonsVisuals
 
-function DC_NS.CanSafelySetChatTabAlpha(tab)
-    if not tab or IsSecretValue(tab) or type(tab.SetAlpha) ~= "function" then
-        return false
+function DC_NS.ApplySafeChatTabFont(fs, fontPath, size)
+    if not fs or type(fs.SetFont) ~= "function" then return end
+    local targetPath = (type(fontPath) == "string" and fontPath ~= "") and fontPath or "Fonts\\FRIZQT__.TTF"
+    local okCall, okFont = pcall(fs.SetFont, fs, targetPath, size or 11, "")
+    if not okCall or not okFont then
+        pcall(fs.SetFont, fs, "Fonts\\FRIZQT__.TTF", size or 11, "")
     end
-    if type(tab.IsForbidden) == "function" then
-        local okForb, forb = pcall(tab.IsForbidden, tab)
-        if not okForb or IsSecretValue(forb) or forb == true then
-            return false
+end
+
+function DC_NS.ApplyChatTabTextVisuals(fs, convIcon, skinEnabled)
+    if fs then
+        if skinEnabled then
+            if type(fs.Show) == "function" then
+                pcall(fs.Show, fs)
+            end
+            if type(fs.SetIgnoreParentAlpha) == "function" then
+                pcall(fs.SetIgnoreParentAlpha, fs, true)
+            end
+            if type(fs.SetDrawLayer) == "function" then
+                pcall(fs.SetDrawLayer, fs, "OVERLAY", 7)
+            end
+        else
+            if type(fs.SetIgnoreParentAlpha) == "function" then
+                pcall(fs.SetIgnoreParentAlpha, fs, false)
+            end
         end
     end
-    if type(_G.UIFrameIsFading) == "function" then
-        local okFading, isFading = pcall(_G.UIFrameIsFading, tab)
-        if not okFading or IsSecretValue(isFading) or isFading == true then
-            return false
+    if convIcon then
+        if skinEnabled then
+            if type(convIcon.SetIgnoreParentAlpha) == "function" then
+                pcall(convIcon.SetIgnoreParentAlpha, convIcon, true)
+            end
+            if type(convIcon.SetDrawLayer) == "function" then
+                pcall(convIcon.SetDrawLayer, convIcon, "OVERLAY", 7)
+            end
+        else
+            if type(convIcon.SetIgnoreParentAlpha) == "function" then
+                pcall(convIcon.SetIgnoreParentAlpha, convIcon, false)
+            end
         end
     end
-    -- Skip whenever tab.fadeInfo exists or is secret (including secret startAlpha/endAlpha)
-    -- so DynamicChat never collides with Blizzard's FrameUtil UIFrameFade loop.
-    local okFI, fadeInfo = pcall(function() return tab.fadeInfo end)
-    if not okFI or IsSecretValue(fadeInfo) or fadeInfo ~= nil then
-        return false
-    end
-    return true
 end
 
 local function StyleSingleChatTab(cf, tab, cfName, skinEnabled, syncFont, fontPath, ar, ag, ab)
     if not cf or not tab or IsSecretValue(cfName) or type(cfName) ~= "string" or cfName == "" then return end
+    if skinEnabled and (DynamicChat._disabledByTeardown or IsModuleDisabledInSuite("DynamicChat")) then return end
     local entry = chatSkinStore[cf]
     if not entry then
         entry = {}
@@ -5884,6 +5955,30 @@ local function StyleSingleChatTab(cf, tab, cfName, skinEnabled, syncFont, fontPa
             else
                 tc:SetBackdropColor(0.02, 0.025, 0.035, 0.35)
             end
+            if entry.tabLine and entry.tabLine.tex then
+                local tl = entry.tabLine
+                if isSelectedTab or isAlertingTab then
+                    tl:SetHeight(2)
+                    if isBNWhisperTab then
+                        tl.tex:SetColorTexture(0.22, 0.74, 0.97, 1.0)
+                    elseif isWhisperTab then
+                        tl.tex:SetColorTexture(0.91, 0.47, 0.98, 1.0)
+                    else
+                        tl.tex:SetColorTexture(ar, ag, ab, 1.0)
+                    end
+                    tl:Show()
+                elseif isWhisperTab then
+                    tl:SetHeight(1.5)
+                    if isBNWhisperTab then
+                        tl.tex:SetColorTexture(0.22, 0.74, 0.97, 0.75)
+                    else
+                        tl.tex:SetColorTexture(0.91, 0.47, 0.98, 0.75)
+                    end
+                    tl:Show()
+                else
+                    tl:Hide()
+                end
+            end
         end
         return
     end
@@ -5901,7 +5996,8 @@ local function StyleSingleChatTab(cf, tab, cfName, skinEnabled, syncFont, fontPa
         end
         tab:HookScript("OnShow", function(selfTab)
             local ownerCF = hookedChatTabs[selfTab]
-            if not ownerCF or DynamicChat:IsExternalChatEngineLoaded() or EnsureDB().enableSleekChatSkin == false then return end
+            if not ownerCF or DynamicChat._disabledByTeardown or IsModuleDisabledInSuite("DynamicChat")
+                or DynamicChat:IsExternalChatEngineLoaded() or EnsureDB().enableSleekChatSkin == false then return end
             local ownerEntry = chatSkinStore[ownerCF]
             if ownerEntry and ownerEntry.hiddenByScroll then
                 if InCombatLockdown and InCombatLockdown() then
@@ -5919,11 +6015,15 @@ local function StyleSingleChatTab(cf, tab, cfName, skinEnabled, syncFont, fontPa
             end
         end)
         tab:HookScript("OnMouseWheel", function(selfTab, delta)
+            if DynamicChat._disabledByTeardown or IsModuleDisabledInSuite("DynamicChat")
+                or DynamicChat:IsExternalChatEngineLoaded() or EnsureDB().enableSleekChatSkin == false then return end
             if OnTabBarMouseWheel then
                 OnTabBarMouseWheel(selfTab, delta)
             end
         end)
         tab:HookScript("OnClick", function(selfTab, button)
+            if DynamicChat._disabledByTeardown or IsModuleDisabledInSuite("DynamicChat")
+                or DynamicChat:IsExternalChatEngineLoaded() then return end
             if InCombatLockdown and InCombatLockdown() then return end
             if not IsSecretValue(button) and button == "MiddleButton" then
                 local ownerCF = hookedChatTabs[selfTab]
@@ -5938,7 +6038,8 @@ local function StyleSingleChatTab(cf, tab, cfName, skinEnabled, syncFont, fontPa
         end)
         tab:HookScript("OnEnter", function(selfTab)
             local ownerCF = hookedChatTabs[selfTab]
-            if not ownerCF or DynamicChat:IsExternalChatEngineLoaded() or DynamicChat:GetHoverDB().enableSleekChatSkin == false then return end
+            if not ownerCF or DynamicChat._disabledByTeardown or IsModuleDisabledInSuite("DynamicChat")
+                or DynamicChat:IsExternalChatEngineLoaded() or DynamicChat:GetHoverDB().enableSleekChatSkin == false then return end
             if InCombatLockdown and InCombatLockdown() then return end
             local a1, a2, a3 = GetSuiteAccent()
             local ownerName = "ChatFrame1"
@@ -5984,7 +6085,8 @@ local function StyleSingleChatTab(cf, tab, cfName, skinEnabled, syncFont, fontPa
             if DC_NS.SafeIsTooltipOwnedBy(_G.GameTooltip, selfTab) then
                 pcall(_G.GameTooltip.Hide, _G.GameTooltip)
             end
-            if not ownerCF or DynamicChat:IsExternalChatEngineLoaded() or DynamicChat:GetHoverDB().enableSleekChatSkin == false then return end
+            if not ownerCF or DynamicChat._disabledByTeardown or IsModuleDisabledInSuite("DynamicChat")
+                or DynamicChat:IsExternalChatEngineLoaded() or DynamicChat:GetHoverDB().enableSleekChatSkin == false then return end
             if InCombatLockdown and InCombatLockdown() then return end
             local a1, a2, a3 = GetSuiteAccent()
             local ownerName = "ChatFrame1"
@@ -6038,11 +6140,12 @@ local function StyleSingleChatTab(cf, tab, cfName, skinEnabled, syncFont, fontPa
         end
     end
 
-    -- Prevent Blizzard's FCFTab_UpdateAlpha from dimming unselected tab text to 20%-40% alpha
-    -- while skipping tabs currently managed by Blizzard's UIFrameFade / secret fadeInfo,
-    -- and ensure the entire tab cell is 100% clickable & mousewheel-scrollable at LOW strata Level 22
+    -- Retail 12.1.7 Zero-Taint Guard:
+    -- Never call SetAlpha on Blizzard ChatFrame*Tab frames (which taints tab:GetAlpha() / startAlpha
+    -- in Blizzard's FrameUtil fade loop during encounters). Keep labels crisp even when Blizzard fades
+    -- the parent tab to noMouseAlpha via fs:SetIgnoreParentAlpha(true) and convIcon:SetIgnoreParentAlpha(true),
+    -- and ensure the tab cell stays clickable & mousewheel-scrollable at LOW strata Level 22 above BACKGROUND tabCell/tabLine.
     if skinEnabled then
-        if DC_NS.CanSafelySetChatTabAlpha(tab) then pcall(tab.SetAlpha, tab, 1.0) end
         if tab.SetHitRectInsets then pcall(tab.SetHitRectInsets, tab, 0, 0, 0, 0) end
         if tab.EnableMouse then pcall(tab.EnableMouse, tab, true) end
         if tab.EnableMouseWheel then pcall(tab.EnableMouseWheel, tab, true) end
@@ -6061,8 +6164,9 @@ local function StyleSingleChatTab(cf, tab, cfName, skinEnabled, syncFont, fontPa
                 pcall(function()
                     fs:ClearAllPoints()
                     fs:SetWidth(0)
-                    fs:SetPoint("LEFT", tab, "LEFT", 20, 0)
-                    fs:SetPoint("RIGHT", tab, "RIGHT", -5, 0)
+                    if fs.SetHeight then fs:SetHeight(0) end
+                    fs:SetPoint("TOPLEFT", tab, "TOPLEFT", 20, 0)
+                    fs:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", -5, 0)
                     fs:SetJustifyH("LEFT")
                     if fs.SetJustifyV then fs:SetJustifyV("MIDDLE") end
                     fs:SetWordWrap(false)
@@ -6082,8 +6186,9 @@ local function StyleSingleChatTab(cf, tab, cfName, skinEnabled, syncFont, fontPa
                 pcall(function()
                     fs:ClearAllPoints()
                     fs:SetWidth(0)
-                    fs:SetPoint("LEFT", tab, "LEFT", 5, 0)
-                    fs:SetPoint("RIGHT", tab, "RIGHT", -5, 0)
+                    if fs.SetHeight then fs:SetHeight(0) end
+                    fs:SetPoint("TOPLEFT", tab, "TOPLEFT", 5, 0)
+                    fs:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", -5, 0)
                     fs:SetJustifyH("CENTER")
                     if fs.SetJustifyV then fs:SetJustifyV("MIDDLE") end
                     fs:SetWordWrap(false)
@@ -6093,8 +6198,13 @@ local function StyleSingleChatTab(cf, tab, cfName, skinEnabled, syncFont, fontPa
     end
 
     if fs then
-        if syncFont and fs.SetFont then
-            pcall(fs.SetFont, fs, fontPath, 11, "")
+        if syncFont then
+            DC_NS.ApplySafeChatTabFont(fs, fontPath, 11)
+        elseif type(fs.GetFont) == "function" then
+            local okGF, curFont = pcall(fs.GetFont, fs)
+            if not okGF or not curFont then
+                DC_NS.ApplySafeChatTabFont(fs, "Fonts\\FRIZQT__.TTF", 11)
+            end
         end
         if fs.SetWordWrap then
             pcall(fs.SetWordWrap, fs, false)
@@ -6103,6 +6213,7 @@ local function StyleSingleChatTab(cf, tab, cfName, skinEnabled, syncFont, fontPa
             pcall(fs.SetShadowColor, fs, 0, 0, 0, 0.95)
             pcall(fs.SetShadowOffset, fs, 1, -1)
         end
+        DC_NS.ApplyChatTabTextVisuals(fs, convIcon, skinEnabled)
         if skinEnabled and fs.SetTextColor then
             if isSelectedTab or isHoveredTab or isAlertingTab then
                 fs:SetTextColor(0.98, 0.99, 1.00, 1.00) -- #F8FAFC Crisp White
@@ -6114,6 +6225,8 @@ local function StyleSingleChatTab(cf, tab, cfName, skinEnabled, syncFont, fontPa
                 fs:SetTextColor(0.58, 0.64, 0.72, 0.95) -- #94A3B8 Muted Slate
             end
         end
+    else
+        DC_NS.ApplyChatTabTextVisuals(nil, convIcon, skinEnabled)
     end
 
     if skinEnabled and DynamicChat.SafeFrameIsShown(tab, false) then
@@ -6232,6 +6345,9 @@ ScrollDockedTabViewport = function(deltaSteps)
 end
 
 CycleSelectedDockTab = function(deltaDir)
+    if (InCombatLockdown and InCombatLockdown()) or DynamicChat._IsChatLockdownActiveSafe() then
+        return
+    end
     local total = #lastDockedTabsSnapshot
     if total <= 1 then return end
     local curCF = _G.SELECTED_DOCK_FRAME or _G.ChatFrame1
@@ -6341,6 +6457,8 @@ RefreshTabNavButtonsVisuals = function(ar, ag, ab)
 end
 
 OnTabBarMouseWheel = function(_, delta)
+    if DynamicChat._disabledByTeardown or IsModuleDisabledInSuite("DynamicChat")
+        or DynamicChat:IsExternalChatEngineLoaded() or EnsureDB().enableSleekChatSkin == false then return end
     if not delta or delta == 0 then return end
     -- Scroll Up (delta > 0) = Left (-1), Scroll Down (delta < 0) = Right (+1)
     local dir = (delta > 0) and -1 or 1
@@ -6473,12 +6591,13 @@ local function EnsureTabNavButtons()
                 return
             end
             if IsShiftKeyDown and IsShiftKeyDown() then
+                local fcfBlocked = (InCombatLockdown and InCombatLockdown()) or DynamicChat._IsChatLockdownActiveSafe()
                 if isLeft then
                     if tabScrollOffset > 1 then
                         tabScrollOffset = 1
                         local a1, a2, a3 = GetSuiteAccent()
                         LayoutDockedChatTabs(EnsureDB().enableSleekChatSkin ~= false, EnsureDB().applySuiteChatFont ~= false, GetFontPath(), a1, a2, a3)
-                    elseif lastDockedTabsSnapshot[1] and lastDockedTabsSnapshot[1].cf and type(_G.FCF_SelectDockFrame) == "function" then
+                    elseif not fcfBlocked and lastDockedTabsSnapshot[1] and lastDockedTabsSnapshot[1].cf and type(_G.FCF_SelectDockFrame) == "function" then
                         pcall(_G.FCF_SelectDockFrame, lastDockedTabsSnapshot[1].cf)
                     end
                 else
@@ -6486,7 +6605,7 @@ local function EnsureTabNavButtons()
                         tabScrollOffset = lastMaxStartIdx
                         local a1, a2, a3 = GetSuiteAccent()
                         LayoutDockedChatTabs(EnsureDB().enableSleekChatSkin ~= false, EnsureDB().applySuiteChatFont ~= false, GetFontPath(), a1, a2, a3)
-                    elseif #lastDockedTabsSnapshot > 0 and lastDockedTabsSnapshot[#lastDockedTabsSnapshot].cf and type(_G.FCF_SelectDockFrame) == "function" then
+                    elseif not fcfBlocked and #lastDockedTabsSnapshot > 0 and lastDockedTabsSnapshot[#lastDockedTabsSnapshot].cf and type(_G.FCF_SelectDockFrame) == "function" then
                         pcall(_G.FCF_SelectDockFrame, lastDockedTabsSnapshot[#lastDockedTabsSnapshot].cf)
                     end
                 end
@@ -6547,15 +6666,20 @@ LayoutDockedChatTabs = function(skinEnabled, syncFont, fontPath, ar, ag, ab)
         DynamicChat._deferredTabLayoutPending = true
         return
     end
-    if DynamicChat:IsExternalChatEngineLoaded() then return end
+    if DynamicChat._disabledByTeardown or IsModuleDisabledInSuite("DynamicChat") or DynamicChat:IsExternalChatEngineLoaded() then return end
     local cf1 = _G.ChatFrame1
     local dock = _G.GeneralDockManager
     if not cf1 or not dock then return end
 
     if not skinEnabled then
         SetSideClutterButtonSuppressed(_G.GeneralDockManagerOverflowButton, false)
-        if _G.GeneralDockManagerScrollFrame then
-            SetRegionAlphaSafe(_G.GeneralDockManagerScrollFrame, 1)
+        if _G.GeneralDockManagerScrollFrame and not (InCombatLockdown and InCombatLockdown()) then
+            if type(_G.GeneralDockManagerScrollFrame.Show) == "function" then
+                pcall(_G.GeneralDockManagerScrollFrame.Show, _G.GeneralDockManagerScrollFrame)
+            end
+            if type(_G.GeneralDockManagerScrollFrame.EnableMouse) == "function" then
+                pcall(_G.GeneralDockManagerScrollFrame.EnableMouse, _G.GeneralDockManagerScrollFrame, true)
+            end
         end
         if InCombatLockdown and InCombatLockdown() then
             DynamicChat._pendingTabLayoutAfterCombat = true
@@ -6593,10 +6717,10 @@ LayoutDockedChatTabs = function(skinEnabled, syncFont, fontPath, ar, ag, ab)
         end
 
         -- Hide Blizzard's overflow dropdown button ('v') and native GeneralDockManagerScrollFrame
-        -- so our sleek < and > navigation buttons manage the right edge without fighting Blizzard's scroll frame.
-        for _, dockClutter in ipairs({ _G.GeneralDockManagerOverflowButton, _G.GeneralDockManagerScrollFrame }) do
+        -- without calling SetAlpha so Blizzard's FCF_FadeInChatFrame / FCF_FadeOutChatFrame stays untainted.
+        for _, dockKey in ipairs({ "GeneralDockManagerOverflowButton", "GeneralDockManagerScrollFrame" }) do
+            local dockClutter = _G[dockKey]
             if dockClutter then
-                SetRegionAlphaSafe(dockClutter, 0)
                 if InCombatLockdown and InCombatLockdown() then
                     DynamicChat._pendingTabLayoutAfterCombat = true
                 else
@@ -6754,8 +6878,8 @@ LayoutDockedChatTabs = function(skinEnabled, syncFont, fontPath, ar, ag, ab)
             local convIcon = tab.conversationIcon or _G[tabName .. "ConversationIcon"]
             local fs = ResolveChatTabLabel(cf, tab, tabName, entry) or tab.Text or _G[tabName .. "Text"] or (tab.GetFontString and tab:GetFontString())
 
-            if syncFont and fs and fs.SetFont then
-                pcall(fs.SetFont, fs, fontPath, 11, "")
+            if syncFont and fs then
+                DC_NS.ApplySafeChatTabFont(fs, fontPath, 11)
             end
 
             local rawTextW = 48
@@ -6931,8 +7055,9 @@ LayoutDockedChatTabs = function(skinEnabled, syncFont, fontPath, ar, ag, ab)
                         pcall(function()
                             fs:ClearAllPoints()
                             fs:SetWidth(0)
-                            fs:SetPoint("LEFT", tab, "LEFT", 20, 0)
-                            fs:SetPoint("RIGHT", tab, "RIGHT", -5, 0)
+                            if fs.SetHeight then fs:SetHeight(0) end
+                            fs:SetPoint("TOPLEFT", tab, "TOPLEFT", 20, 0)
+                            fs:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", -5, 0)
                             fs:SetJustifyH("LEFT")
                             if fs.SetJustifyV then fs:SetJustifyV("MIDDLE") end
                             fs:SetWordWrap(false)
@@ -6952,8 +7077,9 @@ LayoutDockedChatTabs = function(skinEnabled, syncFont, fontPath, ar, ag, ab)
                         pcall(function()
                             fs:ClearAllPoints()
                             fs:SetWidth(0)
-                            fs:SetPoint("LEFT", tab, "LEFT", 5, 0)
-                            fs:SetPoint("RIGHT", tab, "RIGHT", -5, 0)
+                            if fs.SetHeight then fs:SetHeight(0) end
+                            fs:SetPoint("TOPLEFT", tab, "TOPLEFT", 5, 0)
+                            fs:SetPoint("BOTTOMRIGHT", tab, "BOTTOMRIGHT", -5, 0)
                             fs:SetJustifyH("CENTER")
                             if fs.SetJustifyV then fs:SetJustifyV("MIDDLE") end
                             fs:SetWordWrap(false)
@@ -6978,7 +7104,8 @@ LayoutDockedChatTabs = function(skinEnabled, syncFont, fontPath, ar, ag, ab)
             local function RunDeferredTabLayout()
                 DC_NS._deferredTabLayoutTimerActive = false
                 DynamicChat._deferredTabLayoutPending = false
-                if not DynamicChat:IsExternalChatEngineLoaded() and EnsureDB().enableSleekChatSkin ~= false then
+                if not DynamicChat._disabledByTeardown and not IsModuleDisabledInSuite("DynamicChat")
+                    and not DynamicChat:IsExternalChatEngineLoaded() and EnsureDB().enableSleekChatSkin ~= false then
                     local a1, a2, a3 = GetSuiteAccent()
                     LayoutDockedChatTabs(true, EnsureDB().applySuiteChatFont ~= false, GetFontPath(), a1, a2, a3)
                 end
@@ -7536,8 +7663,8 @@ function DC_NS.GetEmbeddedEditBoxHeight(db)
 end
 
 function DynamicChat:ApplySleekChatSkin()
-    -- Auto-yield 100% of chat frame skinning when EllesmereUIChat, Chattynator, Prat-3.0, or LS: Glass is loaded
-    if self:IsExternalChatEngineLoaded() then
+    -- Auto-yield 100% of chat frame skinning when disabled or when EllesmereUIChat, Chattynator, Prat-3.0, or LS: Glass is loaded
+    if self._disabledByTeardown or IsModuleDisabledInSuite("DynamicChat") or self:IsExternalChatEngineLoaded() then
         HideAllCurrentSkinFrames()
         self:HideHudEditMover()
         return
@@ -7553,9 +7680,9 @@ function DynamicChat:ApplySleekChatSkin()
     local ar, ag, ab  = GetSuiteAccent()
     local fontPath    = GetFontPath()
 
-    -- Retail 12.1.5 Zero-Taint Guard:
-    -- Never overwrite _G.DEFAULT_CHATFRAME_ALPHA or _G.CHAT_FRAME_TAB_*_ALPHA globals.
-    -- Tab alpha is enforced directly via tab:SetAlpha(1.0) in StyleSingleChatTab.
+    -- Retail 12.1.7 Zero-Taint Guard:
+    -- Never overwrite _G.DEFAULT_CHATFRAME_ALPHA or _G.CHAT_FRAME_TAB_*_ALPHA globals, and never
+    -- call SetAlpha on Blizzard ChatFrame*Tab frames. Tab labels stay crisp via fs:SetIgnoreParentAlpha(true).
 
     -- Align GeneralDockManager inside the 24px Top Tab Header Bar (y = +4 to +28 above ChatFrame1)
     -- with 4px inner clearance between the tab strip and the ScrollingMessageFrame viewport.
@@ -8230,7 +8357,7 @@ function DynamicChat:ApplySleekChatSkin()
 
         local function OnBlizzardChatBackgroundUpdate(chatFrame)
             if InCombatLockdown and InCombatLockdown() then return end
-            if DynamicChat:IsExternalChatEngineLoaded() then return end
+            if DynamicChat._disabledByTeardown or IsModuleDisabledInSuite("DynamicChat") or DynamicChat:IsExternalChatEngineLoaded() then return end
             if chatFrame ~= nil and (IsSecretValue(chatFrame) or DC_NS.IsTemporaryBNWhisperOrSecretFrame(chatFrame)) then
                 return
             end
@@ -8283,7 +8410,7 @@ function DynamicChat:ApplySleekChatSkin()
                     DynamicChat._pendingTabLayoutAfterCombat = true
                     return
                 end
-                if not DynamicChat:IsExternalChatEngineLoaded() then
+                if not DynamicChat._disabledByTeardown and not IsModuleDisabledInSuite("DynamicChat") and not DynamicChat:IsExternalChatEngineLoaded() then
                     if EnsureDB().enableSleekChatSkin ~= false then
                         DynamicChat:ApplySleekChatSkin()
                     end
@@ -8307,7 +8434,7 @@ function DynamicChat:ApplySleekChatSkin()
 
         if type(_G.FCF_SelectDockFrame) == "function" then
             hooksecurefunc("FCF_SelectDockFrame", function(selectedFrame)
-                if DynamicChat:IsExternalChatEngineLoaded() then return end
+                if DynamicChat._disabledByTeardown or IsModuleDisabledInSuite("DynamicChat") or DynamicChat:IsExternalChatEngineLoaded() then return end
                 local db = EnsureDB()
                 local inCombat = (InCombatLockdown and InCombatLockdown()) and true or false
                 if db.enableSleekChatSkin ~= false then
@@ -8406,7 +8533,8 @@ function DynamicChat:ApplySleekChatSkin()
         end
         if type(_G.FCF_StartAlertFlash) == "function" then
             hooksecurefunc("FCF_StartAlertFlash", function(chatFrame)
-                if DynamicChat:IsExternalChatEngineLoaded() or EnsureDB().enableSleekChatSkin == false then return end
+                if DynamicChat._disabledByTeardown or IsModuleDisabledInSuite("DynamicChat")
+                    or DynamicChat:IsExternalChatEngineLoaded() or EnsureDB().enableSleekChatSkin == false then return end
                 if not chatFrame or IsSecretValue(chatFrame) then return end
                 local entry = chatSkinStore[chatFrame]
                 if not entry then
@@ -8439,7 +8567,8 @@ function DynamicChat:ApplySleekChatSkin()
         end
         if type(_G.FCF_StopAlertFlash) == "function" then
             hooksecurefunc("FCF_StopAlertFlash", function(chatFrame)
-                if DynamicChat:IsExternalChatEngineLoaded() or EnsureDB().enableSleekChatSkin == false then return end
+                if DynamicChat._disabledByTeardown or IsModuleDisabledInSuite("DynamicChat")
+                    or DynamicChat:IsExternalChatEngineLoaded() or EnsureDB().enableSleekChatSkin == false then return end
                 if not chatFrame or IsSecretValue(chatFrame) then return end
                 local entry = chatSkinStore[chatFrame]
                 if entry then
@@ -8498,6 +8627,7 @@ function DynamicChat:ApplySleekChatSkin()
             return lastTemp
         end
         local function OnBlizzardImmediateTabLayout()
+            if DynamicChat._disabledByTeardown or IsModuleDisabledInSuite("DynamicChat") then return end
             if InCombatLockdown and InCombatLockdown() then
                 DynamicChat._pendingChatPosAfterCombat = true
                 DynamicChat._pendingTabLayoutAfterCombat = true
@@ -8592,7 +8722,8 @@ function DynamicChat:ApplySleekChatSkin()
         end
         if type(_G.FCFTab_UpdateAlpha) == "function" then
             hooksecurefunc("FCFTab_UpdateAlpha", function(chatFrame)
-                if DynamicChat:IsExternalChatEngineLoaded() or EnsureDB().enableSleekChatSkin == false then return end
+                if DynamicChat._disabledByTeardown or IsModuleDisabledInSuite("DynamicChat")
+                    or DynamicChat:IsExternalChatEngineLoaded() or EnsureDB().enableSleekChatSkin == false then return end
                 if not chatFrame or IsSecretValue(chatFrame) or type(chatFrame.GetName) ~= "function" then return end
                 local okN, cfName = pcall(chatFrame.GetName, chatFrame)
                 if not okN or IsSecretValue(cfName) or type(cfName) ~= "string" or cfName == "" then return end
@@ -8605,7 +8736,8 @@ function DynamicChat:ApplySleekChatSkin()
         end
         if type(_G.FCFTab_UpdateColors) == "function" then
             hooksecurefunc("FCFTab_UpdateColors", function(tab)
-                if DynamicChat:IsExternalChatEngineLoaded() or EnsureDB().enableSleekChatSkin == false then return end
+                if DynamicChat._disabledByTeardown or IsModuleDisabledInSuite("DynamicChat")
+                    or DynamicChat:IsExternalChatEngineLoaded() or EnsureDB().enableSleekChatSkin == false then return end
                 if not tab or IsSecretValue(tab) or type(tab.GetName) ~= "function" then return end
                 local okN, tabName = pcall(tab.GetName, tab)
                 if not okN or IsSecretValue(tabName) or type(tabName) ~= "string" or tabName == "" then return end
@@ -9263,7 +9395,7 @@ local hookedChatFrames = {}
 local chatFrame2TabPreClickHooked = false
 
 function DynamicChat:OptimizeCombatLogTab()
-    if self:IsExternalChatEngineLoaded() then return end
+    if self._disabledByTeardown or IsModuleDisabledInSuite("DynamicChat") or self:IsExternalChatEngineLoaded() then return end
     local db = EnsureDB()
     if db.optimizeCombatLogTab == false then return end
 
@@ -9274,9 +9406,8 @@ function DynamicChat:OptimizeCombatLogTab()
     -- Never call cf2:SetMaxLines() on ChatFrame2 (which taints ChatFrame2.historyBuffer.maxElements).
 
     -- 2. Suppress the default CombatLogQuickButtonFrame filter bar so it never collides with the 24px Top Tab Header Bar or causes layout lag
-    local qbfCustom = _G.CombatLogQuickButtonFrame_Custom
-    local qbfMain   = _G.CombatLogQuickButtonFrame
-    for _, qbf in ipairs({ qbfCustom, qbfMain }) do
+    for _, qbfKey in ipairs({ "CombatLogQuickButtonFrame_Custom", "CombatLogQuickButtonFrame" }) do
+        local qbf = _G[qbfKey]
         if qbf and db.enableSleekChatSkin ~= false then
             SetSideClutterButtonSuppressed(qbf, true)
             HookSuppressOnShow(qbf, false)
@@ -9289,7 +9420,8 @@ function DynamicChat:OptimizeCombatLogTab()
         chatFrame2TabPreClickHooked = true
         tab2:HookScript("PreClick", function()
             if InCombatLockdown and InCombatLockdown() then return end
-            if DynamicChat:IsExternalChatEngineLoaded() or EnsureDB().optimizeCombatLogTab == false then return end
+            if DynamicChat._disabledByTeardown or IsModuleDisabledInSuite("DynamicChat")
+                or DynamicChat:IsExternalChatEngineLoaded() or EnsureDB().optimizeCombatLogTab == false then return end
             local c2 = _G.ChatFrame2
             if not c2 then return end
             local shouldTrim = false
@@ -9588,8 +9720,9 @@ function DynamicChat:HookAllChatFramesAndEditBoxes()
         if cf and cf.HookScript and not hookedChatFrames[cf] and not DC_NS.IsTemporaryBNWhisperOrSecretFrame(cf) then
             hookedChatFrames[cf] = true
             cf:HookScript("OnMouseWheel", function(selfFrame, delta)
+                if DynamicChat._disabledByTeardown or IsModuleDisabledInSuite("DynamicChat")
+                    or DynamicChat:IsExternalChatEngineLoaded() then return end
                 local db = EnsureDB()
-                if DynamicChat:IsExternalChatEngineLoaded() then return end
                 if IsInCombatOrActiveKeystone() then return end
                 if db.fastChatScroll and delta and not IsSecretValue(delta) and not (DynamicChat:IsYieldingSharedHooks() and DynamicChat:HasActivePartialSuiteConflict()) then
                     if IsControlKeyDown and IsControlKeyDown() and db.ctrlJumpScroll ~= false then
@@ -10721,6 +10854,7 @@ function DynamicChat:HandleIncomingChatSoundEvent(event, arg2, arg12, arg1)
 end
 
 function DynamicChat:TeardownDisabledState(fromLiveToggle)
+    self._disabledByTeardown = true
     HideAllCurrentSkinFrames()
     self:HideHudEditMover()
     if _G.DynamicSuiteEditModeModal and _G.DynamicSuiteEditModeModal:IsShown() and _G.DynamicSuiteEditModeModal.RefreshState then
@@ -10753,10 +10887,12 @@ function DynamicChat:TeardownDisabledState(fromLiveToggle)
         SetSideClutterButtonSuppressed(_G.CombatLogQuickButtonFrame_Custom, false)
         SetSideClutterButtonSuppressed(_G.CombatLogQuickButtonFrame, false)
 
-        if _G.GeneralDockManagerScrollFrame then
-            SetRegionAlphaSafe(_G.GeneralDockManagerScrollFrame, 1)
+        if _G.GeneralDockManagerScrollFrame and not (InCombatLockdown and InCombatLockdown()) then
             if type(_G.GeneralDockManagerScrollFrame.Show) == "function" then
                 pcall(_G.GeneralDockManagerScrollFrame.Show, _G.GeneralDockManagerScrollFrame)
+            end
+            if type(_G.GeneralDockManagerScrollFrame.EnableMouse) == "function" then
+                pcall(_G.GeneralDockManagerScrollFrame.EnableMouse, _G.GeneralDockManagerScrollFrame, true)
             end
         end
         if _G.GeneralDockManager and type(_G.GeneralDockManager.SetClipsChildren) == "function" then
@@ -10770,11 +10906,14 @@ function DynamicChat:TeardownDisabledState(fromLiveToggle)
             local cfName = item.name
             local tab = cfName and _G[cfName .. "Tab"] or nil
             if cf then
-                SuppressBlizzardChatBackground(cf, cfName, false)
-                SetSideClutterButtonSuppressed(_G[cfName .. "ButtonFrame"], false)
-                SetSideClutterButtonSuppressed(_G[cfName .. "MinimizeButton"], false)
-                if cf.buttonFrame and cf.buttonFrame ~= _G[cfName .. "ButtonFrame"] then
-                    SetSideClutterButtonSuppressed(cf.buttonFrame, false)
+                local isTempBNetCF = DC_NS.IsTemporaryBNWhisperOrSecretFrame(cf)
+                if not isTempBNetCF then
+                    SuppressBlizzardChatBackground(cf, cfName, false)
+                    SetSideClutterButtonSuppressed(_G[cfName .. "ButtonFrame"], false)
+                    SetSideClutterButtonSuppressed(_G[cfName .. "MinimizeButton"], false)
+                    if cf.buttonFrame and cf.buttonFrame ~= _G[cfName .. "ButtonFrame"] then
+                        SetSideClutterButtonSuppressed(cf.buttonFrame, false)
+                    end
                 end
                 if i == 1 and not (InCombatLockdown and InCombatLockdown()) then
                     RestoreOriginalButtonAnchors(_G.ChatFrame1ButtonFrame or cf.buttonFrame)
@@ -10787,7 +10926,11 @@ function DynamicChat:TeardownDisabledState(fromLiveToggle)
                     ReskinChatScrollBarAndBottomButton(cf, entry, false)
                 end
                 if tab then
-                    StripBlizzardTabTextures(tab, cfName .. "Tab", false)
+                    local tabName = cfName .. "Tab"
+                    StripBlizzardTabTextures(tab, tabName, false)
+                    local tabFS = tab.Text or _G[tabName .. "Text"] or (tab.GetFontString and tab:GetFontString())
+                    local convIcon = tab.conversationIcon or _G[tabName .. "ConversationIcon"]
+                    DC_NS.ApplyChatTabTextVisuals(tabFS, convIcon, false)
                     if not (InCombatLockdown and InCombatLockdown()) and (cf == _G.ChatFrame1 or DC_NS.SafeIsDocked(cf)) and type(tab.Show) == "function" then
                         pcall(tab.Show, tab)
                     end
@@ -10811,6 +10954,7 @@ function DynamicChat:ApplyAllEngineSettings()
         self:TeardownDisabledState(false)
         return
     end
+    self._disabledByTeardown = false
     self:ReassertTargetWhisperSlashCommands()
     self:ApplyWhisperDefaultSoundMuteState()
     DC_NS._suppressNestedSkin = true
@@ -15850,13 +15994,13 @@ function DynamicChat._RegisterWithDynamicSuite()
 
     DynamicChat.CHANGELOG = {
         version = DynamicChat.version or VERSION,
-        date = "09/12/2026",
+        date = "10/12/2026",
         entries = {
+            { type = "FIX",      text = "Release v2.13.3 - Zero-Taint Chat Tab Labels & Raid Fade Fix (10/12/2026): Stopped calling SetAlpha or fade probes on Blizzard ChatFrame1, ChatFrame*Tab (including Combat Log and temporary whisper tabs), ChatFrame*Background/ButtonFrame/ScrollBar (including scrollbar arrows and sub-textures), and GeneralDockManager fade-managed regions, guarded tab-bar FCF_SelectDockFrame cycling during combat and raid chat lockdown, and kept all standard and whisper tab labels crisp above the Obsidian tab bar via SetIgnoreParentAlpha(true), OVERLAY draw layering, full-height anchors, and automatic FRIZQT font fallback." },
             { type = "FIX",      text = "Release v2.13.2 - EditMode Zero-Taint Chat Positioning & Raw *Base Scaling (09/12/2026): Replaced direct EditModeManagerFrame and UIParent_ManageFramePositions hooks with Blizzard's official EventRegistry EditMode.Exit callback and routed all ChatFrame1 positioning and scaling (including Shift-drag and resets) through raw ClearAllPointsBase / SetPointBase / SetScaleBase helpers." },
             { type = "IMPROVED", text = "Release v2.13.0 - Shared Sound Picker, Exact Edit HUD Targeting & Phantom Scrollbar Fixes (09/12/2026): Wired channel and mention alert sound settings to the unified Suite Sound Library and searchable Sound Picker, fixed exact Edit HUD targeting and 2-way Back to Suite navigation for Chat Frame, standardised 3-stat Obsidian header telemetry, and eliminated phantom scrollbars across dropdowns and panels." },
             { type = "FIX",      text = "Release v2.11.6 - Raid & Whisper Secret-String / HistoryKeeper Zero-Taint Fixes (29/11/2026): Removed automatic whisper-tab reopening and inline General-tab history replay on login/reload (keeping all saved General and whisper history in Copy Chat), removed all remaining per-frame ChatFrame/EditBox instance hooks and EditBox mixin hooks (/ww continues via the isolated focus-only watcher), deferred FCF tab layouts during combat, and avoided unnecessary ChatFrame1 fade and spacing writes on Blizzard defaults." },
             { type = "FIX",      text = "Release v2.11.5 - /ww Target Whisper, Reopened Whisper Tab Typing & Raid Chat Hardening (29/11/2026): Restored instant /ww target whispering via an isolated focus-only external watcher with zero EditBox instance or ParseText hooks; fixed blank typing boxes on reopened character whisper tabs (ChatFrame11+); cached external chat-engine checks on tab hovers; and removed redundant UpdateVisibleLines and duplicate AddMessage hooks." },
-            { type = "NEW",      text = "Release v2.11.4 - Docked Chat Typing & Scrollbar Fixes + Opt-In General History Replay (29/11/2026): Fixed typing appearing blank in newly created docked chat tabs by keeping the Obsidian typing bar on BACKGROUND strata and anchoring docked sibling typing boxes cleanly out of combat; fixed scrollbars not responding in newly created docked and undocked chat windows (handling Blizzard's numeric isDocked = 1 flag, hiding inactive docked scrollbars, and hooking FCF_OpenNewWindow, FCF_DockFrame, and FCF_UnDockFrame); and added an opt-in 'Show Saved History in General Tab' toggle (Off by default) in Tab 4 with automatic divider stripping and Copy Chat de-duplication." },
         },
     }
     _G.DynamicSuite.Changelogs = _G.DynamicSuite.Changelogs or {}
@@ -16078,7 +16222,8 @@ DynamicChat:SetScript("OnEvent", function(self, event, arg1, arg2, _, _, _, _, _
         end
         if self._pendingTabLayoutAfterCombat then
             self._pendingTabLayoutAfterCombat = false
-            if not self:IsExternalChatEngineLoaded() and EnsureDB().enableSleekChatSkin ~= false then
+            if not self._disabledByTeardown and not IsModuleDisabledInSuite("DynamicChat")
+                and not self:IsExternalChatEngineLoaded() and EnsureDB().enableSleekChatSkin ~= false then
                 local a1, a2, a3 = GetSuiteAccent()
                 LayoutDockedChatTabs(true, EnsureDB().applySuiteChatFont ~= false, GetFontPath(), a1, a2, a3)
                 self:HookAllChatFramesAndEditBoxes()
@@ -16097,7 +16242,8 @@ DynamicChat:SetScript("OnEvent", function(self, event, arg1, arg2, _, _, _, _, _
             return
         end
         self:RefreshLeftRailTelemetry()
-        if event == "BN_FRIEND_INFO_CHANGED" and not self:IsExternalChatEngineLoaded() and EnsureDB().enableSleekChatSkin ~= false then
+        if event == "BN_FRIEND_INFO_CHANGED" and not self._disabledByTeardown and not IsModuleDisabledInSuite("DynamicChat")
+            and not self:IsExternalChatEngineLoaded() and EnsureDB().enableSleekChatSkin ~= false then
             local a1, a2, a3 = GetSuiteAccent()
             LayoutDockedChatTabs(true, EnsureDB().applySuiteChatFont ~= false, GetFontPath(), a1, a2, a3)
         end

@@ -17,7 +17,7 @@ DynamicSuite._isHubLoaded = true
 local ADDON_TITLE = "|cFFCBD5E1DynamicSuite|r"
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.13.2"
+    local fb = fallback or "2.13.3"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -45,7 +45,7 @@ local function CompareSemVer(vA, vB)
     return 0
 end
 
-local ADDON_VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.2")
+local ADDON_VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.3")
 addonTable.ADDON_VERSION = ADDON_VERSION
 addonTable.ResolveAddonVersion = ResolveAddonVersion
 addonTable.CompareSemVer = CompareSemVer
@@ -15425,7 +15425,7 @@ do
         local payload = {
             v = SCHEMA_VERSION,
             app = "DynamicSuite",
-            ver = tostring(ADDON_VERSION or "2.13.2"),
+            ver = tostring(ADDON_VERSION or "2.13.3"),
             date = exportDate,
             opts = {
                 hud = includeHud,
@@ -15718,7 +15718,7 @@ do
                     id = "legacy_" .. tostring(legacy.timestamp or 0) .. "_" .. tostring(backupSeqCounter),
                     timestamp = tonumber(legacy.timestamp) or 0,
                     date = dStr,
-                    version = tostring(legacy.version or ADDON_VERSION or "2.13.2"),
+                    version = tostring(legacy.version or ADDON_VERSION or "2.13.3"),
                     reason = "Pre-Import",
                     mode = tostring(legacy.mode or "REPLACE"),
                     moduleKeys = keys,
@@ -15770,7 +15770,7 @@ do
             id = tostring(ts) .. "_" .. tostring(backupSeqCounter),
             timestamp = ts,
             date = FormatBackupTimestamp(),
-            version = tostring(opts.version or ADDON_VERSION or "2.13.2"),
+            version = tostring(opts.version or ADDON_VERSION or "2.13.3"),
             reason = tostring(reason or "Manual"),
             mode = opts.mode and tostring(opts.mode) or nil,
             moduleKeys = DeepCopyClean(capturedOrder),
@@ -15800,7 +15800,7 @@ do
                     id = tostring(bk.id or idx),
                     date = tostring(bk.date or "Unknown"),
                     timestamp = tonumber(bk.timestamp) or 0,
-                    version = tostring(bk.version or ADDON_VERSION or "2.13.2"),
+                    version = tostring(bk.version or ADDON_VERSION or "2.13.3"),
                     reason = tostring(bk.reason or "Manual"),
                     mode = tostring(bk.mode or "REPLACE"),
                     moduleCount = #keys,
@@ -15889,7 +15889,7 @@ do
     function ProfileCodec.CheckVersionUpgradeBackup(currentVersionOverride)
         local root = GetBackupStorageRoot()
         MigrateLegacyBackup(root)
-        local curVer = tostring(currentVersionOverride or ADDON_VERSION or "2.13.2")
+        local curVer = tostring(currentVersionOverride or ADDON_VERSION or "2.13.3")
         local curMM = GetMajorMinor(curVer)
         if not curMM then return false, "invalid_version" end
 

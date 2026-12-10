@@ -1,9 +1,17 @@
 # DynamicSuite Changelog
-*Author: Dentee-Frostmourne  |  Release: v2.13.2 (09/12/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
+*Author: Dentee-Frostmourne  |  Release: v2.13.3 (10/12/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
 
 ---
 
 ## [Unreleased]
+
+---
+
+## [2.13.3] - 10/12/2026
+
+### DynamicChat Zero-Taint Tab Fading & Visible Tab Labels Fix (10/12/2026)
+- **Fixed - `FrameUtil.lua` `startAlpha` Secret-Value Taint During Raid Combat (`DynamicChat`, `DynamicSuite`, `DynamicBags`):** Removed all `SetAlpha` calls on Blizzard's `ChatFrame1`, `ChatFrame*Tab` (including Combat Log `ChatFrame2Tab`, temporary whisper tabs `ChatFrame11Tab..ChatFrame20Tab`, `tab.Text`, `tab.glow`, and tab chrome textures), `ChatFrame*Background`, `ChatFrame*ButtonFrame`, `ChatFrame*ScrollBar` (including stock scrollbar arrows and track/thumb sub-textures, suppressed via vertex colour and `Hide()`/`EnableMouse(false)` and cleanly restored when disabled), `GeneralDockManagerScrollFrame`, and `GeneralDockManagerOverflowButton`, guarded tab-bar `FCF_SelectDockFrame` cycling during combat and raid encounter chat lockdown, and eliminated all remaining `UIFrameIsFading` / `UIFrameIsFlashing` probes across all 15 Lua files (plus added a permanent static-audit ban on `UIFrameFade*`, `UIFrameFlash*`, `FADEFRAMES`, `.fadeInfo` writes, direct `FCF_Fade*`/`FCFTab_UpdateAlpha` calls, and `ChatFrame*`/`GeneralDockManager*` `SetAlpha`), keeping Blizzard's native fade loop completely untainted during Mythic raid encounters.
+- **Fixed - Blank Chat Tab Labels (`DynamicChat`):** Fixed `General`, `Combat Log`, and whisper tab names turning completely invisible once Blizzard faded parent tabs to `noMouseAlpha` (`0.0`) with a lingering `tab.fadeInfo` table; `DynamicChat` now keeps Blizzard's native `tab.Text` FontString and whisper conversation icon crisp and unobstructed above the Obsidian tab background via `SetIgnoreParentAlpha(true)`, `OVERLAY` draw layering, full-height tab anchors, and automatic `FRIZQT__.TTF` font fallback (preserving secret Battle.net / whisper tab labels intact and restoring `SetIgnoreParentAlpha(false)` cleanly when disabled).
 
 ---
 

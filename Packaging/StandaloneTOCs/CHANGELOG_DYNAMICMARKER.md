@@ -1,5 +1,12 @@
 # DynamicMarker Changelog
-*Author: Dentee-Frostmourne  |  Release: v2.13.2 (09/12/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
+*Author: Dentee-Frostmourne  |  Release: v2.13.3 (10/12/2026 - Retail 12.1.5 / 12.1.7 | Interface 120105, 120107)*
+
+---
+
+## DynamicMarker v2.13.3 (10/12/2026)
+
+### Improved
+* **Version & Coexistence Lockstep Parity (`10/12/2026`):** Synchronised standalone DynamicMarker metadata and coexistence checks to lockstep `v2.13.3` for Retail 12.1.5 / 12.1.7 (`Interface 120105, 120107`).
 
 ---
 

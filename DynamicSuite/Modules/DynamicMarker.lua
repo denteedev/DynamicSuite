@@ -114,7 +114,7 @@ if ADDON_FOLDER ~= "DynamicSuite" then
 end
 
 local function ResolveAddonVersion(folderName, fallback)
-    local fb = fallback or "2.13.2"
+    local fb = fallback or "2.13.3"
     local getMeta = (C_AddOns and C_AddOns.GetAddOnMetadata) or _G.GetAddOnMetadata
     if type(getMeta) == "function" then
         local ok, ver = pcall(getMeta, folderName or ADDON_FOLDER, "Version")
@@ -168,7 +168,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     if addonFolder ~= "DynamicSuite" then
         local suiteVer = (type(globalTbl) == "table" and (globalTbl._loadedVersion or globalTbl.version or globalTbl.VERSION))
             or (_G.DynamicSuite and _G.DynamicSuite.version)
-            or "2.13.2"
+            or "2.13.3"
         if suiteVer and CompareSemVer(suiteVer, "0.0.0") >= 0 then
             -- Never run standalone DynamicMarker alongside DynamicSuite
         end
@@ -195,7 +195,7 @@ local function ShouldYieldToOtherInstall(addonFolder, standaloneName, thisVersio
     return false
 end
 
-local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.2")
+local VERSION = ResolveAddonVersion(ADDON_FOLDER, "2.13.3")
 if ShouldYieldToOtherInstall(ADDON_FOLDER, "DynamicMarker", VERSION, _G.DynamicMarker) then
     return
 end
@@ -10832,7 +10832,7 @@ do
                 id = "legacy_" .. tostring(dmBackupSeq),
                 timestamp = tonumber(legacy.timestamp) or 0,
                 date = dStr,
-                version = tostring(legacy.version or VERSION or "2.13.2"),
+                version = tostring(legacy.version or VERSION or "2.13.3"),
                 reason = "Pre-Import",
                 mode = tostring(legacy.mode or "REPLACE"),
                 marker = StripMarkerBackupMetaRecursive(CleanCopy(legacy.marker), 0),
@@ -10861,7 +10861,7 @@ do
             id = tostring(ts) .. "_" .. tostring(dmBackupSeq),
             timestamp = ts,
             date = FormatMarkerBackupTimestamp(),
-            version = tostring(opts.version or VERSION or "2.13.2"),
+            version = tostring(opts.version or VERSION or "2.13.3"),
             reason = tostring(reason or "Manual"),
             mode = opts.mode and tostring(opts.mode) or nil,
             marker = markerSnap,
@@ -10885,7 +10885,7 @@ do
                     id = tostring(bk.id or idx),
                     date = tostring(bk.date or "Unknown"),
                     timestamp = tonumber(bk.timestamp) or 0,
-                    version = tostring(bk.version or VERSION or "2.13.2"),
+                    version = tostring(bk.version or VERSION or "2.13.3"),
                     reason = tostring(bk.reason or "Manual"),
                     mode = tostring(bk.mode or "REPLACE"),
                 }
@@ -10964,7 +10964,7 @@ do
     function DM:CheckVersionUpgradeBackup(currentVersionOverride)
         if not self.db then self:InitDB() end
         MigrateLegacyMarkerBackup(self)
-        local curVer = tostring(currentVersionOverride or VERSION or "2.13.2")
+        local curVer = tostring(currentVersionOverride or VERSION or "2.13.3")
         local curMM = GetMarkerMajorMinor(curVer)
         if not curMM then return false, "invalid_version" end
 
@@ -13980,13 +13980,13 @@ end
 
 DynamicMarker.CHANGELOG = {
     version = DM.version or VERSION,
-    date    = "09/12/2026",
+    date    = "10/12/2026",
     entries = {
+        { type = "IMPROVED", text = "Release v2.13.3 - Version & Coexistence Lockstep Parity (10/12/2026): Synchronised standalone DynamicMarker metadata and coexistence checks to lockstep v2.13.3 for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
         { type = "FIXED",    text = "Release v2.13.2 - Secret Action-Bar Cooldown EditMacro Deferral & Lockstep Parity (09/12/2026): Added CanSafelyEditMacroNow() checks across action slots 1..180 (guarding combat, encounters, and secret action/charge/loss-of-control cooldowns), skipped unchanged macro writes on talent and spec refreshes, added bounded deferred retries for [DynamicMark] and [DynamicKick], and synchronised standalone DynamicMarker metadata to lockstep v2.13.2." },
         { type = "IMPROVED", text = "Release v2.13.1 - Version & Coexistence Lockstep Parity (09/12/2026): Synchronised standalone DynamicMarker metadata and coexistence checks to lockstep v2.13.1 for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
         { type = "NEW",      text = "Release v2.13.0 - Zone Focus Icons, 1:1 Live Previews, Pitch OLED & Standalone Parity (09/12/2026): Added Show Focus Icons by Zone (Open World, Dungeons, Raids, PvP, Delves) in a clean 2-row card, true 1:1 top-anchored Focus Icons and World Flares previews with per-tab auto-dismissal and full zone pill labels, 2-way Back to Settings jump with highlight pulse, Pitch OLED surface theme, Readability (+1pt), Slider World-Peek, smooth Hub Window Scale drag, standardised 3-stat Obsidian header telemetry, and zero phantom scrollbars." },
         { type = "NEW",      text = "Release v2.12.0 - Rolling 5-Slot Automatic Profile Backups & Lockstep Parity (06/12/2026): Upgraded single-slot !DS1! import rollback into a rolling 5-snapshot Automatic Profile Backups history with dedicated Backups section status messages, clean version-upgrade version stamping, manual Save Backup Now, safe Pre-Restore undo, and lockstep v2.12.0 metadata and coexistence parity for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
-        { type = "IMPROVED", text = "Release v2.11.6 - Version & Coexistence Lockstep Parity (29/11/2026): Synchronised standalone DynamicMarker metadata and coexistence checks to v2.11.6 for Retail 12.1.5 / 12.1.7 (Interface 120105, 120107)." },
     },
 }
 Suite.Changelogs["DynamicMarker"] = DynamicMarker.CHANGELOG

@@ -537,46 +537,126 @@ local function AuditSecretAndFadeGuards(fileSpecs)
         local rawLines = SplitLines(noComments)
 
         for idx, ln in ipairs(lines) do
-            -- (3a) Blizzard-frame SetAlpha calls must have UIFrameFade / secret fadeInfo guard
-            local alphaTarget = ln:match("([%a_][%w_%.]*)%s*:%s*SetAlpha%s*%(")
-                or ln:match("pcall%s*%(%s*([%a_][%w_%.]*)%.SetAlpha%s*,")
-            if alphaTarget then
-                local isBlizzAlpha = false
-                if alphaTarget:match("^_G%.ChatFrame%d*Tab")
-                    or alphaTarget:match("^_G%.ChatFrame%d+$")
-                    or alphaTarget == "BankFrame" or alphaTarget == "_G.BankFrame"
-                    or alphaTarget == "GuildBankFrame" or alphaTarget == "_G.GuildBankFrame"
-                    or alphaTarget == "GameTooltip" or alphaTarget == "_G.GameTooltip" then
-                    isBlizzAlpha = true
-                elseif spec.name == "DynamicChat.lua" and (alphaTarget == "tab" or alphaTarget == "fs" or alphaTarget == "selfTab") then
-                    isBlizzAlpha = true
+            -- (3a) Strict ban on SetAlpha (including dot-call, SetRegionAlphaSafe, and StripTextureSafe) on
+            --      Blizzard ChatFrame*, ChatFrame*Tab, ChatFrame*Background, ChatFrame*ButtonFrame,
+            --      ChatFrame*ScrollBar (and its arrows/sub-textures), and GeneralDockManager fade-managed
+            --      regions (prevents FrameUtil startAlpha taint), plus fade guard requirement for BankFrame /
+            --      GuildBankFrame / GameTooltip SetAlpha calls.
+            local alphaTargets = {}
+            local seenTarget = {}
+            local function AddAlphaTarget(t)
+                if t and not seenTarget[t] then
+                    seenTarget[t] = true
+                    alphaTargets[#alphaTargets + 1] = t
                 end
-                if isBlizzAlpha then
-                    local win = GetLineWindow(lines, idx, 18, 2)
-                    local hasFadeGuard = win:match("UIFrameIsFading")
-                        or win:match("fadeInfo")
-                        or win:match("CanSafelySetChatTabAlpha")
-                        or win:match("SafeSetBlizzFrameAlpha")
-                        or win:match("SetRegionAlphaSafe")
-                    if not hasFadeGuard then
-                        violations[#violations + 1] = string.format(
-                            "[Check3a UIFrameFade Guard] %s:%d -> unguarded %s SetAlpha() without UIFrameIsFading/fadeInfo guard",
-                            spec.name, idx, alphaTarget
-                        )
+            end
+            for t in ln:gmatch("([%a_][%w_%.]*)%s*:%s*SetAlpha%s*%(") do AddAlphaTarget(t) end
+            for t in ln:gmatch("pcall%s*%(%s*([%a_][%w_%.]*)%.SetAlpha%s*,") do AddAlphaTarget(t) end
+            for t in ln:gmatch("([%a_][%w_%.]*)%.SetAlpha%s*%(") do AddAlphaTarget(t) end
+            for t in ln:gmatch("SetRegionAlphaSafe%s*%(%s*([%a_][%w_%.]*)%s*,") do AddAlphaTarget(t) end
+            for t in ln:gmatch("StripTextureSafe%s*%(%s*([%a_][%w_%.]*)%s*,") do AddAlphaTarget(t) end
+
+            for _, alphaTarget in ipairs(alphaTargets) do
+                local isForbiddenChatAlpha = false
+                if alphaTarget:match("^_G%.ChatFrame%d*Tab")
+                    or alphaTarget:match("^ChatFrame%d*Tab")
+                    or alphaTarget:match("^_G%.ChatFrame%d+$")
+                    or alphaTarget:match("^ChatFrame%d+$")
+                    or alphaTarget:match("^_G%.ChatFrame%d*Background$")
+                    or alphaTarget:match("^ChatFrame%d*Background$")
+                    or alphaTarget:match("^_G%.ChatFrame%d*ButtonFrame")
+                    or alphaTarget:match("^ChatFrame%d*ButtonFrame")
+                    or alphaTarget:match("^_G%.ChatFrame%d*ScrollBar")
+                    or alphaTarget:match("^ChatFrame%d*ScrollBar")
+                    or alphaTarget:match("%.ScrollBar$")
+                    or alphaTarget:match("%.ScrollBar%.")
+                    or alphaTarget == "_G.GeneralDockManager"
+                    or alphaTarget == "GeneralDockManager"
+                    or alphaTarget == "_G.GeneralDockManagerScrollFrame"
+                    or alphaTarget == "GeneralDockManagerScrollFrame"
+                    or alphaTarget == "_G.GeneralDockManagerOverflowButton"
+                    or alphaTarget == "GeneralDockManagerOverflowButton" then
+                    isForbiddenChatAlpha = true
+                elseif spec.name == "DynamicChat.lua" and (
+                    alphaTarget == "cf" or alphaTarget == "cf1" or alphaTarget == "dock"
+                    or alphaTarget == "tab" or alphaTarget == "fs" or alphaTarget == "tabFS" or alphaTarget == "convIcon" or alphaTarget == "selfTab"
+                    or alphaTarget == "glowReg" or alphaTarget == "gGlow" or alphaTarget == "fGlow"
+                    or alphaTarget == "bg" or alphaTarget == "bfBg" or alphaTarget == "resizeBtn"
+                    or alphaTarget == "cf.Background" or alphaTarget == "cf.NineSlice"
+                    or alphaTarget == "dockClutter" or alphaTarget == "btn" or alphaTarget == "selfBtn" or alphaTarget == "selfReg"
+                    or alphaTarget == "sb" or alphaTarget:match("^sb%.")
+                    or alphaTarget == "thumb" or alphaTarget:match("^thumb%.")
+                    or alphaTarget == "arrowBtn" or alphaTarget == "selfArr"
+                    or alphaTarget == "stb" or alphaTarget == "cf.ScrollToBottomButton"
+                    or alphaTarget == "reg"
+                ) then
+                    isForbiddenChatAlpha = true
+                end
+                if isForbiddenChatAlpha then
+                    violations[#violations + 1] = string.format(
+                        "[Check3a UIFrameFade Guard] %s:%d -> forbidden %s SetAlpha() on Blizzard ChatFrame/Tab/Dock fade-managed region (taints FrameUtil startAlpha)",
+                        spec.name, idx, alphaTarget
+                    )
+                else
+                    local isBlizzAlpha = (alphaTarget == "BankFrame" or alphaTarget == "_G.BankFrame"
+                        or alphaTarget == "GuildBankFrame" or alphaTarget == "_G.GuildBankFrame"
+                        or alphaTarget == "GameTooltip" or alphaTarget == "_G.GameTooltip")
+                    if isBlizzAlpha then
+                        local win = GetLineWindow(lines, idx, 18, 2)
+                        local hasFadeGuard = win:match("fadeInfo")
+                            or win:match("SafeSetBlizzFrameAlpha")
+                            or win:match("SetRegionAlphaSafe")
+                        if not hasFadeGuard then
+                            violations[#violations + 1] = string.format(
+                                "[Check3a UIFrameFade Guard] %s:%d -> unguarded %s SetAlpha() without fadeInfo guard",
+                                spec.name, idx, alphaTarget
+                            )
+                        end
                     end
                 end
             end
 
-            -- (3b) Direct UIFrameFade* calls on Blizzard frames must check secret/fadeInfo
-            if ln:match("UIFrameFade%a*%s*%(") then
-                local win = GetLineWindow(lines, idx, 12, 2)
-                local hasGuard = win:match("issecretvalue") or win:match("IsSecret") or win:match("fadeInfo")
-                if not hasGuard then
-                    violations[#violations + 1] = string.format(
-                        "[Check3b UIFrameFade Guard] %s:%d -> unguarded UIFrameFade* call",
-                        spec.name, idx
-                    )
-                end
+            -- (3b) Permanent ban on Blizzard UIFrameFade* / UIFrameFlash* / UIFrameIsFading / UIFrameIsFlashing,
+            --      FADEFRAMES / FLASHFRAMES access, direct FCF_FadeIn/OutChatFrame or FCFTab_UpdateAlpha calls,
+            --      and .fadeInfo writes across all 15 Lua files.
+            local rawLn = rawLines[idx] or ln
+            if ln:match("%f[%a_]UIFrameFade[%a_]*")
+                or ln:match("%f[%a_]UIFrameFlash[%a_]*")
+                or ln:match("%f[%a_]UIFrameIsFad[%a_]*")
+                or ln:match("%f[%a_]UIFrameIsFlash[%a_]*")
+                or ln:match("%f[%a_]FADEFRAMES%f[^%a_]")
+                or ln:match("%f[%a_]FLASHFRAMES%f[^%a_]")
+                or rawLn:match("%[%s*[\"']UIFrameFade[%a_]*[\"']%s*%]")
+                or rawLn:match("%[%s*[\"']UIFrameFlash[%a_]*[\"']%s*%]")
+                or rawLn:match("%[%s*[\"']UIFrameIsFad[%a_]*[\"']%s*%]")
+                or rawLn:match("%[%s*[\"']UIFrameIsFlash[%a_]*[\"']%s*%]")
+                or rawLn:match("%[%s*[\"']FADEFRAMES[\"']%s*%]")
+                or rawLn:match("%[%s*[\"']FLASHFRAMES[\"']%s*%]") then
+                violations[#violations + 1] = string.format(
+                    "[Check3b UIFrameFade/FADEFRAMES Ban] %s:%d -> forbidden Blizzard UIFrameFade*/UIFrameFlash*/FADEFRAMES usage",
+                    spec.name, idx
+                )
+            end
+            if ln:match("%f[%a_]FCF_FadeInChatFrame%s*%(")
+                or ln:match("%f[%a_]FCF_FadeOutChatFrame%s*%(")
+                or ln:match("%f[%a_]FCFTab_UpdateAlpha%s*%(")
+                or ln:match("pcall%s*%(%s*_G%.FCF_FadeInChatFrame")
+                or ln:match("pcall%s*%(%s*_G%.FCF_FadeOutChatFrame")
+                or ln:match("pcall%s*%(%s*_G%.FCFTab_UpdateAlpha")
+                or ln:match("pcall%s*%(%s*FCF_FadeInChatFrame")
+                or ln:match("pcall%s*%(%s*FCF_FadeOutChatFrame")
+                or ln:match("pcall%s*%(%s*FCFTab_UpdateAlpha") then
+                violations[#violations + 1] = string.format(
+                    "[Check3b UIFrameFade/FADEFRAMES Ban] %s:%d -> forbidden direct FCF_Fade*/FCFTab_UpdateAlpha call",
+                    spec.name, idx
+                )
+            end
+            if ln:match("%.fadeInfo%s*=[^=]")
+                or rawLn:match("%[%s*[\"']fadeInfo[\"']%s*%]%s*=[^=]") then
+                violations[#violations + 1] = string.format(
+                    "[Check3b FadeInfo Write Ban] %s:%d -> forbidden .fadeInfo write (taints Blizzard FrameUtil fade state)",
+                    spec.name, idx
+                )
             end
 
             -- (3c) GetStringWidth on Blizzard chat/editbox/tooltip headers must use pcall + secret guard
@@ -1564,6 +1644,123 @@ local function RunSelfTests()
                 src = "cf1:SetPoint('BOTTOMLEFT', UIParent, 'BOTTOMLEFT', 0, 0)\ncf:SetScale(1.0)\n",
             },
             expectSub = "Check6i ChatFrame1 EditMode Wrapper",
+        },
+        {
+            name = "Catches UIFrameFadeIn / UIFrameFlash / FADEFRAMES usage",
+            fn = AuditSecretAndFadeGuards,
+            spec = {
+                name = "SyntheticFade.lua",
+                src = "local function f(fr)\n  UIFrameFadeIn(fr, 0.2, 0, 1)\n  UIFrameFlash(fr, 1, 1, -1, false, 0, 0)\n  local n = #FADEFRAMES\nend\n",
+            },
+            expectSub = "Check3b UIFrameFade/FADEFRAMES Ban",
+        },
+        {
+            name = "Catches .fadeInfo write on Blizzard tab",
+            fn = AuditSecretAndFadeGuards,
+            spec = {
+                name = "SyntheticFadeInfoWrite.lua",
+                src = "local function f()\n  ChatFrame15Tab.fadeInfo = { startAlpha = 0, endAlpha = 1 }\nend\n",
+            },
+            expectSub = "Check3b FadeInfo Write Ban",
+        },
+        {
+            name = "Catches tab:SetAlpha(1.0) in DynamicChat.lua even with fadeInfo check",
+            fn = AuditSecretAndFadeGuards,
+            spec = {
+                name = "DynamicChat.lua",
+                src = "local function f(tab)\n  if tab.fadeInfo == nil then pcall(tab.SetAlpha, tab, 1.0) end\nend\n",
+            },
+            expectSub = "Check3a UIFrameFade Guard",
+        },
+        {
+            name = "Catches SetRegionAlphaSafe on GeneralDockManagerScrollFrame / ChatFrame1Background",
+            fn = AuditSecretAndFadeGuards,
+            spec = {
+                name = "DynamicChat.lua",
+                src = "local function f()\n  SetRegionAlphaSafe(_G.GeneralDockManagerScrollFrame, 0)\n  ChatFrame1Background.SetAlpha(ChatFrame1Background, 0)\nend\n",
+            },
+            expectSub = "Check3a UIFrameFade Guard",
+        },
+        {
+            name = "Catches SetRegionAlphaSafe(sb, 0) in DynamicChat.lua",
+            fn = AuditSecretAndFadeGuards,
+            spec = {
+                name = "DynamicChat.lua",
+                src = "local function f(sb)\n  SetRegionAlphaSafe(sb, 0)\nend\n",
+            },
+            expectSub = "Check3a UIFrameFade Guard",
+        },
+        {
+            name = "Catches SetRegionAlphaSafe(arrowBtn / selfArr, 0) in DynamicChat.lua",
+            fn = AuditSecretAndFadeGuards,
+            spec = {
+                name = "DynamicChat.lua",
+                src = "local function f(arrowBtn, selfArr)\n  SetRegionAlphaSafe(arrowBtn, 0)\n  SetRegionAlphaSafe(selfArr, 0)\nend\n",
+            },
+            expectSub = "Check3a UIFrameFade Guard",
+        },
+        {
+            name = "Catches StripTextureSafe(sb.Background, true) in DynamicChat.lua",
+            fn = AuditSecretAndFadeGuards,
+            spec = {
+                name = "DynamicChat.lua",
+                src = "local function f(sb)\n  StripTextureSafe(sb.Background, true)\nend\n",
+            },
+            expectSub = "Check3a UIFrameFade Guard",
+        },
+        {
+            name = "Catches ChatFrame1ScrollBar:SetAlpha(0) across files",
+            fn = AuditSecretAndFadeGuards,
+            spec = {
+                name = "SyntheticScrollBar.lua",
+                src = "local function f()\n  ChatFrame1ScrollBar:SetAlpha(0)\nend\n",
+            },
+            expectSub = "Check3a UIFrameFade Guard",
+        },
+        {
+            name = "Catches direct FCF_FadeOutChatFrame / FCFTab_UpdateAlpha calls",
+            fn = AuditSecretAndFadeGuards,
+            spec = {
+                name = "SyntheticDirectFCFFade.lua",
+                src = "local function f(cf)\n  FCF_FadeOutChatFrame(cf)\nend\n",
+            },
+            expectSub = "Check3b UIFrameFade/FADEFRAMES Ban",
+        },
+        {
+            name = "Catches pcall(FCF_FadeInChatFrame, cf) without _G prefix",
+            fn = AuditSecretAndFadeGuards,
+            spec = {
+                name = "SyntheticPcallFCFFade.lua",
+                src = "local function f(cf)\n  pcall(FCF_FadeInChatFrame, cf)\nend\n",
+            },
+            expectSub = "Check3b UIFrameFade/FADEFRAMES Ban",
+        },
+        {
+            name = "Catches string-indexed _G['UIFrameFadeIn'] usage",
+            fn = AuditSecretAndFadeGuards,
+            spec = {
+                name = "SyntheticStringFade.lua",
+                src = "local function f(fr)\n  _G[\"UIFrameFadeIn\"](fr, 0.2, 0, 1)\nend\n",
+            },
+            expectSub = "Check3b UIFrameFade/FADEFRAMES Ban",
+        },
+        {
+            name = "Catches second SetAlpha on same line targeting Blizzard tab",
+            fn = AuditSecretAndFadeGuards,
+            spec = {
+                name = "DynamicChat.lua",
+                src = "local function f(panel, tab)\n  panel:SetAlpha(1); tab:SetAlpha(1)\nend\n",
+            },
+            expectSub = "Check3a UIFrameFade Guard",
+        },
+        {
+            name = "Catches GeneralDockManager / dock / cf SetAlpha in DynamicChat.lua",
+            fn = AuditSecretAndFadeGuards,
+            spec = {
+                name = "DynamicChat.lua",
+                src = "local function f(dock)\n  dock:SetAlpha(1)\nend\n",
+            },
+            expectSub = "Check3a UIFrameFade Guard",
         },
     }
 
